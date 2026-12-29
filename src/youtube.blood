@@ -13,6 +13,7 @@ priv struct YoutubeEntrada {
     title: Option<str> = .None
     /// Fecha aproximada: YouTube solo dice «hace 3 meses».
     timestamp: Option<f64> = .None
+    view_count: Option<i64> = .None
 }
 
 @derive(std.Json)
@@ -48,15 +49,42 @@ priv struct YoutubeTrozo { utf8: Option<str> = .None }
 
 // --- Buscar ---
 
-pub fn youtube_buscar(e: Encargo) -> Vec<Candidata> needs { Programas } fails { FalloCanal } {
-    // Se piden de más porque algunas serán antiguas, directos o vídeos que ya no están.
-    let cuantas = std.num.min(e.pedidas * 3 + 10, 1000)
-    let direccion = "https://www.youtube.com/results?search_query="
-    std.url.encode_form(mut direccion, e.tema)
-    direccion.push("&sp=${youtube_filtro(e.peticion.dias())}")
+/// Primero los enlaces. Después, por turnos, las cuentas y las búsquedas.
+pub fn youtube_buscar(e: Encargo) -> Busqueda needs { Programas } fails { FalloCanal } {
+    let cuentas = elegidas_cuentas(e.peticion, "youtube")
+    let lista = elegidas_enlaces(e.peticion, "youtube")
+    let listas: Vec<Vec<Candidata>> = []
+    // Se piden de más porque algunas serán antiguas, directos o vídeos que ya no están. Con varias
+    // búsquedas se repiten, así que ninguna pide menos de veinte.
+    let cuantas = e.pedidas * 3 + 10
+    let repartidas = (cuantas / (e.busquedas.len() + cuentas.len()).to_i64()) + 1
+    let por_lista = std.num.min(if e.busquedas.len() + cuentas.len() == 1 { cuantas } else { std.num.max(repartidas, 20) }, 1000)
+    for cuenta in cuentas {
+        match try youtube_listar("https://www.youtube.com/@$cuenta/videos", por_lista, e) {
+            .Ok(videos) => listas.push(videos.clone()),
+            .Err(.Fallo { motivo }) => listas.push([elegidas_aviso("@$cuenta", "La cuenta @$cuenta", "https://www.youtube.com/@$cuenta", motivo)]),
+            .Err(otro) => fail otro.clone(),
+        }
+    }
+    let avisos: Vec<str> = []
+    for busqueda in e.busquedas {
+        match try youtube_listar(youtube_direccion(busqueda, e.peticion), por_lista, e) {
+            .Ok(videos) => listas.push(videos.clone()),
+            .Err(.Fallo { motivo }) => avisos.push(if e.busquedas.len() == 1 { motivo.clone() } else { "La búsqueda «$busqueda» falló: $motivo" }),
+            .Err(otro) => fail otro.clone(),
+        }
+    }
+    let aviso = std.text.join(avisos, " ")
+    if listas.is_empty() && lista.is_empty() { fail .Fallo { motivo: aviso } }
+    for c in elegidas_por_turnos(listas) { lista.push(c.clone()) }
+    Busqueda { candidatas: lista, aviso }
+}
+
+/// Los vídeos de una página de resultados o de una cuenta, sin leerlos uno a uno.
+priv fn youtube_listar(direccion: str, cuantas: i64, e: Encargo) -> Vec<Candidata> needs { Programas } fails { FalloCanal } {
     let salida = youtube_llamar([
         "--flat-playlist", "--extractor-args", "youtubetab:approximate_date",
-        "--playlist-items", "1:$cuantas", "-J", "--", direccion,
+        "--playlist-items", "1:$cuantas", "-J", "--", direccion.clone(),
     ], e, 3)?
     let .Ok(busqueda) = try std.json.decode_bytes<YoutubeBusqueda>(salida.salida.view_of()) else {
         fail .Fallo { motivo: "La búsqueda llegó cortada o con un formato que no se entiende." }
@@ -67,19 +95,30 @@ pub fn youtube_buscar(e: Encargo) -> Vec<Candidata> needs { Programas } fails { 
         // Así una clave no puede ser una opción ni otra dirección.
         if !youtube_clave_valida(clave) { continue }
         if youtube_seguro_que_es_antigua(v.timestamp, e.desde) { continue }
-        lista.push(Candidata { clave, titulo: texto_en_una_linea(v.title ?? ""), enlace: youtube_enlace(clave) })
+        lista.push(Candidata { clave, titulo: texto_en_una_linea(v.title ?? ""), enlace: youtube_enlace(clave), fecha: youtube_segundos(v.timestamp), interaccion: v.view_count })
     }
     lista
 }
 
+/// Los términos excluidos van con un menos delante, que YouTube entiende.
+priv fn youtube_direccion(busqueda: str, p: Peticion) -> str {
+    let texto = busqueda.clone()
+    for termino in p.excluidos { texto.push(" -\"${std.text.join(papers_palabras(termino), " ")}\"") }
+    let direccion = "https://www.youtube.com/results?search_query="
+    std.url.encode_form(mut direccion, texto)
+    direccion.push("&sp=${youtube_filtro(p.dias(), p.orden == "interaccion")}")
+    direccion
+}
+
 /// Los filtros de la propia búsqueda de YouTube: solo vídeos, y de hoy, esta semana, este mes o
-/// este año. No tiene uno de 90 días.
-priv fn youtube_filtro(dias: i64) -> str {
-    if dias == 0 { return "EgIQAQ%3D%3D" }
-    if dias <= 1 { return "EgQIAhAB" }
-    if dias <= 7 { return "EgQIAxAB" }
-    if dias <= 30 { return "EgQIBBAB" }
-    "EgQIBRAB"
+/// este año. No tiene uno de 90 días. Admite ordenar por vistas; por fecha lo ignora (probado el
+/// 29-12-2026), así que eso se hace aquí.
+priv fn youtube_filtro(dias: i64, por_vistas: bool) -> str {
+    if dias == 0 { return if por_vistas { "CAMSAhAB" } else { "EgIQAQ%3D%3D" } }
+    if dias <= 1 { return if por_vistas { "CAMSBAgCEAE%3D" } else { "EgQIAhAB" } }
+    if dias <= 7 { return if por_vistas { "CAMSBAgDEAE%3D" } else { "EgQIAxAB" } }
+    if dias <= 30 { return if por_vistas { "CAMSBAgEEAE%3D" } else { "EgQIBBAB" } }
+    if por_vistas { "CAMSBAgFEAE%3D" } else { "EgQIBRAB" }
 }
 
 /// La fecha de la búsqueda puede fallar en un mes. Con ese margen ahorra leer vídeos en balde.
@@ -98,11 +137,19 @@ priv fn youtube_clave_valida(clave: str) -> bool {
     true
 }
 
+/// `/watch?v=CLAVE` llega como `watch` y la clave. También valen `youtu.be/CLAVE` y los cortos.
+pub fn youtube_pieza(ruta: Vec<str>) -> Option<Candidata> {
+    let clave = if ruta.len() == 1 { ruta[0].clone() } else if ruta.len() == 2 && ["watch", "shorts", "live", "embed"].to_vec().contains(ruta[0]) { ruta[1].clone() } else { "" }
+    if !youtube_clave_valida(clave) { return .None }
+    .Some(Candidata { clave, titulo: "", enlace: youtube_enlace(clave) })
+}
+
 priv fn youtube_enlace(clave: str) -> str { "https://www.youtube.com/watch?v=$clave" }
 
 // --- Leer un vídeo ---
 
 pub fn youtube_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs } fails { FalloCanal } {
+    elegidas_comprobar(c)?
     let salida = youtube_llamar(["--no-playlist", "-J", "--", youtube_enlace(c.clave)], e, 1)?
     let .Ok(v) = try std.json.decode_bytes<YoutubeVideo>(salida.salida.view_of()) else {
         fail .Fallo { motivo: "Los datos del vídeo llegaron cortados o con un formato que no se entiende." }
@@ -113,25 +160,41 @@ pub fn youtube_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.
         return .Descartada { motivo: "Es un directo que aún no ha terminado." }
     }
     let (publicada_en, segundos) = youtube_fecha(v)
-    if e.desde is .Some(limite) {
+    if !elegidas_es(c) && e.desde is .Some(limite) {
         let .Some(s) = segundos else { return .Descartada { motivo: "No se sabe cuándo se publicó." } }
         // Si solo se sabe el día, vale cualquier hora de ese día.
         let margen: i64 = if v.timestamp is .Some(_) { 0 } else { 86_399 }
         if s + margen < limite { return .Descartada { motivo: "Se publicó antes de lo pedido." } }
     }
-    let (texto, parar) = youtube_texto(v, salida.salida, e)?
     let titulo = texto_en_una_linea(v.title ?? "")
+    let autor = texto_en_una_linea(v.channel ?? (v.uploader ?? ""))
+    let idioma = youtube_hablado(v)
+    // Antes de pedir los subtítulos, que son otra petición.
+    if !elegidas_es(c) && filtros_motivo(e.peticion, Revisable { canal: "youtube", titulo: titulo.clone(), autor: autor.clone(), idioma: idioma.clone(), me_gusta: v.like_count, comentarios: v.comment_count }) is .Some(motivo) {
+        return .Descartada { motivo }
+    }
+    let (texto, parar) = youtube_texto(v, salida.salida, e)?
     .Fuente {
         fuente: FuenteNueva {
             titulo: if titulo.is_empty() { c.titulo.clone() } else { titulo },
-            autor: texto_en_una_linea(v.channel ?? (v.uploader ?? "")),
+            autor,
             publicada_en,
             metricas: Metricas { vistas: v.view_count, me_gusta: v.like_count, comentarios: v.comment_count },
             duracion_s: youtube_segundos(v.duration),
             texto,
+            idioma,
         },
         parar,
     }
+}
+
+/// El idioma en que se habla. Si YouTube no lo dice, el de los subtítulos automáticos originales.
+priv fn youtube_hablado(v: YoutubeVideo) -> str {
+    if v.language is .Some(idioma) { return idioma.clone() }
+    for clave in youtube_idiomas(v.automatic_captions) {
+        if clave.ends_with("-orig") { return youtube_sin_orig(clave) }
+    }
+    ""
 }
 
 /// La fecha para enseñar y en segundos desde 1970.

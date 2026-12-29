@@ -27,7 +27,7 @@ y pesa más
 class TikTok(PruebaConServidor):
     def investigar(self, paginas, estado="redactando", **resto):
         poner_red(self.servidor.programas, paginas)
-        numero = self.servidor.investigar(**{"canales": ["tiktok"], "max_fuentes": 5, **resto})
+        numero = self.servidor.investigar(**{"canales": ["tiktok"], "max_fuentes": 10, **resto})
         return self.servidor.esperar_estado(numero, estado)
 
     def fuentes(self, i):
@@ -92,7 +92,7 @@ class TikTok(PruebaConServidor):
                 **tiktok_video("aa", a2),
                 **tiktok_video("bb", b1),
             },
-            max_fuentes=4,
+            max_fuentes=10,
             enlaces=[f"https://tiktok.com/@otra/video/{antiguo}/?is_from_webapp=1#x"],
             cuentas=[{"canal": "tiktok", "cuenta": "aa"}, {"canal": "tiktok", "cuenta": "bb"}],
         )
@@ -109,7 +109,7 @@ class TikTok(PruebaConServidor):
 
     def test_sin_cuentas_ni_enlaces_queda_desactivado_y_los_demas_siguen(self):
         self.servidor.programas.youtube([video("aaaaaaaaaa1")])
-        i = self.investigar({}, canales=["tiktok", "youtube"], max_fuentes=1)
+        i = self.investigar({}, canales=["tiktok", "youtube"], max_fuentes=10)
         tiktok, youtube = i["canales"]
         self.assertEqual((tiktok["estado"], tiktok["terminado"]), ("desactivado", True))
         self.assertIn("cuentas", tiktok["motivo"])
@@ -189,7 +189,7 @@ class TikTok(PruebaConServidor):
         paginas = {}
         for clave, mala in zip(claves, malas):
             paginas |= tiktok_video("aa", clave, subtitulos=[("ASR", "eng-US", mala)])
-        i = self.investigar(paginas, max_fuentes=len(malas), enlaces=[tiktok_enlace("aa", c) for c in claves])
+        i = self.investigar(paginas, max_fuentes=10, enlaces=[tiktok_enlace("aa", c) for c in claves])
         self.assertEqual(i["fuentes"], len(malas))
         self.assertEqual(direcciones(self.servidor.programas), [tiktok_enlace("aa", c) for c in claves])
         self.assertTrue(all("sin transcripción" in f["tipo_texto"] for f in self.fuentes(i)))
@@ -220,7 +220,7 @@ class Pausas(PruebaConServidor):
             {**tiktok_video("aa", uno), tiktok_enlace("aa", dos): {"colgado": True}},
         )
         numero = self.servidor.investigar(
-            canales=["tiktok"], enlaces=[tiktok_enlace("aa", uno), tiktok_enlace("aa", dos)], max_fuentes=2
+            canales=["tiktok"], enlaces=[tiktok_enlace("aa", uno), tiktok_enlace("aa", dos)], max_fuentes=10
         )
         i = self.servidor.esperar_estado(numero, "redactando")
         self.assertIn("no contestó en 1 segundos", i["faltan"][0]["motivo"])
@@ -237,7 +237,7 @@ class Peticion(PruebaConServidor):
             ({"cuentas": [{"canal": "tiktok", "cuenta": "@"}]}, "no es un nombre"),
             ({"cuentas": [{"canal": "tiktok", "cuenta": "a b"}]}, "no es un nombre"),
             ({"cuentas": [{"canal": "tiktok", "cuenta": "x" * 40}]}, "no es un nombre"),
-            ({"cuentas": [{"canal": "youtube", "cuenta": "x"}]}, "no admite cuentas"),
+            ({"cuentas": [{"canal": "papers", "cuenta": "x"}]}, "no admite cuentas"),
             ({"cuentas": [{"canal": "inventado", "cuenta": "x"}]}, "no admite cuentas"),
             ({"cuentas": [{"cuenta": "x"}]}, "canal"),
             ({"cuentas": ["@x"]}, "cuentas"),

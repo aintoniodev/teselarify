@@ -40,6 +40,8 @@ class Mcp(PruebaConServidor):
                 self.assertEqual(
                     nombres,
                     [
+                        "planificar_investigacion",
+                        "estimar_investigacion",
                         "iniciar_investigacion",
                         "consultar_investigacion",
                         "cancelar_investigacion",
@@ -48,6 +50,7 @@ class Mcp(PruebaConServidor):
                         "entregar_informe",
                         "leer_informe",
                         "listar_investigaciones",
+                        "consultar_cuota",
                         "comprobar_programas",
                     ],
                 )

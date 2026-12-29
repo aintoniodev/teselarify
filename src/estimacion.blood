@@ -1,0 +1,206 @@
+/// Cuánto tardará una investigación y qué cuota usará.
+///
+/// Los tiempos salen de lo que ha tardado cada canal en este ordenador. Mientras hay pocos datos
+/// pesan más los valores iniciales, medidos a mano el 29-12-2026. De la cuota se dice lo que se
+/// sabe; lo que no, se dice que no se conoce.
+namespace teselarify
+
+/// Milisegundos por búsqueda o cuenta, y por fuente guardada. Cuentan las pausas entre peticiones.
+const TIEMPOS_INICIALES: [(str, i64, i64); 4] = [
+    ("youtube", 5000, 7000),
+    ("papers", 5000, 0),
+    ("instagram", 8000, 4000),
+    ("tiktok", 3000, 5000),
+]
+/// Lo que pesan los valores iniciales, como si se hubieran medido tantas veces.
+const PESO_INICIAL_BUSQUEDAS: i64 = 3
+const PESO_INICIAL_FUENTES: i64 = 20
+
+/// Lo que tarda Gemini en ver un vídeo. Es una suposición: no se ha medido.
+const VIDEO_S: i64 = 60
+/// Los que se ven si no se dice cuántos.
+const VIDEOS_SI_NO_SE_DICE: i64 = 4
+/// Lo que dura un vídeo mientras no se haya recogido ninguno.
+const VIDEO_DURACION_S: i64 = 900
+/// Vídeo de YouTube que el nivel gratuito de Gemini deja ver al día: ocho horas.
+const GEMINI_MINUTOS_AL_DIA: i64 = 480
+
+/// Lo que deja leer YouTube a un invitado en una hora, según la wiki de yt-dlp.
+const YOUTUBE_POR_HORA: i64 = 300
+/// A partir de aquí, una búsqueda de YouTube suele quedarse sin vídeos que sirvan.
+const YOUTUBE_POR_BUSQUEDA: i64 = 100
+/// Lo que enseña cada página de estas redes. Ver `docs/redes.md`.
+const INSTAGRAM_POR_BUSQUEDA: i64 = 12
+const INSTAGRAM_POR_CUENTA: i64 = 6
+const TIKTOK_POR_CUENTA: i64 = 13
+
+@derive(std.Json)
+pub struct Estimacion {
+    /// En total, contando los vídeos.
+    pub segundos: i64
+    pub canales: Vec<EstimacionDeCanal>
+    pub videos: EstimacionDeVideos
+    pub cuotas: Vec<CuotaPrevista>
+    pub avisos: Vec<str>
+}
+
+@derive(std.Json)
+pub struct EstimacionDeCanal {
+    pub canal: str
+    pub fuentes: i64
+    pub busquedas: Vec<str>
+    pub segundos: i64
+    /// Con cuántas fuentes ya recogidas se ha corregido el tiempo inicial.
+    pub fuentes_medidas: i64
+    /// Por qué no se va a usar. Vacío si se usa.
+    pub desactivado: str
+}
+
+@derive(std.Json)
+pub struct EstimacionDeVideos {
+    pub cuantos: i64
+    pub automatico: bool
+    pub segundos: i64
+}
+
+@derive(std.Json)
+pub struct Cuota {
+    pub servicio: str
+    pub unidad: str
+    /// Lo que queda hoy. Vacío si no se conoce.
+    pub restante: Option<i64>
+    /// Lo que se da gratis al día.
+    pub limite: i64
+    pub detalle: str
+}
+
+@derive(std.Json)
+pub struct CuotaPrevista {
+    pub cuota: Cuota
+    pub necesita: i64
+    /// Vacío si no se puede saber.
+    pub cabe: Option<bool>
+}
+
+pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fails { FalloAlmacen } {
+    let avisos: Vec<str> = []
+    let canales: Vec<EstimacionDeCanal> = []
+    let total: i64 = 0
+    let de_youtube: i64 = 0
+    let paginas: i64 = 0
+    let quedan: Vec<str> = []
+    for canal in p.canales {
+        if estimacion_sin_uso(p, canal).is_empty() { quedan.push(canal.clone()) }
+    }
+    let faltan = p.max_fuentes
+    for canal in p.canales {
+        let desactivado = estimacion_sin_uso(p, canal)
+        if !desactivado.is_empty() {
+            canales.push(EstimacionDeCanal { canal: canal.clone(), fuentes: 0, busquedas: [], segundos: 0, fuentes_medidas: 0, desactivado })
+            continue
+        }
+        let fuentes = plan_parte(p, quedan, faltan)
+        faltan -= fuentes
+        let _ = try quedan.remove(0)
+        let busquedas: Vec<str> = if canal == "tiktok" { [] } else { plan_busquedas(p, canal, tema) }
+        let miradas = busquedas.len().to_i64() + elegidas_cuentas(p, canal).len().to_i64()
+        let medido = Almacen.tiempo(canal)?
+        let (buscar, leer) = estimacion_tiempos(canal, medido)
+        let segundos = (miradas * buscar + fuentes * leer + 999) / 1000
+        total += segundos
+        if canal == "youtube" { de_youtube = fuentes }
+        if canal == "papers" { paginas = papers_paginas(fuentes, busquedas.len().to_i64()) }
+        if estimacion_alcance(p, canal, fuentes, busquedas.len().to_i64()) is .Some(aviso) { avisos.push(aviso) }
+        for aviso in filtros_avisos(p, canal) { avisos.push("${canal_titulo(canal)}: $aviso") }
+        canales.push(EstimacionDeCanal { canal: canal.clone(), fuentes, busquedas, segundos, fuentes_medidas: medido.fuentes, desactivado: "" })
+    }
+    if faltan == p.max_fuentes { avisos.push("Ninguno de los canales pedidos se puede usar: la investigación terminará sin fuentes.") }
+
+    let cuantos = std.num.min(p.videos ?? VIDEOS_SI_NO_SE_DICE, de_youtube)
+    let videos = EstimacionDeVideos { cuantos, automatico: p.videos is .None, segundos: cuantos * VIDEO_S }
+    let minutos = (cuantos * (Almacen.duracion_media()? ?? VIDEO_DURACION_S) + 59) / 60
+    let cuotas: Vec<CuotaPrevista> = []
+    for cuota in estimacion_cuotas()? {
+        let necesita = if cuota.servicio == "Gemini" { minutos } else { paginas }
+        let cabe = estimacion_cabe(cuota, necesita)
+        if cabe is .Some(false) {
+            let tope = match cuota.restante { .Some(n) => "hoy quedan $n", .None => "al día se dan ${cuota.limite}" }
+            avisos.push("No cabe en la cuota gratuita de ${cuota.servicio}: hacen falta unas $necesita ${cuota.unidad} y $tope.")
+        }
+        cuotas.push(CuotaPrevista { cuota: cuota.clone(), necesita, cabe })
+    }
+    Estimacion { segundos: total + videos.segundos, canales, videos, cuotas, avisos }
+}
+
+/// Por qué se sabe ya que un canal no va a dar nada, o nada si se puede usar.
+priv fn estimacion_sin_uso(p: Peticion, canal: str) -> str {
+    if canal_desactivado(canal) is .Some(motivo) { return motivo }
+    if canal == "tiktok" && elegidas_cuentas(p, canal).is_empty() && elegidas_enlaces(p, canal).is_empty() { return TIKTOK_SIN_ELEGIDAS.clone() }
+    ""
+}
+
+/// Milisegundos por búsqueda y por fuente.
+priv fn estimacion_tiempos(canal: str, medido: TiempoDeCanal) -> (i64, i64) {
+    for (nombre, buscar, leer) in TIEMPOS_INICIALES {
+        if nombre == canal {
+            return (
+                (buscar * PESO_INICIAL_BUSQUEDAS + medido.buscar_ms) / (PESO_INICIAL_BUSQUEDAS + medido.busquedas),
+                (leer * PESO_INICIAL_FUENTES + medido.leer_ms) / (PESO_INICIAL_FUENTES + medido.fuentes),
+            )
+        }
+    }
+    (0, 0)
+}
+
+/// Avisa si lo que se busca en un canal no da para las fuentes que se le piden.
+priv fn estimacion_alcance(p: Peticion, canal: str, fuentes: i64, busquedas: i64) -> Option<str> {
+    let cuentas = elegidas_cuentas(p, canal).len().to_i64()
+    let enlaces = elegidas_enlaces(p, canal).len().to_i64()
+    let titulo = canal_titulo(canal)
+    if canal == "youtube" {
+        if fuentes > YOUTUBE_POR_HORA { return .Some("YouTube deja leer unos $YOUTUBE_POR_HORA vídeos por hora sin cuenta: con $fuentes es probable que limite las peticiones y el canal se quede corto.") }
+        if cuentas == 0 && fuentes > busquedas * YOUTUBE_POR_BUSQUEDA { return .Some("YouTube: con $busquedas búsquedas es difícil llegar a $fuentes fuentes. Añade más, con otras palabras o en otro idioma.") }
+        return .None
+    }
+    let dan = match canal {
+        "instagram" => busquedas * INSTAGRAM_POR_BUSQUEDA + cuentas * INSTAGRAM_POR_CUENTA + enlaces,
+        "tiktok" => cuentas * TIKTOK_POR_CUENTA + enlaces,
+        _ => return .None,
+    }
+    if fuentes <= dan { return .None }
+    .Some("$titulo: lo que se busca enseña unas $dan publicaciones como mucho y se le piden $fuentes. Lo que falte lo cubrirán los demás canales.")
+}
+
+priv fn estimacion_cabe(c: Cuota, necesita: i64) -> Option<bool> {
+    if necesita == 0 { return .Some(true) }
+    if c.restante is .Some(n) { return .Some(necesita <= n) }
+    if necesita > c.limite { .Some(false) } else { .None }
+}
+
+/// Lo que se sabe de la cuota gratuita de hoy.
+pub fn estimacion_cuotas() -> Vec<Cuota> needs { Almacen } fails { FalloAlmacen } {
+    let openalex = Cuota {
+        servicio: "OpenAlex",
+        unidad: "páginas de resultados",
+        restante: .None,
+        limite: OPENALEX_PAGINAS_AL_DIA,
+        detalle: "No se conoce: hoy todavía no se le ha preguntado nada. La comparte toda tu red.",
+    }
+    if Almacen.cuota("openalex")? is .Some(vista) {
+        openalex.restante = .Some(vista.restante)
+        openalex.limite = vista.limite
+        openalex.detalle = "Lo dijo OpenAlex el ${estimacion_fecha(vista.vista_en)}. La comparte toda tu red y se renueva el ${estimacion_fecha(vista.hasta)}."
+    }
+    [
+        Cuota {
+            servicio: "Gemini",
+            unidad: "minutos de vídeo",
+            restante: .None,
+            limite: GEMINI_MINUTOS_AL_DIA,
+            detalle: "No se conoce: Gemini no dice cuánta queda.",
+        },
+        openalex,
+    ]
+}
+
+priv fn estimacion_fecha(segundos: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: segundos * 1_000_000_000 }) }

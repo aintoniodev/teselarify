@@ -19,7 +19,7 @@ class ListaDeInvestigaciones(PruebaConServidor):
         self.servidor.programas.youtube([video("aaaaaaaaaa1")])
         temas = ["Baterías de sodio", "<script>alert(1)</script> & más"]
         for tema in temas:
-            self.servidor.esperar_estado(self.servidor.investigar(tema, max_fuentes=1), "redactando")
+            self.servidor.esperar_estado(self.servidor.investigar(tema, max_fuentes=10), "redactando")
         self.servidor.parar()
         self.servidor.arrancar()
 

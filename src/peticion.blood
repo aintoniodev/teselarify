@@ -6,16 +6,32 @@ namespace teselarify
 @derive(std.Json)
 pub struct Peticion {
     pub objetivo: str = ""
+    /// Una de `PROFUNDIDADES`. Solo pone `max_fuentes`, que es el que manda.
+    pub profundidad: str = "normal"
     pub max_fuentes: i64 = 180
     /// Una de `ANTIGUEDADES`.
     pub antiguedad: str = "30d"
     pub canales: Vec<str> = []
+    /// Motivo, reparto y búsquedas de los canales que los lleven. Ver `plan.blood`.
+    pub por_canal: Vec<PlanDeCanal> = []
     /// Cuentas de las que recoger, cada una con su red.
     pub cuentas: Vec<Cuenta> = []
     /// Publicaciones concretas. Se recogen primero y aunque sean antiguas.
     pub enlaces: Vec<str> = []
     /// En qué idioma se redacta el informe, como código: es, en, pt-BR.
     pub idioma: str = "es"
+    /// Uno de `ORDENES`.
+    pub orden: str = "relevancia"
+    /// En qué idioma están las fuentes, como código. Vacío, cualquiera.
+    pub idioma_fuentes: str = ""
+    /// Palabras o frases que descartan una fuente.
+    pub excluidos: Vec<str> = []
+    /// «Me gusta» más comentarios.
+    pub interaccion_minima: i64 = 0
+    /// Cuántos vídeos ve Gemini, de 0 a 25. Vacío, se decide solo.
+    pub videos: Option<i64> = .None
+    /// Qué hacer si se acaba la cuota diaria de Gemini: «esperar» o «terminar».
+    pub cuota_agotada: str = "terminar"
 }
 
 pub struct PeticionNoValida {
@@ -32,6 +48,8 @@ pub fn Peticion.dias(p: Peticion) -> i64 {
     0
 }
 
+const FUENTES_MINIMAS: i64 = 10
+const FUENTES_MAXIMAS: i64 = 1000
 const TEMA_MAXIMO: u64 = 500
 const OBJETIVO_MAXIMO: u64 = 4000
 
@@ -41,7 +59,6 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
     if limpio.is_empty() { fail PeticionNoValida { motivo: "Falta el tema." } }
     if limpio.len() > TEMA_MAXIMO { fail PeticionNoValida { motivo: "El tema es demasiado largo: caben $TEMA_MAXIMO bytes." } }
     if p.objetivo.len() > OBJETIVO_MAXIMO { fail PeticionNoValida { motivo: "El objetivo es demasiado largo: caben $OBJETIVO_MAXIMO bytes." } }
-    if p.max_fuentes < 1 || p.max_fuentes > 1000 { fail PeticionNoValida { motivo: "max_fuentes tiene que estar entre 1 y 1000." } }
     let conocida = false
     for (nombre, _) in ANTIGUEDADES { conocida = conocida || nombre == p.antiguedad }
     if !conocida { fail PeticionNoValida { motivo: "antiguedad tiene que ser 24h, 7d, 30d, 90d, 365d o todo." } }
@@ -53,11 +70,13 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
         }
     }
     elegidas_validar(p)?
+    plan_validar(p)?
+    if p.max_fuentes < FUENTES_MINIMAS || p.max_fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "max_fuentes tiene que estar entre $FUENTES_MINIMAS y $FUENTES_MAXIMAS." } }
     limpio
 }
 
 /// Dos o tres letras y, si hace falta, partes de hasta ocho letras o cifras tras un guion.
-priv fn peticion_idioma_valido(idioma: str) -> bool {
+fn peticion_idioma_valido(idioma: str) -> bool {
     if idioma.len() > 35 { return false }
     let primera = true
     for parte in idioma.split("-") {

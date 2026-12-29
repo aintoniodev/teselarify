@@ -62,28 +62,32 @@ pub fn instagram_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.sys
         }
     }
     for c in elegidas_por_turnos(listas) { lista.push(c.clone()) }
-    // Va delante para que se diga siempre, aunque lo demás baste.
+    // Los avisos van delante para que se digan siempre, aunque lo demás baste.
     let primero: Vec<Candidata> = []
-    match try instagram_buscar_tema(e) {
-        .Ok(reels) => for c in reels { lista.push(c.clone()) },
-        .Err(fallo) => match fallo {
-            .Desactivado(motivo) => {
+    let motivos: Vec<str> = []
+    let de_temas: Vec<Vec<Candidata>> = []
+    for n in 0..e.busquedas.len() {
+        let motivo = match try instagram_buscar_tema(e.busquedas[n], e) {
+            .Ok(reels) => { de_temas.push(reels.clone()); continue }
+            .Err(.Fallo { motivo }) => motivo.clone(),
+            .Err(.Desactivado { motivo }) => {
                 if !elegidas { fail .Desactivado { motivo: "$motivo Instálalo o indica «cuentas» o «enlaces» de Instagram." } }
-                primero.push(instagram_tema_fallido(e, "$motivo Solo se leen las cuentas y los enlaces indicados."))
+                primero.push(instagram_tema_fallido(e.busquedas[n], n, "$motivo Solo se leen las cuentas y los enlaces indicados."))
+                break
             }
-            .Fallo(motivo) => {
-                if !elegidas { fail .Fallo { motivo: motivo.clone() } }
-                primero.push(instagram_tema_fallido(e, motivo))
-            }
-            otro => fail otro.clone(),
-        },
+            .Err(otro) => fail otro.clone(),
+        }
+        motivos.push(motivo.clone())
+        primero.push(instagram_tema_fallido(e.busquedas[n], n, motivo))
     }
+    if !elegidas && de_temas.is_empty() { fail .Fallo { motivo: std.text.join(motivos, " ") } }
     for c in lista { primero.push(c.clone()) }
+    for c in elegidas_por_turnos(de_temas) { primero.push(c.clone()) }
     primero
 }
 
-priv fn instagram_tema_fallido(e: Encargo, motivo: str) -> Candidata {
-    elegidas_aviso("tema", "La búsqueda por tema", instagram_direccion_tema(e.tema), motivo)
+priv fn instagram_tema_fallido(busqueda: str, n: u64, motivo: str) -> Candidata {
+    elegidas_aviso("tema-$n", "La búsqueda por tema «$busqueda»", instagram_direccion_tema(busqueda), motivo)
 }
 
 /// Las publicaciones que enseña la página para incrustar una cuenta.
@@ -95,20 +99,21 @@ priv fn instagram_listar(cuenta: str, e: Encargo) -> Vec<Candidata> needs { Prog
     }
     let lista: Vec<Candidata> = []
     for m in medios {
-        let medio = m.shortcode_media ?? InstagramMedio {}
+        let medio = (m.shortcode_media ?? InstagramMedio {}).clone()
+        let me_gusta: Option<i64> = if medio.edge_liked_by is .Some(suyos) { pagina_cuenta(suyos.count) } else { .None }
         let clave = (medio.shortcode ?? "").clone()
         if instagram_interesa(clave, e) {
-            lista.push(Candidata { clave, titulo: pagina_titulo(instagram_descripcion(medio), "Publicación de @$cuenta"), enlace: instagram_enlace(clave) })
+            lista.push(Candidata { clave, titulo: pagina_titulo(instagram_descripcion(medio), "Publicación de @$cuenta"), enlace: instagram_enlace(clave), fecha: instagram_fecha(clave), interaccion: me_gusta })
         }
     }
     lista.sort_by_key({ c => -(instagram_fecha(c.clave) ?? 0) })
     lista
 }
 
-/// Abre la página pública de un tema, una vez. Desactivado si no hay Chromium.
-priv fn instagram_buscar_tema(e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+/// Abre la página pública de un tema. Desactivado si no hay Chromium.
+priv fn instagram_buscar_tema(busqueda: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     descarga_pausa(e)?
-    let resultado = try instagram_abrir(instagram_direccion_tema(e.tema), e)
+    let resultado = try instagram_abrir(instagram_direccion_tema(busqueda), e)
     // Con las cookies que haya dejado Instagram: no se conservan entre una visita y otra.
     instagram_borrar_perfil(e)
     let salida = match resultado {
@@ -127,7 +132,7 @@ priv fn instagram_buscar_tema(e: Encargo) -> Vec<Candidata> needs { Programas, s
         hay = true
         if instagram_interesa(clave, e) {
             // Las repetidas no estorban: el almacén guarda cada clave una vez.
-            lista.push(Candidata { clave, titulo: instagram_enlace(clave), enlace: instagram_enlace(clave) })
+            lista.push(Candidata { clave, titulo: instagram_enlace(clave), enlace: instagram_enlace(clave), fecha: instagram_fecha(clave) })
         }
     }
     if hay { return lista }

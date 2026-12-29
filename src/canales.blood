@@ -32,10 +32,19 @@ pub fn canal_titulo(canal: str) -> str {
     }
 }
 
-pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+/// Las candidatas en el orden pedido, y lo que ese canal no puede cumplir de los filtros.
+pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    let b = canal_buscar_sin_ordenar(canal, e)?
+    let avisos: Vec<str> = []
+    if !b.aviso.is_empty() { avisos.push(b.aviso.clone()) }
+    for aviso in filtros_avisos(e.peticion, canal) { avisos.push("Aviso: $aviso") }
+    Busqueda { candidatas: filtros_ordenar(b.candidatas, e.peticion.orden), aviso: std.text.join(avisos, " ") }
+}
+
+priv fn canal_buscar_sin_ordenar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     if canal == "papers" { return papers_buscar(e)? }
+    if canal == "youtube" { return youtube_buscar(e)? }
     let candidatas = match canal {
-        "youtube" => youtube_buscar(e)?,
         "tiktok" => tiktok_buscar(e)?,
         "instagram" => instagram_buscar(e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
@@ -56,6 +65,8 @@ pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Progr
 /// Lo que un canal necesita saber de la investigación.
 pub struct Encargo {
     pub tema: str
+    /// Lo que hay que buscar: las búsquedas del plan o, si no las hay, el tema.
+    pub busquedas: Vec<str>
     pub peticion: Peticion
     /// Fuentes que se esperan de este canal. Conviene dar más candidatas: algunas no servirán.
     pub pedidas: i64
@@ -84,6 +95,10 @@ pub struct Candidata {
     pub enlace: str
     /// Lo que `buscar` quiera dejar guardado para `leer`, si la búsqueda ya lo traía.
     pub datos: str = ""
+    /// Si la búsqueda ya los dice, sirven para ordenar: segundos desde 1970, y vistas, «me gusta»
+    /// o citas. No se guardan.
+    pub fecha: Option<i64> = .None
+    pub interaccion: Option<i64> = .None
 }
 
 pub enum Lectura {
@@ -112,6 +127,8 @@ pub struct FuenteNueva {
     pub metricas: Metricas
     pub duracion_s: Option<i64>
     pub texto: Texto
+    /// El idioma en que está, como código. Vacío si no se sabe.
+    pub idioma: str = ""
 }
 
 /// Lo que no se sabe va vacío, no a cero.

@@ -1,0 +1,118 @@
+/// Los filtros de una petición: ordenar lo encontrado y descartar lo que no encaja.
+///
+/// Cada canal los pone en su búsqueda si puede. Aquí se comprueban todos al leer, y se dice cuáles
+/// no puede cumplir un canal.
+namespace teselarify
+
+/// Lo que hay que saber de una fuente para pasarle los filtros.
+pub struct Revisable {
+    pub canal: str
+    pub titulo: str
+    pub autor: str
+    /// Descripción o resumen. Lo que se dice en un vídeo no cuenta.
+    pub texto: str = ""
+    /// Vacío si no se sabe.
+    pub idioma: str = ""
+    pub me_gusta: Option<i64> = .None
+    pub comentarios: Option<i64> = .None
+}
+
+/// Por qué se descarta, si se descarta.
+pub fn filtros_motivo(p: Peticion, r: Revisable) -> Option<str> {
+    if filtros_excluido(p, [r.titulo.clone(), r.autor.clone(), r.texto.clone()]) is .Some(motivo) { return .Some(motivo) }
+    let pedido = idioma_corto(p.idioma_fuentes)
+    if !pedido.is_empty() && r.canal != "instagram" {
+        let suyo = idioma_corto(r.idioma)
+        if suyo.is_empty() && r.canal != "tiktok" { return .Some("No se sabe en qué idioma está.") }
+        if !suyo.is_empty() && suyo != pedido { return .Some("Está en otro idioma ($suyo).") }
+    }
+    if p.interaccion_minima > 0 && r.canal != "papers" {
+        if r.me_gusta is .None && r.comentarios is .None { return .Some("No se sabe cuánta interacción tiene.") }
+        if (r.me_gusta ?? 0) + (r.comentarios ?? 0) < p.interaccion_minima { return .Some("Tiene menos interacción que la mínima.") }
+    }
+    .None
+}
+
+/// Lo mismo, para una fuente ya leída.
+pub fn filtros_de_fuente(p: Peticion, canal: str, f: FuenteNueva) -> Option<str> {
+    let r = Revisable { canal: canal.clone(), titulo: f.titulo.clone(), autor: f.autor.clone(), idioma: f.idioma.clone(), me_gusta: f.metricas.me_gusta, comentarios: f.metricas.comentarios }
+    if f.texto is .Hay { tramos, .. } {
+        for t in tramos {
+            if t.inicio_ms is .None { r.texto.push("${t.texto} ") }
+        }
+    }
+    filtros_motivo(p, r)
+}
+
+/// El término excluido que sale en alguno de esos textos. Se comparan palabras enteras, sin mirar
+/// mayúsculas ni tildes.
+pub fn filtros_excluido(p: Peticion, textos: Vec<str>) -> Option<str> {
+    if p.excluidos.is_empty() { return .None }
+    for texto in textos {
+        let palabras = filtros_palabras(texto)
+        for termino in p.excluidos {
+            if palabras.contains(filtros_palabras(termino)) { return .Some("Lleva el término excluido «$termino».") }
+        }
+    }
+    .None
+}
+
+/// Las palabras entre espacios, también delante y detrás: así se buscan enteras.
+priv fn filtros_palabras(texto: str) -> str { " ${std.text.join(papers_palabras(papers_sin_acentos(texto)), " ")} " }
+
+/// Lo que ese canal no puede cumplir de lo pedido.
+pub fn filtros_avisos(p: Peticion, canal: str) -> Vec<str> {
+    let avisos: Vec<str> = []
+    if p.orden == "interaccion" {
+        match canal {
+            "papers" => avisos.push("ordena por citas recibidas, y arXiv no las da: los suyos van detrás."),
+            "tiktok" => avisos.push("ordena por vistas, lo único que enseña la lista de una cuenta."),
+            "instagram" => avisos.push("la búsqueda por tema no dice la interacción: solo se ordenan las cuentas, y los reels del tema van detrás."),
+            _ => (),
+        }
+    }
+    if p.interaccion_minima > 0 && canal == "papers" { avisos.push("la interacción mínima no se aplica, porque un paper no tiene «me gusta» ni comentarios.") }
+    if !p.idioma_fuentes.is_empty() {
+        match canal {
+            "instagram" => avisos.push("el filtro de idioma no se aplica, porque Instagram no lo dice."),
+            "tiktok" => avisos.push("el idioma solo se comprueba en los vídeos con subtítulos; los demás entran sin saberlo."),
+            "papers" => if idioma_corto(p.idioma_fuentes) != "en" { avisos.push("en arXiv no se busca, porque sus resúmenes están en inglés.") },
+            _ => (),
+        }
+    }
+    avisos
+}
+
+/// Lo pedido con su enlace y los avisos se quedan delante. El resto, según el orden pedido; lo que
+/// no se sabe va detrás.
+pub fn filtros_ordenar(lista: Vec<Candidata>, orden: str) -> Vec<Candidata> {
+    if orden == "relevancia" { return lista.clone() }
+    let delante: Vec<Candidata> = []
+    let con: Vec<Candidata> = []
+    let sin: Vec<Candidata> = []
+    for c in lista {
+        if elegidas_va_delante(c) { delante.push(c.clone()) } else if filtros_valor(c, orden) is .Some(_) { con.push(c.clone()) } else { sin.push(c.clone()) }
+    }
+    con.sort_by_key({ c => -(filtros_valor(c, orden) ?? 0) })
+    for c in con { delante.push(c.clone()) }
+    for c in sin { delante.push(c.clone()) }
+    delante
+}
+
+priv fn filtros_valor(c: Candidata, orden: str) -> Option<i64> { if orden == "recientes" { c.fecha } else { c.interaccion } }
+
+/// Códigos de tres letras que usan algunas redes, y el de dos que les corresponde.
+const IDIOMAS_LARGOS: [(str, str); 34] = [
+    ("spa", "es"), ("eng", "en"), ("fra", "fr"), ("fre", "fr"), ("deu", "de"), ("ger", "de"), ("por", "pt"), ("ita", "it"),
+    ("cat", "ca"), ("glg", "gl"), ("eus", "eu"), ("nld", "nl"), ("dut", "nl"), ("jpn", "ja"), ("kor", "ko"), ("zho", "zh"), ("chi", "zh"),
+    ("cmn", "zh"), ("rus", "ru"), ("ukr", "uk"), ("ara", "ar"), ("tur", "tr"), ("pol", "pl"), ("hin", "hi"), ("ind", "id"),
+    ("vie", "vi"), ("tha", "th"), ("swe", "sv"), ("ron", "ro"), ("ell", "el"), ("ces", "cs"), ("hun", "hu"), ("heb", "he"), ("iw", "he"),
+]
+
+/// `en-US`, `eng-US` y `en` son `en`. Nada si no es un código.
+pub fn idioma_corto(codigo: str) -> str {
+    let base = std.text.ascii_lower_str(codigo.replace("_", "-").trim())
+    if (try base.split_once("-")) is .Ok(partes) { base = partes.before.clone() }
+    for (largo, corto) in IDIOMAS_LARGOS { if largo == base { return corto.clone() } }
+    if base.len() < 2 || base.len() > 3 || base == "und" { "" } else { base }
+}

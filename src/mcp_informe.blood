@@ -59,7 +59,8 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { 
     match estado {
         "redactando" => (),
         "completa" => fail ErrorDeUso { motivo: "La investigación $id ya tiene informe. Puedes leerlo con leer_informe." },
-        "planificada" | "recogiendo" => fail ErrorDeUso { motivo: "La investigación $id todavía está recogiendo fuentes. Espera a que esté en «redactando»." },
+        "planificada" => fail ErrorDeUso { motivo: "La investigación $id solo está planificada. Iníciala con iniciar_investigacion." },
+        "en cola" | "recogiendo" => fail ErrorDeUso { motivo: "La investigación $id todavía está recogiendo fuentes. Espera a que esté en «redactando»." },
         _ => fail ErrorDeUso { motivo: "La investigación $id está $estado y ya no admite informe." },
     }
     let i = llamada.decode<Informe>()?

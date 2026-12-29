@@ -47,21 +47,24 @@ def de_arxiv(n, titulo=None, autores=("Blas Inventado",), resumen="Otro resumen"
     }
 
 
-class ConPapers(PruebaConServidor):
-    def papers(self, openalex=(), arxiv=(), modo_openalex="", modo_arxiv="", desde_pagina=1):
-        """Pone un curl que contesta como OpenAlex y arXiv."""
-        carpeta = self.servidor.programas.carpeta
-        guion = carpeta / "papers.json"
-        guion.write_text(
-            json.dumps(
-                {
-                    "openalex": {"papers": list(openalex), "modo": modo_openalex, "desde_pagina": desde_pagina},
-                    "arxiv": {"papers": list(arxiv), "modo": modo_arxiv},
-                }
-            )
+def poner_papers(programas, openalex=(), arxiv=(), modo_openalex="", modo_arxiv="", desde_pagina=1, cuota=()):
+    """Pone un curl que contesta como OpenAlex y arXiv. `cuota` es lo que queda, el límite y los segundos."""
+    guion = programas.carpeta / "papers.json"
+    guion.write_text(
+        json.dumps(
+            {
+                "openalex": {"papers": list(openalex), "modo": modo_openalex, "desde_pagina": desde_pagina, "cuota": cuota},
+                "arxiv": {"papers": list(arxiv), "modo": modo_arxiv},
+            }
         )
-        falso = [sys.executable, "-I", str(RAIZ / "pruebas" / "papers_falso.py"), str(guion), str(carpeta / "curl.jsonl")]
-        self.servidor.programas.poner("curl", f'exec {shlex.join(falso)} "$@"\n')
+    )
+    falso = [sys.executable, "-I", str(RAIZ / "pruebas" / "papers_falso.py"), str(guion), str(programas.carpeta / "curl.jsonl")]
+    programas.poner("curl", f'exec {shlex.join(falso)} "$@"\n')
+
+
+class ConPapers(PruebaConServidor):
+    def papers(self, openalex=(), arxiv=(), **resto):
+        poner_papers(self.servidor.programas, openalex, arxiv, **resto)
 
     def llamadas(self, sitio=""):
         registro = self.servidor.programas.carpeta / "curl.jsonl"
@@ -79,14 +82,15 @@ class ConPapers(PruebaConServidor):
     def comprobar_que_sigue_con_el_otro(self, modo, motivo):
         for caido, otro in (("OpenAlex", "arXiv"), ("arXiv", "OpenAlex")):
             with self.subTest(caido=caido):
-                self.papers([de_openalex(1)], [de_arxiv(1)], **{f"modo_{caido.lower()}": modo})
-                i, [fuente] = self.recoger(max_fuentes=1)
+                diez = range(1, 11)
+                self.papers([de_openalex(n) for n in diez], [de_arxiv(n) for n in diez], **{f"modo_{caido.lower()}": modo})
+                i, fuentes = self.recoger(max_fuentes=10)
                 [canal] = i["canales"]
                 self.assertEqual(canal["estado"], "activo")
                 self.assertIn(caido, canal["motivo"])
                 self.assertIn(motivo, canal["motivo"])
                 self.assertNotIn(otro, canal["motivo"])
-                self.assertIn(otro, fuente["titulo"])
+                self.assertTrue(all(otro in f["titulo"] for f in fuentes), fuentes)
                 self.assertIn(motivo, self.servidor.ver(f"/investigaciones/{i['id']}").texto)
 
 
@@ -103,9 +107,9 @@ class Recoger(ConPapers):
             ],
             [de_arxiv(3, "Na$_3$ & more\n  cells", ["Blas Uno"], "First line\nsecond <line>", hace_dias=5)],
         )
-        i, fuentes = self.recoger(max_fuentes=2)
+        i, fuentes = self.recoger(max_fuentes=10)
         [canal] = i["canales"]
-        self.assertEqual((canal["estado"], canal["recogidas"], canal["motivo"]), ("activo", 2, ""))
+        self.assertEqual((canal["estado"], canal["recogidas"], canal["motivo"]), ("corto", 2, "Se recogieron 2 de 10 (0 descartadas, 0 con fallo). No hay más resultados."))
         self.assertEqual(
             fuentes[0],
             {
@@ -138,7 +142,7 @@ class Recoger(ConPapers):
 
     def test_pide_solo_las_palabras_del_tema_y_las_fechas(self):
         self.papers([de_openalex(1)], [de_arxiv(1)])
-        i, _ = self.recoger(tema='Sodium-ion OR "solid (state)" & filter=x ñu', objetivo="Secreto", max_fuentes=2, antiguedad="7d")
+        i, _ = self.recoger(tema='Sodium-ion OR "solid (state)" & filter=x ñu', objetivo="Secreto", max_fuentes=10, antiguedad="7d")
         self.assertEqual(i["fuentes"], 2)
         [openalex] = self.llamadas("openalex")
         [arxiv] = self.llamadas("arxiv")
@@ -180,11 +184,11 @@ class Recoger(ConPapers):
 
     def test_no_pide_a_arxiv_mas_de_una_vez_cada_tres_segundos(self):
         self.papers([de_openalex(1)], [de_arxiv(1)])
-        self.recoger(max_fuentes=2)
+        self.recoger(max_fuentes=10)
         # Tampoco si se reinicia entre una y otra.
         self.servidor.parar()
         self.servidor.arrancar()
-        self.recoger(max_fuentes=2)
+        self.recoger(max_fuentes=10)
         primera, segunda = self.llamadas("arxiv")
         self.assertGreaterEqual(segunda["hora"] - primera["hora"], 3)
 
@@ -266,12 +270,12 @@ class Fallos(ConPapers):
 
     def test_explica_que_openalex_ha_gastado_el_uso_gratuito_del_dia(self):
         self.papers([], [de_arxiv(1)], modo_openalex='http:429:{"reason":"daily_budget"}')
-        i, _ = self.recoger(max_fuentes=1)
+        i, _ = self.recoger(max_fuentes=10)
         self.assertIn("uso gratuito de hoy", i["canales"][0]["motivo"])
 
     def test_explica_por_que_arxiv_rechaza_una_busqueda(self):
         self.papers([de_openalex(1)], [{**de_arxiv(1, "Error", resumen="Invalid query"), "id": "https://arxiv.org/api/errors"}])
-        i, fuentes = self.recoger(max_fuentes=1)
+        i, fuentes = self.recoger(max_fuentes=10)
         self.assertEqual(len(fuentes), 1)
         self.assertIn("Invalid query", i["canales"][0]["motivo"])
 
@@ -311,7 +315,7 @@ class Colgado(ConPapers):
 
 class ConOtrosCanales(ConPapers):
     def videos(self, cuantos, **resto):
-        self.servidor.programas.youtube([video(f"aaaaaaaaaa{n}", f"Vídeo {n}") for n in range(cuantos)], **resto)
+        self.servidor.programas.youtube([video(f"aaaaaaaaa{n:02}", f"Vídeo {n}") for n in range(cuantos)], **resto)
 
     def repartidas(self, i):
         return {c["canal"]: (c["estado"], c["recogidas"]) for c in i["canales"]}
@@ -320,50 +324,50 @@ class ConOtrosCanales(ConPapers):
         sin_red = "error:ERROR: sin red"
         for canales in (["youtube", "papers"], ["papers", "youtube"]):
             with self.subTest("falla YouTube", canales=canales):
-                self.videos(8, buscar=sin_red)
-                self.papers([de_openalex(n) for n in range(1, 9)])
-                i, _ = self.recoger(max_fuentes=6, canales=canales)
-                self.assertEqual(self.repartidas(i), {"youtube": ("fallido", 0), "papers": ("activo", 6)})
+                self.videos(12, buscar=sin_red)
+                self.papers([de_openalex(n) for n in range(1, 13)])
+                i, _ = self.recoger(max_fuentes=10, canales=canales)
+                self.assertEqual(self.repartidas(i), {"youtube": ("fallido", 0), "papers": ("activo", 10)})
             with self.subTest("fallan los papers", canales=canales):
-                self.videos(8)
+                self.videos(12)
                 self.papers(modo_openalex="sin red", modo_arxiv="sin red")
-                i, fuentes = self.recoger(max_fuentes=6, canales=canales)
-                self.assertEqual(self.repartidas(i), {"youtube": ("activo", 6), "papers": ("fallido", 0)})
-                self.assertEqual([f["numero"] for f in fuentes], [1, 2, 3, 4, 5, 6])
+                i, fuentes = self.recoger(max_fuentes=10, canales=canales)
+                self.assertEqual(self.repartidas(i), {"youtube": ("activo", 10), "papers": ("fallido", 0)})
+                self.assertEqual([f["numero"] for f in fuentes], list(range(1, 11)))
 
     def test_la_parte_que_un_canal_da_a_medias_tambien_se_cubre(self):
         for canales in (["youtube", "papers"], ["papers", "youtube"]):
             with self.subTest(canales=canales):
-                self.videos(8)
+                self.videos(12)
                 self.papers([de_openalex(1)])
-                i, _ = self.recoger(max_fuentes=6, canales=canales)
-                self.assertEqual(self.repartidas(i), {"youtube": ("activo", 5), "papers": ("corto", 1)})
+                i, _ = self.recoger(max_fuentes=10, canales=canales)
+                self.assertEqual(self.repartidas(i), {"youtube": ("activo", 9), "papers": ("corto", 1)})
 
     def test_no_vuelve_a_un_canal_que_pidio_parar(self):
         self.videos(4)
         guion = self.servidor.programas.carpeta / "youtube.json"
         datos = json.loads(guion.read_text())
-        datos["videos"]["aaaaaaaaaa1"]["leer"] = "error:ERROR: HTTP Error 429: Too Many Requests"
+        datos["videos"]["aaaaaaaaa01"]["leer"] = "error:ERROR: HTTP Error 429: Too Many Requests"
         guion.write_text(json.dumps(datos))
         self.papers(modo_openalex="sin red", modo_arxiv="sin red")
-        i, _ = self.recoger(max_fuentes=4, canales=["youtube", "papers"])
+        i, _ = self.recoger(max_fuentes=10, canales=["youtube", "papers"])
         self.assertEqual(self.repartidas(i), {"youtube": ("corto", 1), "papers": ("fallido", 0)})
-        self.assertEqual(self.servidor.programas.veces_leido("aaaaaaaaaa1"), 1)
-        self.assertEqual(self.servidor.programas.veces_leido("aaaaaaaaaa2"), 0)
+        self.assertEqual(self.servidor.programas.veces_leido("aaaaaaaaa01"), 1)
+        self.assertEqual(self.servidor.programas.veces_leido("aaaaaaaaa02"), 0)
 
     def test_tras_reiniciar_no_repite_la_busqueda_ni_olvida_el_aviso(self):
-        self.videos(3)
+        self.videos(12)
         self.papers([de_openalex(1)], modo_arxiv="sin red")
-        self.servidor.programas.retener("aaaaaaaaaa1")
-        numero = self.servidor.investigar(max_fuentes=4, canales=["papers", "youtube"])
+        self.servidor.programas.retener("aaaaaaaaa01")
+        numero = self.servidor.investigar(max_fuentes=10, canales=["papers", "youtube"])
         tope = time.monotonic() + 10
-        while not self.servidor.programas.veces_leido("aaaaaaaaaa1") and time.monotonic() < tope:
+        while not self.servidor.programas.veces_leido("aaaaaaaaa01") and time.monotonic() < tope:
             time.sleep(0.02)
         self.servidor.parar()
-        self.servidor.programas.soltar("aaaaaaaaaa1")
+        self.servidor.programas.soltar("aaaaaaaaa01")
         self.servidor.arrancar()
         i = self.servidor.esperar_estado(numero, "redactando")
-        self.assertEqual(self.repartidas(i), {"papers": ("corto", 1), "youtube": ("activo", 3)})
+        self.assertEqual(self.repartidas(i), {"papers": ("corto", 1), "youtube": ("activo", 9)})
         self.assertIn("arXiv", i["canales"][0]["motivo"])
         self.assertEqual(len(self.llamadas()), 2)
 

@@ -23,7 +23,7 @@ CUENTA = {"canal": "instagram", "cuenta": "@Sodio.Lab"}
 class Instagram(PruebaConServidor):
     def investigar(self, paginas, estado="redactando", tema="Baterías de sodio", **resto):
         poner_red(self.servidor.programas, paginas)
-        numero = self.servidor.investigar(tema, **{"canales": ["instagram"], "max_fuentes": 5, **resto})
+        numero = self.servidor.investigar(tema, **{"canales": ["instagram"], "max_fuentes": 10, **resto})
         return self.servidor.esperar_estado(numero, estado)
 
     def fuentes(self, i):
@@ -83,7 +83,7 @@ class Instagram(PruebaConServidor):
                 **instagram_publicacion(a),
                 **instagram_publicacion(b),
             },
-            max_fuentes=3,
+            max_fuentes=10,
             cuentas=[CUENTA],
             enlaces=[instagram_enlace(elegido)],
         )
@@ -95,7 +95,7 @@ class Instagram(PruebaConServidor):
     def test_sin_chromium_ni_cuentas_queda_desactivado_y_los_demas_siguen(self):
         self.servidor.programas.quitar("chromium")
         self.servidor.programas.youtube([video("aaaaaaaaaa1")])
-        i = self.investigar({}, canales=["instagram", "youtube"], max_fuentes=1)
+        i = self.investigar({}, canales=["instagram", "youtube"], max_fuentes=10)
         instagram, youtube = i["canales"]
         self.assertEqual(instagram["estado"], "desactivado")
         self.assertIn("Chromium", instagram["motivo"])
@@ -175,7 +175,7 @@ class Instagram(PruebaConServidor):
         i = self.investigar(
             {**instagram_publicacion(codigo), **tiktok_video("aa", clave)},
             canales=["tiktok", "instagram"],
-            max_fuentes=2,
+            max_fuentes=10,
             enlaces=[instagram_enlace(codigo), tiktok_enlace("aa", clave)],
         )
         self.assertEqual([f["canal"] for f in self.fuentes(i)], ["tiktok", "instagram"])

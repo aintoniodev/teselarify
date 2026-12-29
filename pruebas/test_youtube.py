@@ -30,7 +30,7 @@ class Recoger(PruebaConServidor):
         tercero = video("aaaaaaaaaa3", "Sin subtítulos")
         self.servidor.programas.youtube([primero, segundo, tercero])
 
-        numero = self.servidor.investigar(objetivo="Elegir batería", max_fuentes=3)
+        numero = self.servidor.investigar(objetivo="Elegir batería", max_fuentes=10)
         i = self.servidor.esperar_estado(numero, "redactando")
 
         self.assertEqual(i["tema"], "Baterías de sodio")
@@ -41,12 +41,13 @@ class Recoger(PruebaConServidor):
             [
                 {
                     "canal": "youtube",
-                    "estado": "activo",
-                    "motivo": "",
+                    "estado": "corto",
+                    "motivo": "Se recogieron 3 de 10 (0 descartadas, 0 con fallo). No hay más resultados.",
                     "terminado": True,
-                    "pedidas": 3,
+                    "pedidas": 10,
                     "recogidas": 3,
                     "descartadas": 0,
+                    "descartes": [],
                     "fallidas": 0,
                 }
             ],
@@ -90,7 +91,7 @@ class Recoger(PruebaConServidor):
     def test_el_tema_llega_a_youtube_como_texto_y_no_como_opcion(self):
         self.servidor.programas.youtube(videos(1))
         tema = '--exec "touch /tmp/x" & sp=1 #ñ 100%'
-        self.servidor.esperar_estado(self.servidor.investigar(tema, max_fuentes=1), "redactando")
+        self.servidor.esperar_estado(self.servidor.investigar(tema, max_fuentes=10), "redactando")
         busqueda = self.servidor.programas.llamadas()[0]
         self.assertEqual(busqueda[-2], "--")
         consulta = urllib.parse.parse_qs(urllib.parse.urlsplit(busqueda[-1]).query)
@@ -100,7 +101,7 @@ class Recoger(PruebaConServidor):
     def test_no_pide_lo_que_no_parece_un_video(self):
         raros = [{"id": "--exec"}, {"id": "../../../aa"}, {"id": None}, {"title": "sin clave"}, {"id": "aaaaaaaaaa1"}]
         self.servidor.programas.youtube(videos(1), busqueda=raros)
-        i = self.servidor.esperar_estado(self.servidor.investigar(max_fuentes=5), "redactando")
+        i = self.servidor.esperar_estado(self.servidor.investigar(max_fuentes=10), "redactando")
         self.assertEqual(i["fuentes"], 1)
         self.assertEqual(i["canales"][0]["estado"], "corto")
         self.assertEqual(len(self.servidor.programas.llamadas()), 2)
@@ -123,7 +124,7 @@ class Recoger(PruebaConServidor):
                 con("aaaaaaaaaa5", None, [".*", "fr"]),
             ]
         )
-        numero = self.servidor.investigar(max_fuentes=5)
+        numero = self.servidor.investigar(max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
         fuentes = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
         self.assertEqual(
@@ -146,18 +147,26 @@ class Recoger(PruebaConServidor):
                 video("aaaaaaaaaa4", hace_dias=6),
             ]
         )
-        numero = self.servidor.investigar(max_fuentes=2, antiguedad="7d")
+        numero = self.servidor.investigar(max_fuentes=10, antiguedad="7d")
         i = self.servidor.esperar_estado(numero, "redactando")
         [canal] = i["canales"]
         self.assertEqual((canal["estado"], canal["recogidas"], canal["descartadas"]), ("corto", 1, 3))
-        self.assertIn("1 de 2", canal["motivo"])
+        self.assertIn("1 de 10", canal["motivo"])
+        self.assertEqual(
+            {d["motivo"]: d["cuantas"] for d in canal["descartes"]},
+            {
+                "Es un directo que aún no ha terminado.": 1,
+                "No se sabe cuándo se publicó.": 1,
+                "Se publicó antes de lo pedido.": 1,
+            },
+        )
         [fuente] = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
         self.assertTrue(fuente["enlace"].endswith("aaaaaaaaaa4"))
 
     def test_el_agente_lee_un_texto_largo_por_partes(self):
         largo = con_subtitulos(video("aaaaaaaaaa1"), "es", [(n * 1000, 1000, f"{n} " + "x" * 90) for n in range(1000)])
         self.servidor.programas.youtube([largo])
-        numero = self.servidor.investigar(max_fuentes=1)
+        numero = self.servidor.investigar(max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
         leidos, desde, partes = [], 0, 0
         while desde is not None:
@@ -172,7 +181,7 @@ class Recoger(PruebaConServidor):
 
 class Fallos(PruebaConServidor):
     def preparar(self):
-        self.servidor.espera = 1
+        self.servidor.espera = 3
 
     def test_un_video_que_falla_no_detiene_los_demas_y_se_dice_por_que(self):
         lista = videos(7)
@@ -186,7 +195,7 @@ class Fallos(PruebaConServidor):
         lista[5]["subtitulos"] = "roto"
         self.servidor.programas.youtube(lista)
 
-        numero = self.servidor.investigar(max_fuentes=7)
+        numero = self.servidor.investigar(max_fuentes=10)
         i = self.servidor.esperar_estado(numero, "redactando")
         [canal] = i["canales"]
         self.assertEqual((canal["estado"], canal["recogidas"], canal["fallidas"]), ("corto", 3, 4))
@@ -194,7 +203,7 @@ class Fallos(PruebaConServidor):
         motivos = [f["motivo"] for f in i["faltan"]]
         self.assertIn("Private <b>video</b>", motivos[0])
         self.assertIn("cortados", motivos[1])
-        self.assertIn("no contestó en 1 segundos", motivos[2])
+        self.assertIn("no contestó en 3 segundos", motivos[2])
         self.assertIn("confirm your age", motivos[3])
         fuentes = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
         self.assertIn("no contestó", fuentes[0]["sin_texto"])
@@ -234,7 +243,7 @@ class Fallos(PruebaConServidor):
                 lista[1][donde] = "error:" + LIMITADO
                 self.servidor.programas.youtube(lista)
                 antes = len(self.servidor.programas.llamadas())
-                i = self.servidor.esperar_estado(self.servidor.investigar(max_fuentes=5), "redactando")
+                i = self.servidor.esperar_estado(self.servidor.investigar(max_fuentes=10), "redactando")
                 [canal] = i["canales"]
                 self.assertEqual(canal["estado"], "corto")
                 self.assertIn("limitando", canal["motivo"])
@@ -249,14 +258,14 @@ class Fallos(PruebaConServidor):
         for v in lista:
             v["leer"] = "error:ERROR: sin red"
         self.servidor.programas.youtube(lista)
-        i = self.servidor.esperar_estado(self.servidor.investigar(max_fuentes=9), "fallida")
+        i = self.servidor.esperar_estado(self.servidor.investigar(max_fuentes=10), "fallida")
         self.assertIn("5 fallos seguidos", i["motivo"])
         self.assertIn("sin red", i["motivo"])
         self.assertEqual(i["canales"][0]["fallidas"], 5)
 
     def test_se_eligen_los_canales_y_se_rechazan_los_que_no_valen(self):
         self.servidor.programas.youtube(videos(1))
-        numero = self.servidor.investigar(max_fuentes=1, canales=["youtube"])
+        numero = self.servidor.investigar(max_fuentes=10, canales=["youtube"])
         i = self.servidor.esperar_estado(numero, "redactando")
         self.assertEqual([c["canal"] for c in i["canales"]], ["youtube"])
 
@@ -290,25 +299,25 @@ class Fallos(PruebaConServidor):
 class Seguir(PruebaConServidor):
     def empezar_y_parar_en(self, clave, cuantos=4):
         """Una investigación detenida mientras lee ese vídeo."""
-        self.servidor.programas.youtube(videos(cuantos))
+        self.servidor.programas.youtube(videos(cuantos), busquedas={"Otro": [{"id": "aaaaaaaaaa1"}]})
         self.servidor.programas.retener(clave)
-        numero = self.servidor.investigar(max_fuentes=cuantos)
+        numero = self.servidor.investigar(max_fuentes=10)
         self.assertTrue(esperar_a(lambda: self.servidor.programas.veces_leido(clave) == 1))
         return numero
 
     def test_el_avance_se_ve_mientras_recoge_y_no_ocupa_a_los_demas(self):
         numero = self.empezar_y_parar_en("aaaaaaaaaa3")
-        en_cola = [self.servidor.investigar(f"Otro {n}", max_fuentes=1) for n in range(5)]
+        en_cola = [self.servidor.investigar(f"Otro {n}", max_fuentes=10) for n in range(5)]
         antes = time.monotonic()
         i = self.servidor.usar("consultar_investigacion", id=numero)
         self.assertEqual((i["estado"], i["fuentes"]), ("recogiendo", 2))
         self.assertEqual(i["canales"][0]["terminado"], False)
         panel = self.servidor.ver(f"/investigaciones/{numero}").texto
-        self.assertIn("2 de 4 fuentes", panel)
+        self.assertIn("2 de 10 fuentes", panel)
         self.assertIn('data-en-marcha="si"', panel)
         self.assertIn('src="/panel.js"', panel)
         self.assertIn("data-en-marcha", self.servidor.ver("/panel.js").texto)
-        self.assertEqual(self.servidor.usar("consultar_investigacion", id=en_cola[0])["estado"], "planificada")
+        self.assertEqual(self.servidor.usar("consultar_investigacion", id=en_cola[0])["estado"], "en cola")
         self.assertLess(time.monotonic() - antes, 2)
 
         self.servidor.programas.soltar("aaaaaaaaaa3")
@@ -319,7 +328,7 @@ class Seguir(PruebaConServidor):
 
     def test_cancelar_corta_lo_que_estaba_leyendo_y_conserva_lo_recogido(self):
         numero = self.empezar_y_parar_en("aaaaaaaaaa3")
-        siguiente = self.servidor.investigar("Otro", max_fuentes=1)
+        siguiente = self.servidor.investigar("Otro", max_fuentes=10)
         self.assertEqual(self.servidor.usar("cancelar_investigacion", id=numero)["estado"], "cancelada")
         # Pasa a la siguiente aunque el vídeo siga sin contestar.
         self.servidor.esperar_estado(siguiente, "redactando", segundos=5)
@@ -383,7 +392,7 @@ class Panel(PruebaConServidor):
         malo = "<script>alert(1)</script>"
         v = con_subtitulos(video("aaaaaaaaaa1", malo, channel=malo), "es", [(61500, 10, malo)])
         self.servidor.programas.youtube([v])
-        numero = self.servidor.investigar(malo, objetivo=malo, max_fuentes=1)
+        numero = self.servidor.investigar(malo, objetivo=malo, max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
         for ruta in ["/", f"/investigaciones/{numero}", f"/investigaciones/{numero}/fuentes/1"]:
             with self.subTest(ruta):

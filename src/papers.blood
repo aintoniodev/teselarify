@@ -15,6 +15,8 @@ const PAPERS_PAGINA: i64 = 100
 /// Tres segundos y un margen, porque se cuenta desde que se lanza curl.
 const PAPERS_TURNO_NS: i64 = 3_200_000_000
 const PAPERS_TIPOS: str = "article|review|preprint|conference-paper|data-paper|software-paper"
+/// Páginas al día sin clave, mientras OpenAlex no diga otra cosa: 0,10 dólares.
+const OPENALEX_PAGINAS_AL_DIA: i64 = 100
 const PAPERS_CORTADA: str = "la respuesta llegó cortada o con un formato que no se entiende."
 
 /// Lo que se guarda en `Candidata.datos`.
@@ -42,30 +44,68 @@ priv struct Paper {
 
 // --- Buscar ---
 
-pub fn papers_buscar(e: Encargo) -> Busqueda needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
-    let palabras = papers_palabras(e.tema)
-    if palabras.is_empty() { fail .Fallo { motivo: "El tema no tiene ninguna palabra que buscar." } }
-    let cuantos = std.num.min(std.num.max(e.pedidas + 10, PAPERS_PAGINA), 1000)
+pub fn papers_buscar(e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    let cuantos = papers_por_busqueda(e.pedidas, e.busquedas.len().to_i64())
     let avisos: Vec<str> = []
-    let de_openalex: Vec<Paper> = []
-    let de_arxiv: Vec<Paper> = []
-    // Lo que se leyó antes de un fallo queda en la lista.
-    let bien_openalex = papers_anotar("OpenAlex", try openalex_buscar(palabras, cuantos, e, mut de_openalex), mut avisos)?
-    let bien_arxiv = papers_anotar("arXiv", try arxiv_buscar(palabras, cuantos, e, mut de_arxiv), mut avisos)?
+    // Una lista por sitio y búsqueda. Lo que se leyó antes de un fallo queda en ella.
+    let listas: Vec<Vec<Paper>> = []
+    let sigue_openalex = true
+    // Todos los resúmenes de arXiv están en inglés.
+    let en_ingles = e.peticion.idioma_fuentes.is_empty() || idioma_corto(e.peticion.idioma_fuentes) == "en"
+    let sigue_arxiv = en_ingles
+    let alguna = false
+    for busqueda in e.busquedas {
+        let palabras = papers_palabras(busqueda)
+        if palabras.is_empty() { continue }
+        alguna = true
+        // A un sitio que ha fallado no se le insiste con las demás búsquedas.
+        if sigue_openalex {
+            let suyos: Vec<Paper> = []
+            sigue_openalex = papers_anotar("OpenAlex", try openalex_buscar(palabras, cuantos, e, mut suyos), mut avisos)?
+            if sigue_openalex || !suyos.is_empty() { listas.push(suyos) }
+        }
+        if sigue_arxiv {
+            let suyos: Vec<Paper> = []
+            sigue_arxiv = papers_anotar("arXiv", try arxiv_buscar(palabras, cuantos, e, mut suyos), mut avisos)?
+            if sigue_arxiv { listas.push(suyos) }
+        }
+    }
+    if !alguna { fail .Fallo { motivo: "El tema no tiene ninguna palabra que buscar." } }
     let aviso = std.text.join(avisos, " ")
-    if !bien_openalex && !bien_arxiv && de_openalex.is_empty() { fail .Fallo { motivo: aviso } }
+    if listas.is_empty() { fail .Fallo { motivo: aviso } }
 
-    // Cada sitio da los suyos del mejor al peor: se alternan.
-    let papers: Vec<Paper> = []
-    for i in 0..std.num.max(de_openalex.len(), de_arxiv.len()) {
-        if i < de_openalex.len() { papers_unir(mut papers, de_openalex[i].clone()) }
-        if i < de_arxiv.len() { papers_unir(mut papers, de_arxiv[i].clone()) }
+    // Cada lista va del mejor al peor: se alternan.
+    let juntos = PapersJuntos { papers: [], por_id: std.Map.new(), por_titulo: std.Map.new() }
+    let largo: u64 = 0
+    for lista in listas { largo = std.num.max(largo, lista.len()) }
+    for i in 0..largo {
+        for lista in listas { if i < lista.len() { papers_unir(mut juntos, lista[i].clone()) } }
     }
     let candidatas: Vec<Candidata> = []
-    for p in papers {
-        candidatas.push(Candidata { clave: p.enlace.clone(), titulo: p.titulo.clone(), enlace: p.enlace.clone(), datos: std.json.encode(p.datos) })
+    for sitio in juntos.papers {
+        let .Some(p) = sitio else { continue }
+        candidatas.push(Candidata {
+            clave: p.enlace.clone(),
+            titulo: p.titulo.clone(),
+            enlace: p.enlace.clone(),
+            datos: std.json.encode(p.datos),
+            fecha: papers_ultimo_segundo(p.datos.publicada_en ?? ""),
+            interaccion: p.datos.citas,
+        })
     }
     Busqueda { candidatas, aviso }
+}
+
+/// Lo que se pide en cada búsqueda. Con varias se repiten papers: se pide el doble de su parte.
+priv fn papers_por_busqueda(pedidas: i64, busquedas: i64) -> i64 {
+    let suyas = if busquedas <= 1 { pedidas } else { pedidas * 2 / busquedas }
+    std.num.min(std.num.max(suyas + 10, PAPERS_PAGINA), 1000)
+}
+
+/// Las páginas de OpenAlex que se pedirán como mucho. Cada una gasta cuota.
+pub fn papers_paginas(pedidas: i64, busquedas: i64) -> i64 {
+    if pedidas <= 0 { return 0 }
+    (papers_por_busqueda(pedidas, busquedas) + PAPERS_PAGINA - 1) / PAPERS_PAGINA * busquedas
 }
 
 /// Dice si un sitio contestó bien. Si no, anota por qué y se sigue con el otro.
@@ -82,7 +122,7 @@ priv fn papers_anotar(sitio: str, resultado: Result<(), FalloCanal>, mut avisos:
 }
 
 /// Las palabras del tema en minúsculas y sin signos: así ninguna es un operador de búsqueda.
-priv fn papers_palabras(tema: str) -> Vec<str> {
+fn papers_palabras(tema: str) -> Vec<str> {
     let palabras: Vec<str> = []
     let actual = ""
     for c in std.text.lower(tema).chars() {
@@ -104,8 +144,9 @@ priv fn papers_parametro(mut direccion: str, nombre: str, valor: str) {
 }
 
 /// Pide una dirección y da su contenido solo si la respuesta es buena.
-priv fn papers_pedir(sitio: str, direccion: str, e: Encargo) -> std.bytes.Bytes needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+priv fn papers_pedir(sitio: str, direccion: str, e: Encargo) -> std.bytes.Bytes needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let r = descargar(direccion, e)?
+    if sitio == "OpenAlex" { openalex_anotar_cuota(r) }
     if r.estado == 200 { return r.cuerpo.clone() }
     if r.estado == 429 {
         if std.text.from_utf8_lossy(r.cuerpo.view_of()).contains("daily_budget") {
@@ -119,6 +160,20 @@ priv fn papers_pedir(sitio: str, direccion: str, e: Encargo) -> std.bytes.Bytes 
 }
 
 // --- OpenAlex ---
+
+/// Guarda la cuota que dice OpenAlex, en páginas. Si no la dice o no se puede guardar, se queda
+/// como estaba: no es motivo para dejar de buscar.
+priv fn openalex_anotar_cuota(r: Descarga) needs { Almacen, std.sys.Clock } {
+    if r.cuota.len() < 3 { return }
+    let restante = std.num.parse_f64(r.cuota[0]) ?? -1.0
+    let limite = std.num.parse_f64(r.cuota[1]) ?? -1.0
+    let segundos = std.num.parse_i64(r.cuota[2]) ?? -1
+    if !(restante >= 0.0 && restante < 1_000_000.0 && limite > 0.0 && limite < 1_000_000.0) || segundos < 0 || segundos > 172_800 { return }
+    let ahora = std.sys.Clock.wall().ns / 1_000_000_000
+    // Cada página cuesta 0,001. El pico evita perder una por el redondeo.
+    let vista = CuotaVista { restante: (restante * 1000.0 + 0.01).to_i64(), limite: (limite * 1000.0 + 0.01).to_i64(), vista_en: ahora, hasta: ahora + segundos }
+    let _ = try Almacen.anotar_cuota("openalex", vista)
+}
 
 @derive(std.Json)
 priv struct OpenAlexPagina { results: Vec<OpenAlexPaper> }
@@ -146,13 +201,22 @@ priv struct OpenAlexAutor { display_name: Option<str> = .None }
 @derive(std.Json)
 priv struct OpenAlexLugar { landing_page_url: Option<str> = .None }
 
-priv fn openalex_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+priv fn openalex_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let filtro = "is_retracted:false,has_abstract:true,type:$PAPERS_TIPOS"
     if e.desde is .Some(desde) { filtro.push(",from_publication_date:${papers_dia(desde)}") }
+    let idioma = idioma_corto(e.peticion.idioma_fuentes)
+    if !idioma.is_empty() { filtro.push(",language:$idioma") }
+    let texto = std.text.join(palabras, " ")
+    for termino in e.peticion.excluidos { texto.push(" NOT \"${std.text.join(papers_palabras(termino), " ")}\"") }
     let direccion = "https://api.openalex.org/works"
-    papers_parametro(mut direccion, "search.title_and_abstract", std.text.join(palabras, " "))
+    papers_parametro(mut direccion, "search.title_and_abstract", texto)
     papers_parametro(mut direccion, "filter", filtro)
     papers_parametro(mut direccion, "select", "id,doi,display_name,publication_date,authorships,cited_by_count,language,abstract_inverted_index,locations")
+    match e.peticion.orden {
+        "interaccion" => papers_parametro(mut direccion, "sort", "cited_by_count:desc"),
+        "recientes" => papers_parametro(mut direccion, "sort", "publication_date:desc"),
+        _ => (),
+    }
     papers_parametro(mut direccion, "per_page", "$PAPERS_PAGINA")
     let pagina: i64 = 1
     while (pagina - 1) * PAPERS_PAGINA < cuantos {
@@ -223,12 +287,13 @@ priv fn openalex_resumen(indice: Option<std.Map<str, Vec<i64>>>) -> str {
 
 // --- arXiv ---
 
-priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let busqueda = "all:${std.text.join(palabras, " AND all:")}"
     if e.desde is .Some(desde) { busqueda.push(" AND submittedDate:[${papers_dia(desde).replace("-", "")}0000 TO 299912312359]") }
+    for termino in e.peticion.excluidos { busqueda.push(" ANDNOT all:\"${std.text.join(papers_palabras(termino), " ")}\"") }
     let direccion = "https://export.arxiv.org/api/query"
     papers_parametro(mut direccion, "search_query", busqueda)
-    papers_parametro(mut direccion, "sortBy", "relevance")
+    papers_parametro(mut direccion, "sortBy", if e.peticion.orden == "recientes" { "submittedDate" } else { "relevance" })
     papers_parametro(mut direccion, "max_results", "$cuantos")
     arxiv_esperar_turno(e)?
     let cuerpo = papers_pedir("arXiv", direccion, e)?
@@ -337,24 +402,34 @@ priv fn arxiv_paper(a: ArxivEntrada) -> Option<Paper> {
 
 // --- Reconocer el mismo paper ---
 
+/// Los papers por orden de llegada, con índices para no compararlos todos con todos.
+priv struct PapersJuntos {
+    /// `.None` es el hueco de uno que se unió con otro anterior.
+    papers: Vec<Option<Paper>>
+    por_id: std.Map<str, u64>
+    por_titulo: std.Map<str, Vec<u64>>
+}
+
 /// Añade el paper o lo une con los que ya estaban y son el mismo. Puede ser el nexo entre dos
 /// que hasta ahora parecían distintos.
-priv fn papers_unir(mut papers: Vec<Paper>, nuevo: Paper) {
-    let resto: Vec<Paper> = []
-    let sitio: Option<u64> = .None
+priv fn papers_unir(mut juntos: PapersJuntos, nuevo: Paper) {
+    let posibles: Vec<u64> = juntos.por_titulo.lookup(nuevo.titulo_llano) ?? []
+    for id in nuevo.ids {
+        if juntos.por_id.lookup(id) is .Some(i) { posibles.push(i) }
+    }
+    posibles.sort_by_key({ i => i })
+    let sitio = juntos.papers.len()
     let unido = nuevo.clone()
-    for p in papers {
-        if papers_es_el_mismo(p, unido) {
-            if sitio is .None { sitio = .Some(resto.len()); resto.push(p.clone()) }
-            unido = papers_mezclar(p, unido)
-        } else {
-            resto.push(p.clone())
-        }
+    for i in posibles {
+        let .Some(p) = juntos.papers[i].clone() else { continue }
+        if !papers_es_el_mismo(p, unido) { continue }
+        if sitio == juntos.papers.len() { sitio = i }
+        juntos.papers[i] = .None
+        unido = papers_mezclar(p, unido)
     }
-    match sitio {
-        .Some(i) => { resto[i] = unido; papers = resto }
-        .None => papers.push(unido),
-    }
+    for id in unido.ids { juntos.por_id.insert(id.clone(), sitio) }
+    if !unido.titulo_llano.is_empty() { juntos.por_titulo.push_entry(unido.titulo_llano.clone(), sitio) }
+    if sitio == juntos.papers.len() { juntos.papers.push(.Some(unido)) } else { juntos.papers[sitio] = .Some(unido) }
 }
 
 priv fn papers_es_el_mismo(a: Paper, b: Paper) -> bool {
@@ -436,7 +511,7 @@ const PAPERS_ACENTOS: [(str, str); 8] = [
     ("u", "úùûüū"), ("n", "ñńň"), ("c", "çćč"), ("s", "šś"),
 ]
 
-priv fn papers_sin_acentos(texto: str) -> str {
+fn papers_sin_acentos(texto: str) -> str {
     let limpio = std.text.lower(texto)
     if limpio.is_ascii() { return limpio }
     for (sin, con) in PAPERS_ACENTOS {
@@ -510,6 +585,7 @@ pub fn papers_leer(c: Candidata, e: Encargo) -> Lectura fails { FalloCanal } {
             } else {
                 .Hay { tipo: "resumen", idioma: p.idioma.clone(), tramos: [Tramo { texto: p.resumen.clone() }] }
             },
+            idioma: p.idioma.clone(),
         },
         parar: .None,
     }

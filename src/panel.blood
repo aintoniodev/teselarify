@@ -23,7 +23,7 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
 /// `informe` va vacío mientras no lo haya.
 pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes, informe: html.Html) -> html.Html {
-    let en_marcha = i.estado == "planificada" || i.estado == "recogiendo"
+    let en_marcha = i.estado == "en cola" || i.estado == "recogiendo"
     let cancelable = en_marcha || i.estado == "redactando"
     let partes: Vec<html.Html> = []
     if !i.objetivo.is_empty() {
@@ -56,7 +56,8 @@ pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes, infor
 
 priv fn panel_estado(estado: str) -> str {
     match estado {
-        "planificada" => "En espera",
+        "planificada" => "Plan guardado, sin iniciar",
+        "en cola" => "En espera",
         "recogiendo" => "Recogiendo fuentes",
         "redactando" => "Fuentes recogidas; falta el informe",
         "completa" => "Completa",
@@ -70,9 +71,11 @@ priv fn panel_estado(estado: str) -> str {
 priv fn panel_canales(canales: Vec<CanalDeInvestigacion>) -> html.Html {
     let filas: Vec<html.Html> = []
     for c in canales {
+        let descartes: Vec<str> = []
+        for d in c.descartes { descartes.push("${d.motivo} (${d.cuantas})") }
         let situacion = if c.estado != "activo" { c.estado.clone() } else if c.terminado { "completo" } else { "activo" }
         filas.push(html"""
-        <li><strong>${canal_titulo(c.canal)}</strong> $situacion · ${c.recogidas} recogidas, ${c.descartadas} descartadas, ${c.fallidas} con fallo <span class="estado">${c.motivo}</span></li>
+        <li><strong>${canal_titulo(c.canal)}</strong> $situacion · ${c.recogidas} recogidas, ${c.descartadas} descartadas, ${c.fallidas} con fallo <span class="estado">${c.motivo} ${std.text.join(descartes, " ")}</span></li>
         """)
     }
     html"""

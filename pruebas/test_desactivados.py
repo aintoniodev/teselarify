@@ -42,10 +42,10 @@ class Desactivados(PruebaConServidor):
         self.assertFalse(self.pedidos.exists(), "un canal desactivado lanzó un programa")
 
     def test_youtube_absorbe_su_parte_aunque_se_pida_antes_que_ellos(self):
-        self.servidor.programas.youtube([video(f"aaaaaaaaaa{n}", f"Vídeo {n}") for n in range(1, 4)])
+        self.servidor.programas.youtube([video(f"aaaaaaaaaa{n}", f"Vídeo {n}") for n in range(10)])
         self.servidor.programas.retener("aaaaaaaaaa1")
 
-        numero = self.servidor.investigar(canales=["youtube", "x", "reddit"], max_fuentes=3)
+        numero = self.servidor.investigar(canales=["youtube", "x", "reddit"], max_fuentes=10)
 
         # El motivo se ve desde el principio, sin esperar a que termine YouTube.
         def estados():
@@ -57,8 +57,8 @@ class Desactivados(PruebaConServidor):
 
         self.servidor.programas.soltar("aaaaaaaaaa1")
         i = self.servidor.esperar_estado(numero, "redactando")
-        self.assertEqual(i["fuentes"], 3)
-        self.assertEqual((i["canales"][0]["pedidas"], i["canales"][0]["recogidas"]), (3, 3))
+        self.assertEqual(i["fuentes"], 10)
+        self.assertEqual((i["canales"][0]["pedidas"], i["canales"][0]["recogidas"]), (10, 10))
 
     def test_un_agente_sabe_que_estan_desactivados_y_por_que(self):
         r = self.servidor.mcp({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json

@@ -72,7 +72,7 @@ class Informes(PruebaConServidor):
         )
 
     def recogida(self, **resto):
-        numero = self.servidor.investigar(max_fuentes=3, **resto)
+        numero = self.servidor.investigar(max_fuentes=10, **resto)
         self.servidor.esperar_estado(numero, "redactando")
         return numero
 
@@ -234,7 +234,7 @@ class CitasEngañosas(PruebaConServidor):
             "Cae -5 grados cada noche. Es no-viable para el hogar. Al final cuesta 20,5"
         )
         self.servidor.programas.youtube([con_subtitulos(video("aaaaaaaaaa1"), "es", [(0, 1, texto), (1, 1, "millones de euros")])])
-        numero = self.servidor.investigar(max_fuentes=1)
+        numero = self.servidor.investigar(max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
         parten = [
             "viable para casi todos",
@@ -268,7 +268,7 @@ class CitasEngañosas(PruebaConServidor):
         self.servidor.programas.youtube(
             [con_subtitulos(video("aaaaaaaaaa1", language="ja"), "ja", [(0, 1, "ナトリウム電池は"), (1, 1, "とても安いです。")])]
         )
-        numero = self.servidor.investigar(max_fuentes=1)
+        numero = self.servidor.investigar(max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
         japones = cita(1, "ナトリウム電池はとても安い")
         def con(c):
@@ -319,7 +319,7 @@ class TextoDeTerceros(PruebaConServidor):
         )
 
     def entregado(self):
-        numero = self.servidor.investigar(max_fuentes=3)
+        numero = self.servidor.investigar(max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
         orden, etiquetas = cita(1, self.ORDEN), cita(2, self.HTML)
         contenido = json.loads(
@@ -333,7 +333,7 @@ class TextoDeTerceros(PruebaConServidor):
 
     def test_todo_lo_que_lleva_texto_de_fuentes_avisa_de_que_son_datos(self):
         numero = self.entregado()
-        otra = self.servidor.investigar(max_fuentes=3)
+        otra = self.servidor.investigar(max_fuentes=10)
         self.servidor.esperar_estado(otra, "redactando")
         respuestas = {
             "consultar": self.servidor.usar("consultar_investigacion", id=numero),

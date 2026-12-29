@@ -92,18 +92,21 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
     for i in 0..canales.len() {
         // Lo que no dio un canal se reparte entre los que quedan.
         let .Some(antes) = Almacen.investigacion(p.id)? else { return }
-        let faltan = p.peticion.max_fuentes - antes.fuentes
-        let quedan = (canales.len() - i).to_i64()
-        let pedidas = if canales[i].buscado { canales[i].pedidas } else { (faltan + quedan - 1) / quedan }
-        recogida_canal(p, r, canales[i], pedidas)?
+        let quedan: Vec<str> = []
+        for j in i..canales.len() { quedan.push(canales[j].canal.clone()) }
+        let pedidas = if canales[i].buscado { canales[i].pedidas } else { plan_parte(p.peticion, quedan, p.peticion.max_fuentes - antes.fuentes) }
+        let tiempo = TiempoDeCanal {}
+        recogida_canal(p, r, canales[i], pedidas, mut tiempo)?
+        if tiempo.busquedas > 0 || tiempo.leer_ms > 0 { Almacen.anotar_tiempo(canales[i].canal, tiempo)? }
         if std.tasks.scope_cancelled() { return }
     }
 }
 
 /// Si se cancela, sale sin cerrar el canal: al continuar, sigue por donde iba.
-priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
+priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64, mut tiempo: TiempoDeCanal) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
     let e = Encargo {
         tema: p.tema.clone(),
+        busquedas: plan_busquedas(p.peticion, canal.canal, p.tema),
         peticion: p.peticion.clone(),
         pedidas,
         desde: recogida_desde(p),
@@ -113,7 +116,14 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
     }
     if !canal.buscado {
         recogida_preparar_carpeta(r.carpeta)?
-        match try canal_buscar(canal.canal, e) {
+        let antes = std.sys.Clock.now()
+        let resultado = try canal_buscar(canal.canal, e)
+        // Un fallo o un canal sin nada que mirar no dicen lo que se tarda.
+        if resultado.is_ok() {
+            tiempo.buscar_ms = recogida_ms_desde(antes)
+            tiempo.busquedas = e.busquedas.len().to_i64() + elegidas_cuentas(p.peticion, canal.canal).len().to_i64()
+        }
+        match resultado {
             .Ok(b) => Almacen.guardar_candidatas(p.id, canal.canal, pedidas, b.candidatas, b.aviso)?,
             .Err(fallo) => {
                 match fallo {
@@ -127,9 +137,10 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
         }
     }
     let seguidos: u64 = 0
+    // Las cuentas se llevan aquí: contarlas en el almacén tras cada fuente no sirve para mil.
+    let hechas = recogida_cuentas(p.id, canal.canal)?
     loop {
         if std.tasks.scope_cancelled() { return }
-        let hechas = recogida_cuentas(p.id, canal.canal)?
         if hechas.recogidas >= pedidas {
             Almacen.terminar_canal(p.id, canal.canal, "activo", "")?
             return
@@ -138,16 +149,30 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
             recogida_cerrar_corto(p.id, hechas, pedidas, "No hay más resultados.")?
             return
         }
+        // Si ya se sabe por el título, no hace falta leerla.
+        if !elegidas_va_delante(c) {
+            if filtros_excluido(p.peticion, [c.titulo.clone()]) is .Some(motivo) {
+                Almacen.cerrar_candidata(p.id, canal.canal, c.clave, "descartada", motivo)?
+                hechas.descartadas += 1
+                continue
+            }
+        }
         recogida_preparar_carpeta(r.carpeta)?
         let parar: Option<str> = .None
-        match try canal_leer(canal.canal, c, e) {
+        let antes = std.sys.Clock.now()
+        let leida = try recogida_leer(canal.canal, c, e)
+        tiempo.leer_ms += recogida_ms_desde(antes)
+        match leida {
             .Ok(.Fuente { fuente, parar: aviso }) => {
                 Almacen.guardar_fuente(p.id, canal.canal, c, fuente)?
+                hechas.recogidas += 1
+                tiempo.fuentes += 1
                 seguidos = 0
                 parar = aviso.clone()
             }
             .Ok(.Descartada(motivo)) => {
                 Almacen.cerrar_candidata(p.id, canal.canal, c.clave, "descartada", motivo)?
+                hechas.descartadas += 1
                 seguidos = 0
             }
             .Err(fallo) => match fallo {
@@ -156,17 +181,32 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
                 .Parar(motivo) => parar = .Some(motivo.clone()),
                 .Fallo(motivo) => {
                     Almacen.cerrar_candidata(p.id, canal.canal, c.clave, "fallida", motivo)?
-                    seguidos += 1
+                    hechas.fallidas += 1
+                    // Lo que ya falló al buscar no dice que el canal esté caído ahora.
+                    if elegidas_es(c) || !elegidas_va_delante(c) { seguidos += 1 }
                     if seguidos >= FALLOS_SEGUIDOS { parar = .Some("Hubo $FALLOS_SEGUIDOS fallos seguidos y no se insistió. El último: $motivo") }
                 }
             },
         }
         if parar is .Some(motivo) {
-            recogida_cerrar_corto(p.id, recogida_cuentas(p.id, canal.canal)?, pedidas, motivo)?
+            recogida_cerrar_corto(p.id, hechas, pedidas, motivo)?
             return
         }
     }
 }
+
+/// Lee una candidata y le pasa los filtros. Lo que se pidió con su enlace entra siempre.
+priv fn recogida_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+    let leida = canal_leer(canal, c, e)?
+    if elegidas_es(c) { return leida }
+    if leida is .Fuente { fuente, parar } {
+        // Con `parar` se guarda igual: descartarla escondería que hay que dejar de pedir.
+        if parar is .None && filtros_de_fuente(e.peticion, canal, fuente) is .Some(motivo) { return .Descartada { motivo } }
+    }
+    leida
+}
+
+priv fn recogida_ms_desde(antes: u64) -> i64 needs { std.sys.Clock } { ((std.sys.Clock.now() - antes) / 1_000_000).to_i64() }
 
 /// Cierra un canal que no llegó a lo pedido. Sin ninguna fuente y con algún fallo, es fallido.
 priv fn recogida_cerrar_corto(id: i64, c: CanalDeInvestigacion, pedidas: i64, motivo: str) needs { Almacen } fails { FalloAlmacen } {

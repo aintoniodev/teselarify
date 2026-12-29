@@ -12,6 +12,7 @@ priv struct TiktokResumen {
     id: Option<str> = .None
     desc: Option<str> = .None
     privateItem: Option<bool> = .None
+    playCount: Option<std.json.Value> = .None
 }
 
 @derive(std.Json)
@@ -59,6 +60,7 @@ priv struct TiktokSubtitulo {
     Url: Option<str> = .None
 }
 
+const TIKTOK_SIN_ELEGIDAS: str = "TikTok solo se puede leer por cuentas o vídeos concretos, porque su búsqueda pide resolver un captcha. Indica «cuentas» o «enlaces» de TikTok."
 const TIKTOK_RETO: str = "TikTok no enseñó los datos: puede ser un reto o un captcha, y no se eluden."
 
 // --- Buscar ---
@@ -67,7 +69,7 @@ pub fn tiktok_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.
     let cuentas = elegidas_cuentas(e.peticion, "tiktok")
     let lista = elegidas_enlaces(e.peticion, "tiktok")
     if cuentas.is_empty() && lista.is_empty() {
-        fail .Desactivado { motivo: "TikTok solo se puede leer por cuentas o vídeos concretos, porque su búsqueda pide resolver un captcha. Indica «cuentas» o «enlaces» de TikTok." }
+        fail .Desactivado { motivo: TIKTOK_SIN_ELEGIDAS.clone() }
     }
     let listas: Vec<Vec<Candidata>> = []
     for cuenta in cuentas {
@@ -96,7 +98,7 @@ priv fn tiktok_listar(cuenta: str, e: Encargo) -> Vec<Candidata> needs { Program
         let .Some(fecha) = tiktok_fecha(clave) else { continue }
         if v.privateItem ?? false { continue }
         if e.desde is .Some(limite) { if fecha < limite { continue } }
-        lista.push(Candidata { clave, titulo: pagina_titulo(v.desc ?? "", "Vídeo de @$cuenta"), enlace: tiktok_enlace(cuenta, clave) })
+        lista.push(Candidata { clave, titulo: pagina_titulo(v.desc ?? "", "Vídeo de @$cuenta"), enlace: tiktok_enlace(cuenta, clave), fecha: .Some(fecha), interaccion: pagina_cuenta(v.playCount) })
     }
     lista.sort_by_key({ c => -(tiktok_fecha(c.clave) ?? 0) })
     lista
@@ -154,6 +156,7 @@ pub fn tiktok_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.t
     let autor = v.author ?? TiktokAutor {}
     let cifras = v.stats ?? TiktokCifras {}
     let medio = v.video ?? TiktokMedio {}
+    let idioma = match tiktok_elegir(medio.subtitleInfos ?? []) { .Some((_, suyo)) => suyo.clone(), .None => "" }
     let (texto, parar) = tiktok_texto(pagina_lineas(v.desc ?? ""), medio.subtitleInfos ?? [], e)?
     .Fuente {
         fuente: FuenteNueva {
@@ -167,6 +170,7 @@ pub fn tiktok_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.t
             },
             duracion_s: pagina_cuenta(medio.duration),
             texto,
+            idioma,
         },
         parar,
     }

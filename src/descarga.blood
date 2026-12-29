@@ -5,12 +5,17 @@
 namespace teselarify
 
 const DESCARGA_MAXIMO: u64 = 5 * 1024 * 1024
+/// Con las que OpenAlex dice cuánto queda, cuánto da al día y en cuántos segundos se renueva. Con
+/// curl anterior a 7.84 no se leen, y la cuota no se conoce.
+const DESCARGA_CUOTA: str = "%header{x-ratelimit-remaining-usd} %header{x-ratelimit-limit-usd} %header{x-ratelimit-reset}"
 const DESCARGA_MARCA: str = "respuesta "
 
 pub struct Descarga {
     pub estado: i64
     /// A dónde redirige, si redirige.
     pub hacia: str
+    /// Lo que dicen las cabeceras de `DESCARGA_CUOTA`, en su orden. Vacío, lo que no venga.
+    pub cuota: Vec<str>
     pub cuerpo: std.bytes.Bytes
 }
 
@@ -25,7 +30,7 @@ pub fn descargar(direccion: str, e: Encargo) -> Descarga needs { Programas, std.
         argumentos: [
             "--disable", "--silent", "--show-error", "--proto", "=https", "--globoff",
             "--max-filesize", "$DESCARGA_MAXIMO", "--user-agent", "generic-research-client/0.1",
-            "--write-out", "%{stderr}\\n${DESCARGA_MARCA}%{http_code} %{redirect_url}\\n",
+            "--write-out", "%{stderr}\\n${DESCARGA_MARCA}%{http_code} %{redirect_url} $DESCARGA_CUOTA\\n",
             "--", direccion.clone(),
         ],
         limite_ms: e.espera_ms,
@@ -52,7 +57,9 @@ pub fn descargar(direccion: str, e: Encargo) -> Descarga needs { Programas, std.
     let partes: Vec<str> = []
     for parte in resultado.split(" ") { partes.push(parte.clone()) }
     let estado = if partes.len() > 0 { std.num.parse_i64(partes[0]) ?? 0 } else { 0 }
-    Descarga { estado, hacia: if partes.len() > 1 { partes[1].clone() } else { "" }, cuerpo: salida.salida }
+    let cuota: Vec<str> = []
+    for i in 2..std.num.max(partes.len(), 2) { cuota.push(partes[i].clone()) }
+    Descarga { estado, cuota, hacia: if partes.len() > 1 { partes[1].clone() } else { "" }, cuerpo: salida.salida }
 }
 
 /// Lo que se espera antes de cada petición, para no agobiar a nadie.

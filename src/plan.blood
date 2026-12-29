@@ -1,0 +1,242 @@
+/// El plan de una investigación: qué canales, con qué búsquedas y cuántas fuentes de cada uno.
+///
+/// Lo decide quien la pide, el agente o el usuario. Aquí se completa, se comprueba y se reparte:
+/// Teselarify no llama a ningún modelo. Proponerlo desde el panel es cosa del agente que se lance
+/// (#12), que solo tiene que llamar a `planificar_investigacion` con el `id` del plan guardado.
+namespace teselarify
+
+@derive(std.Json)
+pub struct PlanDeCanal {
+    pub canal: str
+    /// Por qué se usa.
+    pub motivo: str = ""
+    /// Cuántas fuentes se quieren de él. Vacío, su parte de las que no tienen dueño.
+    pub fuentes: Option<i64> = .None
+    /// Vacía, se busca el tema tal cual.
+    pub busquedas: Vec<str> = []
+}
+
+const PROFUNDIDADES: [(str, i64); 3] = [("rapida", 60), ("normal", 180), ("profunda", 300)]
+const ORDENES: [str; 3] = ["relevancia", "interaccion", "recientes"]
+const BUSQUEDAS_MAXIMAS: u64 = 20
+const BUSQUEDA_MAXIMA: u64 = 200
+const MOTIVO_MAXIMO: u64 = 1000
+const EXCLUIDOS_MAXIMOS: u64 = 50
+const EXCLUIDO_MAXIMO: u64 = 100
+/// Los que se pueden pedir. El mismo tope que pone quien los ve.
+const PLAN_VIDEOS_MAXIMOS: i64 = 25
+
+/// Lo que se quiere poner o cambiar. Lo que va vacío se queda como estaba.
+@derive(std.Json)
+pub struct CambiosDePlan {
+    /// El plan guardado que se cambia o se inicia.
+    pub id: Option<i64> = .None
+    pub tema: Option<str> = .None
+    pub objetivo: Option<str> = .None
+    pub profundidad: Option<str> = .None
+    pub max_fuentes: Option<i64> = .None
+    pub antiguedad: Option<str> = .None
+    pub canales: Option<Vec<str>> = .None
+    pub por_canal: Option<Vec<PlanDeCanal>> = .None
+    pub cuentas: Option<Vec<Cuenta>> = .None
+    pub enlaces: Option<Vec<str>> = .None
+    pub idioma: Option<str> = .None
+    pub orden: Option<str> = .None
+    pub idioma_fuentes: Option<str> = .None
+    pub excluidos: Option<Vec<str>> = .None
+    pub interaccion_minima: Option<i64> = .None
+    pub videos: Option<i64> = .None
+    pub cuota_agotada: Option<str> = .None
+}
+
+/// Las fuentes de una profundidad, si existe.
+pub fn plan_fuentes_de(profundidad: str) -> Option<i64> {
+    for (nombre, fuentes) in PROFUNDIDADES {
+        if nombre == profundidad { return .Some(fuentes) }
+    }
+    .None
+}
+
+/// Pone los cambios sobre una petición. El número de fuentes sale, por este orden, del máximo
+/// indicado, de un reparto completo o de la profundidad.
+pub fn plan_aplicar(base: Peticion, c: CambiosDePlan) -> Peticion {
+    let p = base.clone()
+    if c.objetivo is .Some(v) { p.objetivo = v.trim().clone() }
+    if c.antiguedad is .Some(v) { p.antiguedad = v.clone() }
+    if c.cuentas is .Some(v) { p.cuentas = v.clone() }
+    if c.enlaces is .Some(v) { p.enlaces = v.clone() }
+    if c.idioma is .Some(v) { p.idioma = v.trim().clone() }
+    if c.orden is .Some(v) { p.orden = v.clone() }
+    if c.idioma_fuentes is .Some(v) { p.idioma_fuentes = v.trim().clone() }
+    if c.excluidos is .Some(v) { p.excluidos = plan_lineas(v) }
+    if c.interaccion_minima is .Some(v) { p.interaccion_minima = v }
+    if c.videos is .Some(v) { p.videos = .Some(v) }
+    if c.cuota_agotada is .Some(v) { p.cuota_agotada = v.clone() }
+    if c.por_canal is .Some(lista) {
+        p.por_canal = []
+        p.canales = []
+        for suyo in lista {
+            p.canales.push(suyo.canal.clone())
+            p.por_canal.push(PlanDeCanal { canal: suyo.canal.clone(), motivo: suyo.motivo.trim().clone(), fuentes: suyo.fuentes, busquedas: plan_lineas(suyo.busquedas) })
+        }
+    }
+    if c.canales is .Some(lista) {
+        p.canales = lista.clone()
+        // Quitar un canal quita también su parte del plan.
+        if c.por_canal is .None {
+            let quedan: Vec<PlanDeCanal> = []
+            for suyo in p.por_canal {
+                if plan_esta(lista, suyo.canal) { quedan.push(suyo.clone()) }
+            }
+            p.por_canal = quedan
+        }
+    }
+    if p.canales.is_empty() {
+        for canal in CANALES { p.canales.push(canal.clone()) }
+    }
+    if c.profundidad is .Some(v) {
+        p.profundidad = v.clone()
+        p.max_fuentes = plan_fuentes_de(v) ?? p.max_fuentes
+    }
+    match c.max_fuentes {
+        .Some(v) => p.max_fuentes = v,
+        .None => if c.por_canal is .Some(_) && p.por_canal.len() == p.canales.len() && plan_libres(p, p.canales) == 0 { p.max_fuentes = plan_fijas(p) },
+    }
+    p
+}
+
+/// Cada una en una línea, sin vacías ni repetidas.
+priv fn plan_lineas(lista: Vec<str>) -> Vec<str> {
+    let limpias: Vec<str> = []
+    for una in lista {
+        let limpia = texto_en_una_linea(una)
+        if !limpia.is_empty() && !plan_esta(limpias, limpia) { limpias.push(limpia) }
+    }
+    limpias
+}
+
+priv fn plan_esta(lista: Vec<str>, buscado: str) -> bool {
+    for uno in lista { if uno == buscado { return true } }
+    false
+}
+
+pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
+    if plan_fuentes_de(p.profundidad) is .None { fail PeticionNoValida { motivo: "profundidad tiene que ser rapida, normal o profunda." } }
+    if !plan_esta(ORDENES.to_vec(), p.orden) { fail PeticionNoValida { motivo: "orden tiene que ser relevancia, interaccion o recientes." } }
+    if !p.idioma_fuentes.is_empty() && !peticion_idioma_valido(p.idioma_fuentes) { fail PeticionNoValida { motivo: "idioma_fuentes tiene que ser un código, como es, en o pt-BR." } }
+    if p.interaccion_minima < 0 || p.interaccion_minima > 1_000_000_000 { fail PeticionNoValida { motivo: "interaccion_minima tiene que ser un número entre 0 y 1000000000." } }
+    let videos = p.videos ?? 0
+    if videos < 0 || videos > PLAN_VIDEOS_MAXIMOS { fail PeticionNoValida { motivo: "videos tiene que estar entre 0 y $PLAN_VIDEOS_MAXIMOS." } }
+    if p.cuota_agotada != "esperar" && p.cuota_agotada != "terminar" { fail PeticionNoValida { motivo: "cuota_agotada tiene que ser esperar o terminar." } }
+    if p.excluidos.len() > EXCLUIDOS_MAXIMOS { fail PeticionNoValida { motivo: "Caben $EXCLUIDOS_MAXIMOS términos excluidos como mucho." } }
+    for termino in p.excluidos {
+        if termino.len() > EXCLUIDO_MAXIMO || papers_palabras(termino).is_empty() { fail PeticionNoValida { motivo: "«${texto_recortar(termino, 60)}» no vale como término excluido: tiene que llevar alguna letra o cifra y caber en $EXCLUIDO_MAXIMO bytes." } }
+    }
+    for i in 0..p.por_canal.len() {
+        let suyo = p.por_canal[i]
+        let titulo = canal_titulo(texto_recortar(suyo.canal, 40))
+        if !canal_existe(suyo.canal) { fail PeticionNoValida { motivo: "No existe el canal «$titulo»." } }
+        if !plan_esta(p.canales, suyo.canal) { fail PeticionNoValida { motivo: "por_canal habla de $titulo, que no está entre los canales pedidos." } }
+        for j in 0..i {
+            if p.por_canal[j].canal == suyo.canal { fail PeticionNoValida { motivo: "$titulo está repetido en por_canal." } }
+        }
+        if suyo.motivo.len() > MOTIVO_MAXIMO { fail PeticionNoValida { motivo: "El motivo de $titulo es demasiado largo: caben $MOTIVO_MAXIMO bytes." } }
+        if suyo.busquedas.len() > BUSQUEDAS_MAXIMAS { fail PeticionNoValida { motivo: "Caben $BUSQUEDAS_MAXIMAS búsquedas por canal como mucho, y $titulo tiene ${suyo.busquedas.len()}." } }
+        if suyo.canal == "tiktok" && !suyo.busquedas.is_empty() { fail PeticionNoValida { motivo: "TikTok no se puede buscar por tema: quita sus búsquedas e indica cuentas o enlaces suyos." } }
+        for busqueda in suyo.busquedas {
+            if busqueda.len() > BUSQUEDA_MAXIMA { fail PeticionNoValida { motivo: "La búsqueda «${texto_recortar(busqueda, 60)}» de $titulo es demasiado larga: caben $BUSQUEDA_MAXIMA bytes." } }
+        }
+        let fuentes = suyo.fuentes ?? 1
+        if fuentes < 1 || fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "Las fuentes de $titulo tienen que estar entre 1 y $FUENTES_MAXIMAS. Para no usarlo, quítalo de los canales." } }
+    }
+    let fijas = plan_fijas(p)
+    if fijas == 0 { return }
+    let libres = plan_libres(p, p.canales)
+    if fijas > p.max_fuentes || (libres == 0 && fijas != p.max_fuentes) { fail PeticionNoValida { motivo: "El reparto por canal suma $fijas fuentes y el total pedido es ${p.max_fuentes}: tienen que coincidir." } }
+    if libres > p.max_fuentes - fijas { fail PeticionNoValida { motivo: "El reparto por canal no deja fuentes para todos los canales que no tienen un número." } }
+}
+
+// --- Reparto ---
+
+priv fn plan_de(p: Peticion, canal: str) -> PlanDeCanal {
+    for suyo in p.por_canal {
+        if suyo.canal == canal { return suyo.clone() }
+    }
+    PlanDeCanal { canal: canal.clone() }
+}
+
+priv fn plan_fijas(p: Peticion) -> i64 {
+    let suma: i64 = 0
+    for suyo in p.por_canal { suma += suyo.fuentes ?? 0 }
+    suma
+}
+
+/// Cuántos de esos canales no tienen un número propio.
+priv fn plan_libres(p: Peticion, canales: Vec<str>) -> i64 {
+    let libres: i64 = 0
+    for canal in canales {
+        if plan_de(p, canal).fuentes is .None { libres += 1 }
+    }
+    libres
+}
+
+/// Lo que hay que buscar en un canal.
+pub fn plan_busquedas(p: Peticion, canal: str, tema: str) -> Vec<str> {
+    let suyas = plan_de(p, canal).busquedas
+    if suyas.is_empty() { [tema.clone()] } else { suyas.clone() }
+}
+
+/// La parte de `faltan` que le toca al primero de esos canales. Los demás son los que vienen
+/// detrás: así, lo que no da uno se reparte entre los que quedan, en proporción a lo planeado.
+pub fn plan_parte(p: Peticion, canales: Vec<str>, faltan: i64) -> i64 {
+    if canales.is_empty() || faltan <= 0 { return 0 }
+    let libres = plan_libres(p, canales)
+    let sin_dueno = p.max_fuentes - plan_fijas(p)
+    let suma: i64 = 0
+    let primero: i64 = 0
+    for i in 0..canales.len() {
+        // Todo multiplicado por `libres`, para no partir fuentes.
+        let peso = match plan_de(p, canales[i]).fuentes {
+            .Some(n) => n * std.num.max(libres, 1),
+            .None => std.num.max(sin_dueno, 1),
+        }
+        if i == 0 { primero = peso }
+        suma += peso
+    }
+    (faltan * primero + suma - 1) / suma
+}
+
+// --- Guardar e iniciar ---
+
+/// Parte del plan guardado o de cero, pone los cambios y lo comprueba. Da el tema y la petición.
+priv fn plan_preparar(c: CambiosDePlan) -> (str, Peticion) needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let tema = (c.tema ?? "").clone()
+    let base = Peticion {}
+    if c.id is .Some(id) {
+        let .Some(g) = Almacen.plan(id)? else { fail PeticionNoValida { motivo: "No existe la investigación $id." } }
+        if g.estado != "planificada" { fail plan_ya_iniciado(id, g.estado) }
+        base = g.peticion.clone()
+        if c.tema is .None { tema = g.tema.clone() }
+    }
+    let p = plan_aplicar(base, c)
+    (peticion_validar(tema, p)?, p)
+}
+
+priv fn plan_ya_iniciado(id: i64, estado: str) -> PeticionNoValida {
+    PeticionNoValida { motivo: "La investigación $id está en «$estado»: su plan ya no se puede cambiar ni iniciar." }
+}
+
+/// Crea el plan, o cambia el de `id`, sin iniciarlo. Da su número.
+pub fn plan_guardar(c: CambiosDePlan) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let (tema, p) = plan_preparar(c)?
+    let .Some(id) = Almacen.guardar_plan(c.id, tema, p)? else { fail plan_ya_iniciado(c.id ?? 0, "marcha") }
+    id
+}
+
+/// Pone en cola un plan guardado, con lo que se corrija, o una petición nueva. Da su número.
+pub fn plan_iniciar(c: CambiosDePlan) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let (tema, p) = plan_preparar(c)?
+    let .Some(id) = c.id else { return Almacen.crear(tema, p)? }
+    if !Almacen.iniciar_plan(id, tema, p)? { fail plan_ya_iniciado(id, "marcha") }
+    id
+}

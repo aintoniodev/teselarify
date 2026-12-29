@@ -1,0 +1,131 @@
+/// Lo que se guarda de los planes, de cuánto tarda cada canal y de la cuota que queda.
+namespace teselarify
+
+/// Una investigación planificada, o el plan con el que se inició.
+pub struct PlanGuardado {
+    pub id: i64
+    pub tema: str
+    pub estado: str
+    pub peticion: Peticion
+}
+
+/// Lo que tardó un canal en una tanda, o en todas las que se recuerdan.
+@derive(Copy)
+pub struct TiempoDeCanal {
+    pub buscar_ms: i64 = 0
+    /// Búsquedas y cuentas que se miraron en ese tiempo.
+    pub busquedas: i64 = 0
+    /// Incluye lo que se leyó y se descartó.
+    pub leer_ms: i64 = 0
+    /// Fuentes que se guardaron en ese tiempo.
+    pub fuentes: i64 = 0
+}
+
+/// La cuota de un servicio, tal como la dijo él la última vez.
+pub struct CuotaVista {
+    pub restante: i64
+    pub limite: i64
+    /// Segundos desde 1970. Desde `hasta` ya no vale, porque se renueva.
+    pub vista_en: i64
+    pub hasta: i64
+}
+
+/// Hasta ahora «planificada» era «a la espera de que se recoja»: eso pasa a llamarse «en cola».
+const MIGRACION_PLAN: str = r#"ALTER TABLE investigaciones ADD COLUMN iniciada_en TEXT NOT NULL DEFAULT '';
+    UPDATE investigaciones SET iniciada_en = creada_en;
+    UPDATE investigaciones SET estado = 'en cola' WHERE estado = 'planificada';
+    CREATE TABLE tiempos (
+        id INTEGER PRIMARY KEY,
+        canal TEXT NOT NULL,
+        buscar_ms INTEGER NOT NULL,
+        busquedas INTEGER NOT NULL,
+        leer_ms INTEGER NOT NULL,
+        fuentes INTEGER NOT NULL
+    );
+    CREATE TABLE cuotas (
+        servicio TEXT PRIMARY KEY,
+        restante INTEGER NOT NULL,
+        limite INTEGER NOT NULL,
+        vista_en INTEGER NOT NULL,
+        hasta INTEGER NOT NULL
+    );
+    CREATE INDEX candidatas_por_estado ON candidatas (investigacion, canal, estado, id)"#
+
+/// Las tandas que cuentan para estimar. Las más antiguas ya no dicen cómo va hoy.
+const TIEMPOS_RECORDADOS: i64 = 30
+
+/// Sin `id` lo crea. Con él lo cambia, y no da nada si ya no está planificada.
+fn almacen_guardar_plan(mut db: bsqlite.Database, id: Option<i64>, tema: str, peticion: Peticion, ahora: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(suyo) = id else { return .Some(almacen_crear(mut db, tema, peticion, "planificada", ahora, "")?) }
+    if almacen_cambiar_plan(mut db, suyo, tema, peticion, "planificada", "")? { .Some(suyo) } else { .None }
+}
+
+/// Cambia un plan que no se ha iniciado y, si toca, lo pone en cola.
+fn almacen_cambiar_plan(mut db: bsqlite.Database, id: i64, tema: str, peticion: Peticion, estado: str, iniciada_en: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let hecho = t.exec_params(
+            "UPDATE investigaciones SET tema = ?, peticion = ?, estado = ?, iniciada_en = ? WHERE id = ? AND estado = 'planificada'",
+            [.text(tema), .text(std.json.encode(peticion)), .text(estado), .text(iniciada_en), .Int(id)],
+        )? > 0
+        if hecho {
+            let _ = t.exec_params("DELETE FROM canales WHERE investigacion = ?", [.Int(id)])?
+            for i in 0..peticion.canales.len() {
+                let _ = t.exec_params("INSERT INTO canales (investigacion, orden, canal) VALUES (?, ?, ?)", [.Int(id), .Int(i.to_i64()), .text(peticion.canales[i])])?
+            }
+        }
+        hecho
+    }?
+}
+
+fn almacen_plan(mut db: bsqlite.Database, id: i64) -> Option<PlanGuardado> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT tema, estado, peticion FROM investigaciones WHERE id = ?", [.Int(id)])?
+    if filas.is_empty() { return .None }
+    .Some(PlanGuardado { id, tema: almacen_texto(filas, 0, 0), estado: almacen_texto(filas, 0, 1), peticion: almacen_peticion(almacen_texto(filas, 0, 2)) })
+}
+
+fn almacen_anotar_tiempo(mut db: bsqlite.Database, canal: str, t: TiempoDeCanal) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "INSERT INTO tiempos (canal, buscar_ms, busquedas, leer_ms, fuentes) VALUES (?, ?, ?, ?, ?)",
+        [.text(canal), .Int(t.buscar_ms), .Int(t.busquedas), .Int(t.leer_ms), .Int(t.fuentes)],
+    )?
+}
+
+fn almacen_tiempo(mut db: bsqlite.Database, canal: str) -> TiempoDeCanal needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT buscar_ms, busquedas, leer_ms, fuentes FROM tiempos WHERE canal = ? ORDER BY id DESC LIMIT ?", [.text(canal), .Int(TIEMPOS_RECORDADOS)])?
+    let t = TiempoDeCanal {}
+    for i in 0..filas.len() {
+        t.buscar_ms += almacen_entero(filas, i, 0)
+        t.busquedas += almacen_entero(filas, i, 1)
+        t.leer_ms += almacen_entero(filas, i, 2)
+        t.fuentes += almacen_entero(filas, i, 3)
+    }
+    t
+}
+
+/// Lo que suelen durar los vídeos de YouTube ya recogidos, en segundos. Nada si no hay ninguno.
+fn almacen_duracion_media(mut db: bsqlite.Database) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query("SELECT SUM(duracion_s), COUNT(duracion_s) FROM (SELECT duracion_s FROM fuentes WHERE canal = 'youtube' ORDER BY id DESC LIMIT 500)")?
+    let cuantos = almacen_entero(filas, 0, 1)
+    if cuantos == 0 { .None } else { .Some(almacen_entero(filas, 0, 0) / cuantos) }
+}
+
+fn almacen_anotar_cuota(mut db: bsqlite.Database, servicio: str, c: CuotaVista) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "INSERT OR REPLACE INTO cuotas (servicio, restante, limite, vista_en, hasta) VALUES (?, ?, ?, ?, ?)",
+        [.text(servicio), .Int(c.restante), .Int(c.limite), .Int(c.vista_en), .Int(c.hasta)],
+    )?
+}
+
+fn almacen_cuota(mut db: bsqlite.Database, servicio: str, ahora: i64) -> Option<CuotaVista> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT restante, limite, vista_en, hasta FROM cuotas WHERE servicio = ? AND hasta > ?", [.text(servicio), .Int(ahora)])?
+    if filas.is_empty() { return .None }
+    .Some(CuotaVista { restante: almacen_entero(filas, 0, 0), limite: almacen_entero(filas, 0, 1), vista_en: almacen_entero(filas, 0, 2), hasta: almacen_entero(filas, 0, 3) })
+}
+
+/// Por qué se descartaron candidatas de cada canal y cuántas por cada motivo, de más a menos.
+fn almacen_descartes(mut db: bsqlite.Database, id: i64, canal: str) -> Vec<Descarte> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT motivo, COUNT(*) FROM candidatas WHERE investigacion = ? AND canal = ? AND estado = 'descartada' GROUP BY motivo ORDER BY COUNT(*) DESC, motivo LIMIT 60", [.Int(id), .text(canal)])?
+    let lista: Vec<Descarte> = []
+    for i in 0..filas.len() { lista.push(Descarte { motivo: almacen_texto(filas, i, 0), cuantas: almacen_entero(filas, i, 1) }) }
+    lista
+}

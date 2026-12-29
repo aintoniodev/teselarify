@@ -7,6 +7,7 @@ Uso: papers_falso.py GUION.json REGISTRO [argumentos de curl]
 
 import json
 import pathlib
+import re
 import sys
 import time
 import urllib.parse
@@ -98,4 +99,7 @@ formato = opcion("--write-out")
 if not formato.startswith("%{stderr}"):
     salir("falso: el código de respuesta se mezclaría con el contenido", 96)
 formato = formato.removeprefix("%{stderr}").replace("\\n", "\n")
+# Como curl, una cabecera que no ha llegado no escribe nada.
+cabeceras = dict(zip(("x-ratelimit-remaining-usd", "x-ratelimit-limit-usd", "x-ratelimit-reset"), parte.get("cuota", ())))
+formato = re.sub(r"%header\{([^}]*)\}", lambda m: str(cabeceras.get(m[1], "")), formato)
 sys.stderr.write(formato.replace("%{http_code}", str(codigo)).replace("%{redirect_url}", ""))

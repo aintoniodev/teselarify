@@ -50,7 +50,15 @@ pub struct CanalDeInvestigacion {
     pub pedidas: i64
     pub recogidas: i64
     pub descartadas: i64
+    /// Por qué se descartaron.
+    pub descartes: Vec<Descarte>
     pub fallidas: i64
+}
+
+@derive(std.Json)
+pub struct Descarte {
+    pub motivo: str
+    pub cuantas: i64
 }
 
 @derive(std.Json)
@@ -88,6 +96,7 @@ pub struct Fuente {
 pub struct Pendiente {
     pub id: i64
     pub tema: str
+    /// Cuándo se inició: desde ahí se cuenta la antigüedad.
     pub creada_en: str
     pub peticion: Peticion
 }
@@ -105,7 +114,7 @@ pub struct FalloAlmacen {
 
 /// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
 /// una entrada que ya se ha usado no se cambia.
-const MIGRACIONES: [str; 3] = [
+const MIGRACIONES: [str; 4] = [
     r#"CREATE TABLE investigaciones (
         id INTEGER PRIMARY KEY,
         tema TEXT NOT NULL,
@@ -159,6 +168,7 @@ const MIGRACIONES: [str; 3] = [
         creado_en TEXT NOT NULL,
         contenido TEXT NOT NULL
     )"#,
+    MIGRACION_PLAN,
 ]
 
 /// Con uno de estos estados ya no cambia.
@@ -167,8 +177,20 @@ const ESTADOS_FINALES: str = "('completa', 'incompleta', 'fallida', 'cancelada')
 pub shareable service Almacen {
     /// Todas las investigaciones, de la más reciente a la más antigua.
     fn investigaciones() -> ListaDeInvestigaciones fails { FalloAlmacen };
-    /// La deja planificada, a la espera de que se recoja, y da su número.
+    /// La pone en cola para recogerla y da su número.
     fn crear(tema: str, peticion: Peticion) -> i64 fails { FalloAlmacen };
+    /// Guarda un plan sin iniciarlo. Con `id`, cambia uno; nada si ese ya no está planificado.
+    fn guardar_plan(id: Option<i64>, tema: str, peticion: Peticion) -> Option<i64> fails { FalloAlmacen };
+    /// Pone en cola un plan guardado, con lo que se haya corregido. Dice si estaba planificado.
+    fn iniciar_plan(id: i64, tema: str, peticion: Peticion) -> bool fails { FalloAlmacen };
+    fn plan(id: i64) -> Option<PlanGuardado> fails { FalloAlmacen };
+    /// Lo que ha tardado un canal en las últimas investigaciones.
+    fn tiempo(canal: str) -> TiempoDeCanal fails { FalloAlmacen };
+    fn anotar_tiempo(canal: str, t: TiempoDeCanal) -> () fails { FalloAlmacen };
+    fn duracion_media() -> Option<i64> fails { FalloAlmacen };
+    /// Lo último que dijo un servicio de su cuota, si todavía vale.
+    fn cuota(servicio: str) -> Option<CuotaVista> fails { FalloAlmacen };
+    fn anotar_cuota(servicio: str, c: CuotaVista) -> () fails { FalloAlmacen };
     fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen };
     /// Hasta `cuantas` fuentes, por número, a partir de `desde`.
     fn fuentes(id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes fails { FalloAlmacen };
@@ -185,7 +207,7 @@ pub shareable service Almacen {
 
     /// Cambia cada vez que se crea o se cancela una, para enterarse sin leer el disco.
     fn avisos() -> u64;
-    /// Pasa a «recogiendo» la que toca: una que quedó a medias o la más antigua planificada.
+    /// Pasa a «recogiendo» la que toca: una que quedó a medias o la primera de la cola.
     fn siguiente() -> Option<Pendiente> fails { FalloAlmacen };
     fn sigue_recogiendo(id: i64) -> bool fails { FalloAlmacen };
     /// Cierra la recogida con ese estado.
@@ -219,9 +241,46 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
 
     fn crear(tema: str, peticion: Peticion) -> i64 fails { FalloAlmacen } {
         let ahora = almacen_ahora()
-        let id = try { base.with { mut db => almacen_crear(mut db, tema, peticion, ahora)? } } catch { e => fail almacen_fallo(e) }
+        let id = try { base.with { mut db => almacen_crear(mut db, tema, peticion, "en cola", ahora, ahora)? } } catch { e => fail almacen_fallo(e) }
         let _ = avisos_dados.fetch_add(1, .AcqRel)
         id
+    }
+
+    fn guardar_plan(id: Option<i64>, tema: str, peticion: Peticion) -> Option<i64> fails { FalloAlmacen } {
+        let ahora = almacen_ahora()
+        try { base.with { mut db => almacen_guardar_plan(mut db, id, tema, peticion, ahora)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn iniciar_plan(id: i64, tema: str, peticion: Peticion) -> bool fails { FalloAlmacen } {
+        let ahora = almacen_ahora()
+        let hecho = try { base.with { mut db => almacen_cambiar_plan(mut db, id, tema, peticion, "en cola", ahora)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+        hecho
+    }
+
+    fn plan(id: i64) -> Option<PlanGuardado> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_plan(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn tiempo(canal: str) -> TiempoDeCanal fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_tiempo(mut db, canal)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn anotar_tiempo(canal: str, t: TiempoDeCanal) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_anotar_tiempo(mut db, canal, t)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn duracion_media() -> Option<i64> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_duracion_media(mut db)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn cuota(servicio: str) -> Option<CuotaVista> fails { FalloAlmacen } {
+        let ahora = std.sys.Clock.wall().ns / 1_000_000_000
+        try { base.with { mut db => almacen_cuota(mut db, servicio, ahora)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn anotar_cuota(servicio: str, c: CuotaVista) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_anotar_cuota(mut db, servicio, c)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen } {
@@ -374,11 +433,11 @@ priv fn almacen_investigaciones(mut db: bsqlite.Database) -> ListaDeInvestigacio
 
 // --- Crear, consultar y cancelar ---
 
-priv fn almacen_crear(mut db: bsqlite.Database, tema: str, peticion: Peticion, ahora: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+fn almacen_crear(mut db: bsqlite.Database, tema: str, peticion: Peticion, estado: str, ahora: str, iniciada_en: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate { mut t =>
         let _ = t.exec_params(
-            "INSERT INTO investigaciones (tema, estado, creada_en, peticion) VALUES (?, 'planificada', ?, ?)",
-            [.text(tema), .text(ahora), .text(std.json.encode(peticion))],
+            "INSERT INTO investigaciones (tema, estado, creada_en, iniciada_en, peticion) VALUES (?, ?, ?, ?, ?)",
+            [.text(tema), .text(estado), .text(ahora), .text(iniciada_en), .text(std.json.encode(peticion))],
         )?
         let id = t.last_insert_rowid()
         let orden: i64 = 0
@@ -406,6 +465,7 @@ priv fn almacen_investigacion(mut db: bsqlite.Database, id: i64) -> Option<Detal
             pedidas: almacen_entero(de_canales, i, 4),
             recogidas: 0,
             descartadas: 0,
+            descartes: almacen_descartes(mut db, id, canal)?,
             fallidas: 0,
             canal: canal.clone(),
         }
@@ -447,7 +507,7 @@ priv fn almacen_investigacion(mut db: bsqlite.Database, id: i64) -> Option<Detal
     })
 }
 
-priv fn almacen_peticion(texto: str) -> Peticion { std.json.decode<Peticion>(texto) ?? Peticion {} }
+fn almacen_peticion(texto: str) -> Peticion { std.json.decode<Peticion>(texto) ?? Peticion {} }
 
 priv fn almacen_fuentes(mut db: bsqlite.Database, id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes needs { std.sys.Fs } fails { bsqlite.Error } {
     let filas = db.query_params(
@@ -503,7 +563,7 @@ priv fn almacen_informe(mut db: bsqlite.Database, id: i64) -> Option<(str, str)>
 // --- Recoger ---
 
 priv fn almacen_siguiente(mut db: bsqlite.Database) -> Option<Pendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let filas = db.query("SELECT id, tema, creada_en, peticion FROM investigaciones WHERE estado IN ('recogiendo', 'planificada') ORDER BY estado = 'planificada', id LIMIT 1")?
+    let filas = db.query("SELECT id, tema, iniciada_en, peticion FROM investigaciones WHERE estado IN ('recogiendo', 'en cola') ORDER BY estado = 'en cola', iniciada_en, id LIMIT 1")?
     if filas.is_empty() { return .None }
     let id = almacen_entero(filas, 0, 0)
     let _ = db.exec_params("UPDATE investigaciones SET estado = 'recogiendo' WHERE id = ?", [.Int(id)])?

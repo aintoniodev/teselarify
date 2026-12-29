@@ -62,8 +62,18 @@ direccion = urllib.parse.urlsplit(argumentos[-1])
 if (direccion.scheme, direccion.netloc) != ("https", "www.youtube.com"):
     salir("falso: solo YouTube", 94)
 consulta = urllib.parse.parse_qs(direccion.query)
-if direccion.path == "/results":
-    entradas = json.dumps({"_type": "playlist", "entries": guion["busqueda"]})
+if direccion.path == "/results" or direccion.path.endswith("/videos"):
+    # Una búsqueda sin resultados propios da los de todas; una cuenta que no se conoce, un error.
+    if direccion.path == "/results":
+        lista = guion.get("busquedas", {}).get(consulta["search_query"][0], guion["busqueda"])
+    else:
+        lista = guion.get("cuentas", {}).get(direccion.path.removesuffix("/videos").removeprefix("/@"))
+        if lista is None:
+            salir("ERROR: [youtube:tab] Unable to download API page: HTTP Error 404: Not Found")
+    if isinstance(lista, str):
+        comportarse(lista)
+    [desde, hasta] = argumentos[argumentos.index("--playlist-items") + 1].split(":")
+    entradas = json.dumps({"_type": "playlist", "entries": lista[int(desde) - 1 : int(hasta)]})
     comportarse(guion.get("buscar"), entradas)
     print(entradas)
 elif direccion.path == "/watch":

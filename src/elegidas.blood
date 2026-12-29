@@ -21,6 +21,10 @@ priv fn elegidas_canal(anfitrion: str) -> Option<str> {
         "tiktok.com" => .Some("tiktok"),
         "www.tiktok.com" => .Some("tiktok"),
         "m.tiktok.com" => .Some("tiktok"),
+        "youtube.com" => .Some("youtube"),
+        "www.youtube.com" => .Some("youtube"),
+        "m.youtube.com" => .Some("youtube"),
+        "youtu.be" => .Some("youtube"),
         "instagram.com" => .Some("instagram"),
         "www.instagram.com" => .Some("instagram"),
         _ => .None,
@@ -30,6 +34,8 @@ priv fn elegidas_canal(anfitrion: str) -> Option<str> {
 /// Si el nombre puede ser de una cuenta de ese canal. Nada si el canal no admite cuentas.
 priv fn elegidas_cuenta_vale(canal: str, nombre: str) -> Option<bool> {
     match canal {
+        // Un guion no puede estropear la dirección, y aquí es normal.
+        "youtube" => .Some(elegidas_nombre_vale(nombre.replace("-", "_"), 30)),
         "tiktok" => .Some(elegidas_nombre_vale(nombre, 24)),
         "instagram" => .Some(elegidas_nombre_vale(nombre, 30)),
         _ => .None,
@@ -39,6 +45,7 @@ priv fn elegidas_cuenta_vale(canal: str, nombre: str) -> Option<bool> {
 /// La publicación a la que lleva la ruta de un enlace, ya partida por sus barras.
 priv fn elegidas_pieza(canal: str, ruta: Vec<str>) -> Option<Candidata> {
     match canal {
+        "youtube" => youtube_pieza(ruta),
         "tiktok" => tiktok_pieza(ruta),
         "instagram" => instagram_pieza(ruta),
         _ => .None,
@@ -112,6 +119,13 @@ priv fn elegidas_leer_enlace(enlace: str) -> (str, Candidata) fails { PeticionNo
         if saltados < 3 { saltados += 1; continue }
         if !parte.is_empty() { ruta.push(parte.clone()) }
     }
+    // En YouTube, la publicación va detrás de ?: `/watch?v=CLAVE`.
+    if canal == "youtube" && ruta.len() == 1 && ruta[0] == "watch" {
+        let consulta = if fin < limpio.len() { limpio[fin + 1..limpio.len()].clone() } else { "" }
+        for par in consulta.replace("#", "&").split("&") {
+            if par.starts_with("v=") { ruta.push(par[2..par.len()].clone()); break }
+        }
+    }
     let .Some(pieza) = elegidas_pieza(canal, ruta) else {
         fail PeticionNoValida { motivo: "«$corto» no es el enlace completo de una publicación de ${canal_titulo(canal)}." }
     }
@@ -154,19 +168,29 @@ pub fn elegidas_comprobar(c: Candidata) fails { FalloCanal } {
     if c.datos.starts_with(NO_SE_PUDO) { fail .Fallo { motivo: c.datos[NO_SE_PUDO.len()..c.datos.len()].clone() } }
 }
 
-/// Junta las listas por turnos, para que una cuenta no tape a las demás.
+/// Lo que va antes que nada, en cualquier orden: lo pedido con su enlace y los avisos.
+pub fn elegidas_va_delante(c: Candidata) -> bool { elegidas_es(c) || c.datos.starts_with(NO_SE_PUDO) }
+
+/// Junta las listas por turnos, para que una cuenta o una búsqueda no tape a las demás. Si a una
+/// le toca algo que ya dio otra, da lo siguiente que tenga.
 pub fn elegidas_por_turnos(listas: Vec<Vec<Candidata>>) -> Vec<Candidata> {
     let juntas: Vec<Candidata> = []
-    let turno: u64 = 0
+    let vistas: std.Map<str, bool> = std.Map.new()
+    let sitios: Vec<u64> = []
+    for _ in listas { sitios.push(0) }
     loop {
         let quedan = false
-        for lista in listas {
-            if turno < lista.len() {
-                juntas.push(lista[turno].clone())
+        for i in 0..listas.len() {
+            while sitios[i] < listas[i].len() {
+                let c = listas[i][sitios[i]].clone()
+                sitios[i] += 1
+                if vistas.contains(c.clave) { continue }
+                vistas.insert(c.clave.clone(), true)
+                juntas.push(c)
                 quedan = true
+                break
             }
         }
         if !quedan { return juntas }
-        turno += 1
     }
 }
