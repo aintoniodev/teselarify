@@ -103,7 +103,10 @@ pub fn guia_revisar(id: i64, f: Fuente, mut g: Guia) -> Vec<ErrorDeInforme> need
         errores.push(ErrorDeInforme { seccion: "guia", motivo: "Hay ${citas.len()} citas y caben $CITAS_MAXIMAS. No se han comprobado." })
         return errores
     }
-    let motivos = informe_localizar(id, mut citas)?
+    // Una guía enseña lo que dice la fuente: no cita las notas de vídeo.
+    let de_notas: Vec<bool> = []
+    for _ in citas { de_notas.push(false) }
+    let motivos = informe_localizar(id, mut citas, de_notas)?
     let siguiente: u64 = 0
     guia_recorrer(mut g, { parte, mut lista =>
         for k in 0..lista.len() {

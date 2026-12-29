@@ -1,9 +1,9 @@
 /// Las herramientas con las que un agente busca y explora lo guardado.
 namespace teselarify
 
-const MCP_BUSCAR_DESCRIPCION: str = "Busca en los informes, las guías y el texto de las fuentes ya guardados, sin gastar cuota. Encuentra los fragmentos donde están cerca todas las palabras, enteras y en cualquier orden; primero, donde están seguidas. Da igual poner tildes o mayúsculas, y los signos no cuentan. Cada resultado lleva el enlace a la página que lo señala y, si es de una fuente, el tramo por el que seguir leyendo con leer_fuente. Va de 20 en 20."
+const MCP_BUSCAR_DESCRIPCION: str = "Busca en los informes, las guías, el texto de las fuentes y las notas de los vídeos vistos ya guardados, sin gastar cuota. Encuentra los fragmentos donde están cerca todas las palabras, enteras y en cualquier orden; primero, donde están seguidas. Da igual poner tildes o mayúsculas, y los signos no cuentan. Cada resultado lleva el enlace a la página que lo señala y, si es de una fuente, el tramo por el que seguir leyendo con leer_fuente. Los de «notas» son lo que Gemini vio en pantalla: se leen con leer_notas_de_video y solo prueban hallazgos visuales. Va de 20 en 20."
 
-const MCP_BUSCAR: str = r#"{"type":"object","properties":{"texto":{"type":"string","description":"Hasta 24 palabras."},"investigacion":{"type":"integer","description":"Número de la investigación en la que buscar. Si no se indica, en todas."},"tipo":{"type":"string","enum":["informe","fuente","guia"],"description":"Buscar solo en informes, en fuentes o en guías."},"pagina":{"type":"integer","minimum":1,"default":1}},"required":["texto"],"additionalProperties":false}"#
+const MCP_BUSCAR: str = r#"{"type":"object","properties":{"texto":{"type":"string","description":"Hasta 24 palabras."},"investigacion":{"type":"integer","description":"Número de la investigación en la que buscar. Si no se indica, en todas."},"tipo":{"type":"string","enum":["informe","fuente","guia","notas"],"description":"Buscar solo en informes, en fuentes, en guías o en las notas de los vídeos vistos."},"pagina":{"type":"integer","minimum":1,"default":1}},"required":["texto"],"additionalProperties":false}"#
 
 @derive(std.Json)
 priv struct ArgumentosBuscar { texto: str, investigacion: i64 = 0, tipo: str = "", pagina: i64 = 1 }

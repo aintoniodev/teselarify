@@ -61,7 +61,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.t
             RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
             RUTA_INVESTIGACION => servidor_pagina(try servidor_investigacion(servidor_numero(req, 0), servidor_senalado(req))),
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
-            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")))),
+            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")), buscador_leer_trozo(servidor_consulta(req, "notas")))),
             RUTA_FUENTES => servidor_pagina(try servidor_explorar(servidor_numero(req, 0), req)),
             RUTA_BUSCAR => servidor_pagina(try servidor_buscar(req)),
             RUTA_GUIA => servidor_pagina(try servidor_guia(servidor_numero(req, 0), servidor_numero(req, 1), req.header("Host") ?? "", servidor_senalado(req))),
@@ -107,16 +107,18 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
 }
 
 /// Con `cita`, señala en el texto lo que cita el informe con ese número. Con `de_guia`, lo que
-/// cita la guía. Si no, `trozo`, que viene del buscador y es una cita sin número.
-priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Option<Cita>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+/// cita la guía. Si no, `trozo` o, si está en lo que vio Gemini, `en_notas`: vienen del buscador y
+/// son citas sin número.
+priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Option<Cita>, en_notas: Option<Cita>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let lista = Almacen.fuentes(id, numero, 1)?.fuentes
     if lista.is_empty() || lista[0].numero != numero { return .None }
-    let citada = trozo.clone()
+    let citada = if en_notas.is_some() { en_notas.clone() } else { trozo.clone() }
+    let visual = en_notas.is_some()
     if cita > 0 && Almacen.informe(id)? is .Some(g) {
         let informe = g.informe.clone()
-        informe_recorrer(mut informe, { _, mut citas =>
+        informe_recorrer(mut informe, { parte, mut citas =>
             for c in citas {
-                if c.numero == cita && c.fuente == numero { citada = .Some(c.clone()) }
+                if c.numero == cita && c.fuente == numero { citada = .Some(c.clone()); visual = parte.seccion == SECCION_VISUAL }
             }
         })
     }
@@ -124,9 +126,10 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Op
     if servidor_cita_de_guia(id, numero, de_guia)? is .Some(c) {
         vuelta = "/investigaciones/$id/fuentes/$numero/guia#cita-${c.numero}"
         citada = .Some(c.clone())
+        visual = false
     }
     let guia = panel_guia_en_fuente(id, lista[0], Almacen.guia(id, numero)?.is_some(), Almacen.guia_pedida(id, numero)?)
-    .Some(panel_fuente(lista[0], Almacen.texto_de_fuente(id, numero)?, citada, vuelta, guia))
+    .Some(panel_fuente(lista[0], Almacen.texto_de_fuente(id, numero)?, Almacen.notas_de_video(id, numero)?, citada, visual, vuelta, guia))
 }
 
 /// El número que sigue a `clave` (`cita` o `guia`) en la dirección, o 0.

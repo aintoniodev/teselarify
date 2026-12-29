@@ -81,6 +81,7 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         ${panel_seccion("Playbook", playbook)}
         ${panel_seccion("Consenso", consenso)}
         ${panel_seccion("Opiniones contrarias", contrarias)}
+        ${panel_visuales(i.id, r.visuales, fuentes, s)}
         ${panel_seccion("Síntesis", sintesis)}
         ${panel_seccion("Siguientes investigaciones", siguientes)}
         </section>
@@ -101,7 +102,7 @@ priv fn panel_seccion(titulo: str, partes: Vec<html.Html>) -> html.Html {
 }
 
 /// Cada cita con su fuente y un enlace al fragmento exacto.
-priv fn panel_citas(id: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>) -> html.Html {
+fn panel_citas(id: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>) -> html.Html {
     let filas: Vec<html.Html> = []
     for c in citas {
         let titulo = ""

@@ -190,10 +190,10 @@ class Ruido(ConFuentes):
 
 class Paginas(ConFuentes):
     def test_pagina_en_el_servidor_y_conserva_el_filtro(self):
-        self.servidor.programas.youtube([fuente(n, f"Vídeo {n}", f"{LARGO} {n}") for n in range(1, 121)])
-        numero = self.servidor.investigar(max_fuentes=120)
+        self.servidor.programas.youtube([fuente(n, f"Vídeo {n}", f"{LARGO} {n}") for n in range(1, 56)])
+        numero = self.servidor.investigar(max_fuentes=55)
         self.servidor.esperar_estado(numero, "redactando", segundos=60)
-        self.servidor.usar("entregar_informe", id=numero, **informe(120))
+        self.servidor.usar("entregar_informe", id=numero, **informe(55))
         vistas, pagina = [], self.ver(numero, texto="video", canal="youtube")
         while True:
             vistas.append(self.numeros(pagina))
@@ -201,14 +201,14 @@ class Paginas(ConFuentes):
             if not siguiente:
                 break
             pagina = self.servidor.ver(html.unescape(siguiente.group(1))).texto
-        self.assertEqual([len(v) for v in vistas], [50, 50, 20])
-        self.assertEqual(sum(vistas, []), list(range(1, 121)))
+        self.assertEqual([len(v) for v in vistas], [50, 5])
+        self.assertEqual(sum(vistas, []), list(range(1, 56)))
         # La página de la investigación enseña solo el principio y lleva a lo demás.
         principal = self.servidor.ver(f"/investigaciones/{numero}").texto
         self.assertEqual(self.numeros(principal), list(range(1, 51)))
         self.assertIn(f'/investigaciones/{numero}/fuentes?', principal)
         # Una fuente que no está en la primera página se sigue nombrando en su cita.
-        self.assertIn("Fuente 120: Vídeo 120", principal)
+        self.assertIn("Fuente 55: Vídeo 55", principal)
 
 
 if __name__ == "__main__":

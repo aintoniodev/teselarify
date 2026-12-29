@@ -121,6 +121,8 @@ class Servidor:
         self.puerto = None
         self.espera = 20
         self.pausa = 0
+        # Variables de entorno de más, para las pruebas que las necesiten.
+        self.cambios = {}
 
     def entorno(self, **cambios):
         entorno = {
@@ -131,6 +133,7 @@ class Servidor:
             "TESELARIFY_PROGRAMAS": str(self.programas.carpeta),
             "TESELARIFY_ESPERA": str(self.espera),
             "TESELARIFY_PAUSA": str(self.pausa),
+            **self.cambios,
         }
         entorno.update(cambios)
         return entorno

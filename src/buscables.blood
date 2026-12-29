@@ -10,7 +10,7 @@
 namespace teselarify
 
 /// Cada tipo con el nombre que se enseña.
-pub const BUSCABLES: [(str, str); 3] = [("informe", "Informes"), ("fuente", "Fuentes"), ("guia", "Guías")]
+pub const BUSCABLES: [(str, str); 4] = [("informe", "Informes"), ("fuente", "Fuentes"), ("guia", "Guías"), ("notas", "Notas de vídeos")]
 
 /// Un texto en el que se busca seguido. Un resultado puede cruzar sus tramos, pero no dos partes.
 pub struct ParteBuscable {
@@ -28,6 +28,10 @@ pub fn buscable_partes(mut db: bsqlite.Database, tipo: str, investigacion: i64, 
         "fuente" => {
             let filas = db.query_params("SELECT titulo FROM fuentes WHERE investigacion = ? AND numero = ?", [.Int(investigacion), .Int(numero)])?
             [ParteBuscable { parte: "", titulo: almacen_texto(filas, 0, 0), tramos: almacen_texto_de_fuente(mut db, investigacion, numero)? }]
+        }
+        "notas" => {
+            let filas = db.query_params("SELECT titulo FROM fuentes WHERE investigacion = ? AND numero = ?", [.Int(investigacion), .Int(numero)])?
+            [ParteBuscable { parte: "", titulo: almacen_texto(filas, 0, 0), tramos: almacen_notas_de_video(mut db, investigacion, numero)?.notas }]
         }
         "informe" => {
             let partes: Vec<ParteBuscable> = []
@@ -59,6 +63,7 @@ pub fn buscable_partes(mut db: bsqlite.Database, tipo: str, investigacion: i64, 
 pub fn buscable_ruta(tipo: str, investigacion: i64, numero: i64, parte: str, trozo: str) -> str {
     match tipo {
         "guia" => "/investigaciones/$investigacion/fuentes/$numero/guia?parte=$parte&trozo=$trozo#cita",
+        "notas" => "/investigaciones/$investigacion/fuentes/$numero?notas=$trozo#cita",
         "informe" => "/investigaciones/$investigacion?parte=$parte&trozo=$trozo#cita",
         _ => "/investigaciones/$investigacion/fuentes/$numero?trozo=$trozo#cita",
     }
@@ -95,6 +100,10 @@ pub fn informe_partes(i: Informe) -> Vec<ParteDeInforme> {
     for n in 0..i.contrarias.len() {
         let c = i.contrarias[n]
         partes.push(ParteDeInforme { parte: "contrarias-${n + 1}", titulo: "Opinión contraria: ${c.opinion}", textos: [c.opinion.clone(), c.por_que_importa.clone()], citas: c.citas.clone() })
+    }
+    for n in 0..i.visuales.len() {
+        let v = i.visuales[n]
+        partes.push(ParteDeInforme { parte: "$SECCION_VISUAL-${n + 1}", titulo: "Hallazgo visual: ${v.hallazgo}", textos: [v.hallazgo.clone(), v.por_que_importa.clone()], citas: v.citas.clone() })
     }
     for n in 0..i.sintesis.len() {
         let a = i.sintesis[n]

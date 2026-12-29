@@ -46,7 +46,8 @@ pub const BUSCADOR_MIGRACION: str = r#"CREATE TABLE por_indexar (
     CREATE VIRTUAL TABLE indice USING fts5(texto, tipo, content='', contentless_delete=1);
     INSERT INTO por_indexar SELECT 'fuente', investigacion, numero FROM fuentes;
     INSERT INTO por_indexar SELECT 'informe', investigacion, 0 FROM informes;
-    INSERT INTO por_indexar SELECT 'guia', investigacion, fuente FROM guias"#
+    INSERT INTO por_indexar SELECT 'guia', investigacion, fuente FROM guias;
+    INSERT INTO por_indexar SELECT 'notas', investigacion, fuente FROM videos WHERE cuantas > 0"#
 
 // --- Guardar ---
 

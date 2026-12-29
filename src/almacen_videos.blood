@@ -1,0 +1,211 @@
+/// Lo que se guarda de los vídeos vistos: cuáles se eligieron, sus notas y lo gastado en Gemini.
+namespace teselarify
+
+/// Cómo va el paso de ver vídeos en una investigación.
+@derive(std.Json)
+pub struct VideosDeInvestigacion {
+    /// Cuántos se pidieron. Vacío, lo decide Teselarify.
+    pub pedidos: Option<i64>
+    /// «esperar» o «terminar»: qué hacer si se acaba la cuota del día.
+    pub cuota_agotada: str
+    /// Lo que conviene saber, como que no hay clave o a qué se espera.
+    pub aviso: str
+    /// Hasta cuándo espera a que se renueve la cuota, si está esperando.
+    pub espera_hasta: Option<str>
+    pub elegidos: Vec<VideoDeInvestigacion>
+}
+
+@derive(std.Json)
+pub struct VideoDeInvestigacion {
+    /// El número de su fuente.
+    pub fuente: i64
+    pub titulo: str
+    /// Por qué se eligió.
+    pub motivo: str
+    /// pendiente, visto, fallido o sin ver.
+    pub estado: str
+    pub detalle: str
+    /// El modelo que lo vio.
+    pub modelo: str
+    /// Cuántas notas hay.
+    pub notas: i64
+}
+
+pub struct VideoElegido {
+    pub fuente: i64
+    pub motivo: str
+}
+
+pub struct NotasDeVideo {
+    pub modelo: str
+    pub notas: Vec<Tramo>
+}
+
+/// Una petición a Gemini. Con esto se puede calcular lo gastado en el día.
+pub struct UsoDeGemini {
+    /// Segundos desde 1970.
+    pub momento: i64
+    pub modelo: str
+    pub investigacion: i64
+    pub fuente: i64
+    /// Los de vídeo que descuenta de la cuota: 0 si la rechazó.
+    pub segundos: i64
+    pub gasto: GeminiGasto
+    /// visto, fallido, límite por minuto o límite diario.
+    pub resultado: str
+}
+
+pub const MIGRACION_VIDEOS: str = r#"CREATE TABLE pasos_de_video (
+        investigacion INTEGER PRIMARY KEY,
+        aviso TEXT NOT NULL DEFAULT '',
+        espera_hasta INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE videos (
+        investigacion INTEGER NOT NULL,
+        fuente INTEGER NOT NULL,
+        orden INTEGER NOT NULL,
+        motivo TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'pendiente',
+        detalle TEXT NOT NULL DEFAULT '',
+        modelo TEXT NOT NULL DEFAULT '',
+        cuantas INTEGER NOT NULL DEFAULT 0,
+        notas TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (investigacion, fuente)
+    );
+    CREATE TABLE uso_de_gemini (
+        id INTEGER PRIMARY KEY,
+        momento INTEGER NOT NULL,
+        modelo TEXT NOT NULL,
+        investigacion INTEGER NOT NULL,
+        fuente INTEGER NOT NULL,
+        segundos INTEGER NOT NULL,
+        tokens_entrada INTEGER,
+        tokens_salida INTEGER,
+        tokens_total INTEGER,
+        resultado TEXT NOT NULL
+    )"#
+
+/// La primera que no esté esperando a que se renueve la cuota: una que espera no para a las demás.
+fn almacen_siguiente_con_videos(mut db: bsqlite.Database, ahora: i64) -> Option<Pendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params(
+        "SELECT i.id, i.tema, i.creada_en, i.peticion FROM investigaciones i LEFT JOIN pasos_de_video p ON p.investigacion = i.id WHERE i.estado = 'viendo vídeos' AND COALESCE(p.espera_hasta, 0) <= ? ORDER BY i.id LIMIT 1",
+        [.Int(ahora)],
+    )?
+    if filas.is_empty() { return .None }
+    .Some(Pendiente {
+        id: almacen_entero(filas, 0, 0),
+        tema: almacen_texto(filas, 0, 1),
+        creada_en: almacen_texto(filas, 0, 2),
+        peticion: almacen_peticion(almacen_texto(filas, 0, 3)),
+    })
+}
+
+fn almacen_sigue_viendo(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query_params("SELECT 1 FROM investigaciones WHERE id = ? AND estado = 'viendo vídeos'", [.Int(id)])?.is_empty()
+}
+
+/// Da la elección ya hecha, si la hay. Tras un reinicio no se vuelve a elegir.
+fn almacen_videos_elegidos(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query_params("SELECT 1 FROM pasos_de_video WHERE investigacion = ?", [.Int(id)])?.is_empty()
+}
+
+fn almacen_elegir_videos(mut db: bsqlite.Database, id: i64, lista: Vec<VideoElegido>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let _ = t.exec_params("INSERT OR IGNORE INTO pasos_de_video (investigacion) VALUES (?)", [.Int(id)])?
+        for n in 0..lista.len() {
+            let _ = t.exec_params(
+                "INSERT OR IGNORE INTO videos (investigacion, fuente, orden, motivo) VALUES (?, ?, ?, ?)",
+                [.Int(id), .Int(lista[n].fuente), .Int(n.to_i64()), .text(lista[n].motivo)],
+            )?
+        }
+    }?
+}
+
+fn almacen_siguiente_video(mut db: bsqlite.Database, id: i64) -> Option<Fuente> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT fuente FROM videos WHERE investigacion = ? AND estado = 'pendiente' ORDER BY orden LIMIT 1", [.Int(id)])?
+    if filas.is_empty() { return .None }
+    let lista = almacen_fuentes(mut db, id, almacen_entero(filas, 0, 0), 1)?.fuentes
+    if lista.is_empty() { return .None }
+    .Some(lista[0].clone())
+}
+
+fn almacen_cerrar_video(mut db: bsqlite.Database, id: i64, v: VideoDeInvestigacion, notas: Vec<Tramo>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        if almacen_sigue_viendo(mut t, id)? {
+            let _ = t.exec_params(
+                "UPDATE videos SET estado = ?, detalle = ?, modelo = ?, cuantas = ?, notas = ? WHERE investigacion = ? AND fuente = ?",
+                [.text(v.estado), .text(v.detalle), .text(v.modelo), .Int(notas.len().to_i64()), .text(std.json.encode(notas)), .Int(id), .Int(v.fuente)],
+            )?
+            if !notas.is_empty() { buscador_indexar(mut t, "notas", id, v.fuente)? }
+        }
+    }?
+}
+
+fn almacen_avisar_videos(mut db: bsqlite.Database, id: i64, aviso: str, espera_hasta: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE pasos_de_video SET aviso = ?, espera_hasta = ? WHERE investigacion = ?", [.text(aviso), .Int(espera_hasta), .Int(id)])?
+}
+
+/// Cierra el paso. Los vídeos que queden pendientes pasan a «sin ver».
+fn almacen_terminar_videos(mut db: bsqlite.Database, id: i64, estado: str, motivo: str, aviso: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let hecho = t.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ? AND estado = 'viendo vídeos'", [.text(estado), .text(motivo), .Int(id)])? > 0
+        if hecho {
+            let _ = t.exec_params("INSERT OR IGNORE INTO pasos_de_video (investigacion) VALUES (?)", [.Int(id)])?
+            let _ = t.exec_params("UPDATE pasos_de_video SET aviso = ?, espera_hasta = 0 WHERE investigacion = ?", [.text(aviso), .Int(id)])?
+            let _ = t.exec_params("UPDATE videos SET estado = 'sin ver' WHERE investigacion = ? AND estado = 'pendiente'", [.Int(id)])?
+        }
+    }?
+}
+
+fn almacen_videos(mut db: bsqlite.Database, id: i64, peticion: Peticion) -> VideosDeInvestigacion needs { std.sys.Fs } fails { bsqlite.Error } {
+    let paso = db.query_params("SELECT aviso, espera_hasta FROM pasos_de_video WHERE investigacion = ?", [.Int(id)])?
+    let hasta = almacen_entero(paso, 0, 1)
+    let filas = db.query_params(
+        "SELECT v.fuente, f.titulo, v.motivo, v.estado, v.detalle, v.modelo, v.cuantas FROM videos v JOIN fuentes f ON f.investigacion = v.investigacion AND f.numero = v.fuente WHERE v.investigacion = ? ORDER BY v.orden",
+        [.Int(id)],
+    )?
+    let elegidos: Vec<VideoDeInvestigacion> = []
+    for i in 0..filas.len() {
+        elegidos.push(VideoDeInvestigacion {
+            fuente: almacen_entero(filas, i, 0),
+            titulo: almacen_texto(filas, i, 1),
+            motivo: almacen_texto(filas, i, 2),
+            estado: almacen_texto(filas, i, 3),
+            detalle: almacen_texto(filas, i, 4),
+            modelo: almacen_texto(filas, i, 5),
+            notas: almacen_entero(filas, i, 6),
+        })
+    }
+    VideosDeInvestigacion {
+        pedidos: peticion.videos,
+        cuota_agotada: peticion.cuota_agotada.clone(),
+        aviso: almacen_texto(paso, 0, 0),
+        espera_hasta: if hasta > 0 { .Some(std.time.format_rfc3339(std.time.Timestamp { ns: hasta * 1_000_000_000 })) } else { .None },
+        elegidos,
+    }
+}
+
+fn almacen_notas_de_video(mut db: bsqlite.Database, id: i64, fuente: i64) -> NotasDeVideo needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT modelo, notas FROM videos WHERE investigacion = ? AND fuente = ?", [.Int(id), .Int(fuente)])?
+    NotasDeVideo { modelo: almacen_texto(filas, 0, 0), notas: std.json.decode<Vec<Tramo>>(almacen_texto(filas, 0, 1)) ?? [] }
+}
+
+fn almacen_apuntar_uso(mut db: bsqlite.Database, u: UsoDeGemini) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "INSERT INTO uso_de_gemini (momento, modelo, investigacion, fuente, segundos, tokens_entrada, tokens_salida, tokens_total, resultado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            .Int(u.momento), .text(u.modelo), .Int(u.investigacion), .Int(u.fuente), .Int(u.segundos),
+            almacen_opcional(u.gasto.total_input_tokens), almacen_opcional(u.gasto.total_output_tokens), almacen_opcional(u.gasto.total_tokens),
+            .text(u.resultado),
+        ],
+    )?
+}
+
+priv fn almacen_opcional(n: Option<i64>) -> bsqlite.OwnedVal {
+    match n { .Some(v) => .Int(v), .None => .Null }
+}
+
+/// Segundos de vídeo que se han hecho ver a Gemini desde ese momento.
+fn almacen_segundos_vistos(mut db: bsqlite.Database, desde: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    almacen_entero(db.query_params("SELECT SUM(segundos) FROM uso_de_gemini WHERE momento >= ?", [.Int(desde)])?, 0, 0)
+}

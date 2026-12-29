@@ -97,6 +97,7 @@ priv fn panel_resultados(b: Buscado, r: ResultadosDeBusqueda) -> html.Html {
     for h in r.resultados {
         let sitio = match h.tipo {
             "fuente" => "Fuente ${h.numero}: ${h.titulo} ${panel_minuto(h.inicio_ms)}",
+            "notas" => "Lo que se ve en la fuente ${h.numero}: ${h.titulo} ${panel_minuto(h.inicio_ms)}",
             "guia" => "Guía de la fuente ${h.numero}. ${h.titulo}",
             _ => h.titulo.clone(),
         }
