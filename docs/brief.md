@@ -25,4 +25,19 @@ Construir nuestra propia versión de un sistema de investigación como [Eciton](
 
 ## Decisiones
 
-Pendientes.
+- **Usuario**: una persona y sus agentes. Código abierto, sin cuentas, cobros ni alojamiento para terceros.
+- **Primero la réplica, luego los addons**: la base imita lo que hace Eciton. `deepify` y Singularity (`op-spells`) se prueban después contra ella, uno a uno.
+- **Quién piensa**: el agente del usuario planifica y redacta. Teselarify recoge fuentes, ve vídeos, guarda y comprueba citas.
+- **Canales**: X, YouTube, Reddit, TikTok, Instagram y papers desde la primera versión.
+- **Consenso**: se cuentan orígenes independientes, no menciones. El informe muestra ambos. No sabemos si Eciton lo hace así.
+- **Coste**: sin APIs de pago. Se usan suscripciones que ya existen y niveles gratuitos.
+- **Interfaz**: MCP, informe web y panel web, sin saldo ni cobros.
+- **Ingeniería inversa**: con [REA](https://github.com/morluto/rea). No se paga una investigación en Eciton.
+- **Tema de prueba**: escalado y pruebas de creatividades en Meta Ads, 2026.
+
+## Pendiente
+
+- Cómo leer X, Reddit, TikTok e Instagram: no hemos encontrado una vía oficial gratuita que sirva para esto.
+- Con qué cuota ve Gemini los vídeos.
+- Qué superficie de Eciton se analiza con REA.
+- Dónde se ejecuta.

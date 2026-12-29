@@ -1,0 +1,37 @@
+# Teselarify
+
+Investigación de un tema a partir de fuentes recientes, con cada afirmación enlazada a su fuente.
+
+## Language
+
+**Investigación**:
+Una ejecución completa sobre un tema, desde el plan hasta el informe.
+_Avoid_: Run, job, enjambre
+
+**Canal**:
+Un lugar del que salen fuentes: X, YouTube, Reddit, TikTok, Instagram o papers.
+_Avoid_: Plataforma, proveedor
+
+**Fuente**:
+Una pieza concreta de un canal, como un vídeo, un hilo o un paper, numerada dentro de su investigación.
+_Avoid_: Resultado, documento
+
+**Mención**:
+Una fuente que sostiene una afirmación, aunque la haya copiado de otra.
+_Avoid_: Voto, apoyo
+
+**Origen independiente**:
+El punto del que parte una afirmación. Varias menciones que repiten el mismo hilo comparten un solo origen.
+_Avoid_: Fuente única
+
+**Consenso**:
+Una afirmación sostenida por varios orígenes independientes.
+_Avoid_: Tendencia, afirmación viral
+
+**Informe**:
+El resultado de una investigación, con afirmaciones que citan sus fuentes.
+_Avoid_: Dossier, reporte
+
+**Addon**:
+Una mejora opcional que se compara con la réplica base antes de adoptarse.
+_Avoid_: Plugin, modo
