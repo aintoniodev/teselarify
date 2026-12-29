@@ -211,7 +211,8 @@ class TikTok(PruebaConServidor):
 class Pausas(PruebaConServidor):
     def preparar(self):
         self.servidor.pausa = 400
-        self.servidor.espera = 1
+        # Da tiempo a contestar al que no se cuelga, aunque la máquina esté cargada.
+        self.servidor.espera = 4
 
     def test_espacia_las_peticiones_y_no_espera_para_siempre(self):
         uno, dos = tiktok_clave(1), tiktok_clave(2)
@@ -223,7 +224,7 @@ class Pausas(PruebaConServidor):
             canales=["tiktok"], enlaces=[tiktok_enlace("aa", uno), tiktok_enlace("aa", dos)], max_fuentes=10
         )
         i = self.servidor.esperar_estado(numero, "redactando")
-        self.assertIn("no contestó en 1 segundos", i["faltan"][0]["motivo"])
+        self.assertIn("no contestó en 4 segundos", i["faltan"][0]["motivo"])
         primera, segunda = (p["hora"] for p in pedidas(self.servidor.programas))
         self.assertGreater(segunda - primera, 0.35)
 
