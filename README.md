@@ -59,7 +59,7 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 
 | Herramienta | Qué hace |
 |---|---|
-| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180), `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`), `canales` (todos), `idioma` del informe (`es`), `cuentas`, `enlaces`, `videos` (automático) y `cuota_agotada` (`terminar`) |
+| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180), `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`), `canales` (todos), `idioma` del informe (`es`), `cuentas`, `enlaces`, `videos` (automático) y `cuota_agotada` (`terminar`). Si hay un [informe reciente del mismo tema](#repetir-un-tema), lo devuelve en vez de empezar |
 | `consultar_investigacion` | Estado, avance de cada canal, qué vídeos se ven y por qué, y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
@@ -67,6 +67,8 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 | `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
 | `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
+| `buscar` | Busca en informes, guías, texto de las fuentes y notas de los vídeos vistos, con enlace al fragmento |
+| `explorar_fuentes` | Filtra las fuentes de una investigación por canal, título, autor o conclusión |
 | `obtener_guia` | Guía de lecciones de una fuente, o el encargo de escribirla con el texto por partes |
 | `entregar_guia` | Comprueba la guía y la guarda si todo está en la fuente; si no, da todos los errores |
 | `estudiar_url` | Lee una sola dirección y da el encargo de escribir su guía, o la guía si ya está |
@@ -212,7 +214,41 @@ Para aprender de un vídeo, un paper o una publicación sin investigar un tema:
 - Una dirección ya estudiada devuelve lo guardado, aunque esté escrita de otra forma. «Estudiar de nuevo», o `rehacer` en `estudiar_url`, la lee otra vez en un estudio nuevo y conserva el anterior.
 - Da igual cuándo se publicó. Gemini ve el vídeo si dura hasta 3 horas; con `ver_video: false` no se le envía nada.
 - Si falta la transcripción, el estudio dice qué hay y qué puede contar la guía con eso. Sin ningún texto no hay guía, aunque haya notas: la guía solo cita el texto.
-- Un estudio sale en la lista de investigaciones, marcado como «Estudio de una fuente». No lleva informe: termina «completa» cuando se ha leído la fuente.
+- Un estudio sale en la lista de investigaciones, marcado como «Estudio de una fuente», y su texto, sus notas y su guía se encuentran con el [buscador](#buscar-en-lo-guardado). No lleva informe: termina «completa» cuando se ha leído la fuente.
+
+## Buscar en lo guardado
+
+En «Buscar» del panel, o con `buscar` por MCP, se busca en los informes, las guías, el texto de las fuentes y las [notas de los vídeos vistos](#ver-los-vídeos), en toda la biblioteca o en una investigación. No gasta cuota.
+
+- Un resultado es un fragmento donde están todas las palabras, a menos de unas 80 unas de otras. Primero salen los que las tienen seguidas.
+- Da igual poner tildes, mayúsculas o signos. Las comillas y los operadores no hacen nada especial.
+- Se buscan palabras enteras: «batería» no encuentra «baterías». Caben 24.
+- Cada resultado abre su página con el fragmento señalado, aunque cruce varios subtítulos.
+- Se cuentan como mucho 500 resultados, los que mejor casan.
+- Los títulos y autores de las fuentes no entran aquí: se filtran al explorar una investigación.
+
+Al actualizar desde una versión sin buscador, lo guardado se indexa solo mientras se usa Teselarify. Hasta que acaba, la búsqueda dice cuántos textos faltan.
+
+## Explorar las fuentes
+
+La página de una investigación enseña sus fuentes de 50 en 50. Se filtran por canal y por texto del título, del autor o de la conclusión, que son las partes del informe donde se citan. Aquí sí valen trozos de palabra.
+
+Cuando ya hay informe se ocultan las que parecen ruido, y se dice cuántas son y por qué. Una fuente parece ruido si cumple alguna de estas reglas, por este orden:
+
+1. No tiene texto.
+2. Su texto tiene menos de 10 palabras.
+3. Tiene menos de 50 vistas. Si no se conocen, esta regla no cuenta.
+4. Repite palabra por palabra el texto de otra que sí se enseña.
+
+Una fuente citada en el informe no se oculta nunca. «Enseñar lo que parece ruido» las muestra todas, cada una con su motivo. La búsqueda en su texto no oculta nada.
+
+## Repetir un tema
+
+Si se pide un tema con un informe completo de los últimos 7 días, no se inicia nada: se devuelve esa investigación, con la fecha del informe. Con `forzar` se investiga de nuevo, y con `reciente_dias` se cambian los días.
+
+Dos temas son el mismo si tienen las mismas palabras en el mismo orden. Solo se perdonan mayúsculas, tildes, artículos, la «s» final y los signos de los extremos. «Las baterías de sodio» y «batería de sodio» son el mismo; «Migrar de Python a Rust» y «Migrar de Rust a Python», no. Es estricto a propósito: repetir cuesta menos que dar por bueno el informe de otro tema.
+
+Solo se mira el tema. Si cambian el objetivo, los canales, el idioma o la antigüedad, también se ofrece el que hay. Con `cuentas` o `enlaces` siempre se investiga.
 
 ## Seguridad
 
@@ -266,7 +302,13 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/huella.blood` | Reconoce textos casi idénticos |
 | `src/guia.blood` | Partes de una guía y cuándo se acepta |
 | `src/cifras.blood` | Comprueba que una cifra está en su cita |
+| `src/buscables.blood` | En qué tipos de contenido se busca, y cómo añadir uno |
+| `src/buscador.blood` | El índice de palabras y cómo se consulta |
+| `src/palabras.blood` | Parte un texto en palabras sin tildes, mayúsculas ni signos |
+| `src/explorador.blood` | Filtra las fuentes y decide cuáles parecen ruido |
+| `src/parecidas.blood` | Cuándo un tema ya está investigado |
 | `src/mcp.blood` | Herramientas para agentes |
+| `src/mcp_busqueda.blood` | Buscar y explorar |
 | `src/mcp_informe.blood` | Entregar y leer el informe |
 | `src/informe_visual.blood` | Los hallazgos visuales y su minuto |
 | `src/mcp_videos.blood` | Leer las notas de un vídeo |
@@ -274,6 +316,8 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/mcp_estudio.blood` | Estudiar una dirección desde un agente |
 | `src/panel.blood` | Páginas del panel |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
+| `src/panel_buscar.blood` | El buscador en el panel, y cómo se señala lo encontrado |
+| `src/panel_explorar.blood` | Las fuentes y sus filtros en el panel |
 | `src/panel_videos.blood` | Vídeos vistos, sus notas y los hallazgos visuales |
 | `src/panel_origenes.blood` | Menciones y orígenes en el panel |
 | `src/panel_guia.blood` | La guía en el panel |
@@ -286,6 +330,7 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
 | `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
+| `pruebas/medir_buscador.py` | Mide el buscador con 1.000 fuentes largas |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
 | `pruebas/real_gemini.py` | Una comprobación con YouTube y Gemini de verdad |
 | `pruebas/gemini_falso.py` | El `curl` de las pruebas de Gemini |

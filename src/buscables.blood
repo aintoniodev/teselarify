@@ -1,0 +1,133 @@
+/// Los tipos de contenido en los que se busca.
+///
+/// Un tipo nuevo necesita:
+///
+/// - una línea en `BUSCABLES`, y su rama en `buscable_partes` y en `buscable_ruta`;
+/// - su nombre en el `enum` de `tipo` de `MCP_BUSCAR`;
+/// - llamar a `buscador_indexar` en la misma transacción que lo guarda, también si cambia;
+/// - una migración que ponga en `por_indexar` lo que ya hubiera guardado, si lo hay;
+/// - que su página señale el trozo de la dirección: `servidor_senalado` y `panel_senalado`.
+namespace teselarify
+
+/// Cada tipo con el nombre que se enseña.
+pub const BUSCABLES: [(str, str); 4] = [("informe", "Informes"), ("fuente", "Fuentes"), ("guia", "Guías"), ("notas", "Notas de vídeos")]
+
+/// Un texto en el que se busca seguido. Un resultado puede cruzar sus tramos, pero no dos partes.
+pub struct ParteBuscable {
+    /// La distingue dentro de su contenido. Vacía si solo hay una.
+    pub parte: str
+    /// Encabeza el resultado.
+    pub titulo: str
+    pub tramos: Vec<Tramo>
+}
+
+/// Las partes de un contenido guardado. `numero` es el de la fuente, o 0 si es de toda la
+/// investigación. Al buscar se vuelve a llamar: tiene que dar siempre lo mismo.
+pub fn buscable_partes(mut db: bsqlite.Database, tipo: str, investigacion: i64, numero: i64) -> Vec<ParteBuscable> needs { std.sys.Fs } fails { bsqlite.Error } {
+    match tipo {
+        "fuente" => {
+            let filas = db.query_params("SELECT titulo FROM fuentes WHERE investigacion = ? AND numero = ?", [.Int(investigacion), .Int(numero)])?
+            [ParteBuscable { parte: "", titulo: almacen_texto(filas, 0, 0), tramos: almacen_texto_de_fuente(mut db, investigacion, numero)? }]
+        }
+        "notas" => {
+            let filas = db.query_params("SELECT titulo FROM fuentes WHERE investigacion = ? AND numero = ?", [.Int(investigacion), .Int(numero)])?
+            [ParteBuscable { parte: "", titulo: almacen_texto(filas, 0, 0), tramos: almacen_notas_de_video(mut db, investigacion, numero)?.notas }]
+        }
+        "informe" => {
+            let partes: Vec<ParteBuscable> = []
+            if almacen_informe(mut db, investigacion)? is .Some((_, contenido)) {
+                for p in informe_partes(std.json.decode<Informe>(contenido) ?? Informe {}) {
+                    let tramos: Vec<Tramo> = []
+                    for texto in p.textos { tramos.push(Tramo { texto: texto.clone() }) }
+                    partes.push(ParteBuscable { parte: p.parte.clone(), titulo: p.titulo.clone(), tramos })
+                }
+            }
+            partes
+        }
+        "guia" => {
+            let partes: Vec<ParteBuscable> = []
+            if almacen_guia(mut db, investigacion, numero)? is .Some((_, contenido)) {
+                for (parte, titulo, textos) in guia_partes(std.json.decode<Guia>(contenido) ?? Guia {}) {
+                    let tramos: Vec<Tramo> = []
+                    for texto in textos { tramos.push(Tramo { texto: texto.clone() }) }
+                    partes.push(ParteBuscable { parte: parte.clone(), titulo: titulo.clone(), tramos })
+                }
+            }
+            partes
+        }
+        _ => [],
+    }
+}
+
+/// La página donde se lee, con el trozo que tiene que señalar.
+pub fn buscable_ruta(tipo: str, investigacion: i64, numero: i64, parte: str, trozo: str) -> str {
+    match tipo {
+        "guia" => "/investigaciones/$investigacion/fuentes/$numero/guia?parte=$parte&trozo=$trozo#cita",
+        "notas" => "/investigaciones/$investigacion/fuentes/$numero?notas=$trozo#cita",
+        "informe" => "/investigaciones/$investigacion?parte=$parte&trozo=$trozo#cita",
+        _ => "/investigaciones/$investigacion/fuentes/$numero?trozo=$trozo#cita",
+    }
+}
+
+/// Un elemento del informe con sus textos, en el orden en que los enseña el panel.
+pub struct ParteDeInforme {
+    /// Como `acciones-1` o `sintesis-2-3`.
+    pub parte: str
+    /// Como «Acción: Pide precios».
+    pub titulo: str
+    pub textos: Vec<str>
+    pub citas: Vec<Cita>
+}
+
+/// Todo lo que afirma o propone el informe. Las citas no se repiten aquí: su texto ya se
+/// encuentra en su fuente.
+pub fn informe_partes(i: Informe) -> Vec<ParteDeInforme> {
+    let partes: Vec<ParteDeInforme> = [
+        ParteDeInforme { parte: "veredicto", titulo: "Veredicto", textos: [i.veredicto.texto.clone()], citas: i.veredicto.citas.clone() },
+    ]
+    for n in 0..i.acciones.len() {
+        let a = i.acciones[n]
+        partes.push(ParteDeInforme { parte: "acciones-${n + 1}", titulo: "Acción: ${a.titulo}", textos: [a.titulo.clone(), a.recomendacion.clone(), a.impacto_esperado.clone()], citas: a.citas.clone() })
+    }
+    for n in 0..i.playbook.len() {
+        let p = i.playbook[n]
+        partes.push(ParteDeInforme { parte: "playbook-${n + 1}", titulo: "Playbook: ${p.paso}", textos: [p.paso.clone(), p.accion.clone(), p.motivo.clone()], citas: p.citas.clone() })
+    }
+    for n in 0..i.consenso.len() {
+        let c = i.consenso[n]
+        partes.push(ParteDeInforme { parte: "consenso-${n + 1}", titulo: "Consenso: ${c.afirmacion}", textos: [c.afirmacion.clone(), c.explicacion.clone()], citas: c.citas.clone() })
+    }
+    for n in 0..i.contrarias.len() {
+        let c = i.contrarias[n]
+        partes.push(ParteDeInforme { parte: "contrarias-${n + 1}", titulo: "Opinión contraria: ${c.opinion}", textos: [c.opinion.clone(), c.por_que_importa.clone()], citas: c.citas.clone() })
+    }
+    for n in 0..i.visuales.len() {
+        let v = i.visuales[n]
+        partes.push(ParteDeInforme { parte: "$SECCION_VISUAL-${n + 1}", titulo: "Hallazgo visual: ${v.hallazgo}", textos: [v.hallazgo.clone(), v.por_que_importa.clone()], citas: v.citas.clone() })
+    }
+    for n in 0..i.sintesis.len() {
+        let a = i.sintesis[n]
+        partes.push(ParteDeInforme { parte: "sintesis-${n + 1}", titulo: "Síntesis: ${a.titulo}", textos: [a.titulo.clone(), a.resumen.clone()], citas: a.citas.clone() })
+        for p in 0..a.puntos.len() {
+            partes.push(ParteDeInforme { parte: "sintesis-${n + 1}-${p + 1}", titulo: "Síntesis: ${a.titulo}", textos: [a.puntos[p].texto.clone()], citas: a.puntos[p].citas.clone() })
+        }
+    }
+    for n in 0..i.siguientes.len() {
+        let s = i.siguientes[n]
+        partes.push(ParteDeInforme { parte: "siguientes-${n + 1}", titulo: "Siguiente investigación: ${s.tema}", textos: [s.tema.clone(), s.motivo.clone()], citas: [] })
+    }
+    partes
+}
+
+/// Lo que enseña una guía: el nombre de cada parte, su título y sus textos.
+priv fn guia_partes(g: Guia) -> Vec<(str, str, Vec<str>)> {
+    let partes: Vec<(str, str, Vec<str>)> = [("idea_central", "Idea central", [g.idea_central.texto.clone()])]
+    for n in 0..g.lecciones.len() {
+        let l = g.lecciones[n]
+        partes.push(("lecciones-${n + 1}", "Lección: ${l.titulo}", [l.titulo.clone(), l.explicacion.clone(), l.aplicacion.clone()]))
+    }
+    for n in 0..g.cifras.len() { partes.push(("cifras-${n + 1}", "Cifra: ${g.cifras[n].valor}", [g.cifras[n].valor.clone(), g.cifras[n].significado.clone()])) }
+    for n in 0..g.trampas.len() { partes.push(("trampas-${n + 1}", "Trampa: ${g.trampas[n].trampa}", [g.trampas[n].trampa.clone(), g.trampas[n].como_evitarla.clone()])) }
+    for n in 0..g.pasos.len() { partes.push(("pasos-${n + 1}", "Paso ${n + 1}", [g.pasos[n].clone()])) }
+    partes
+}

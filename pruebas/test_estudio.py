@@ -402,5 +402,18 @@ class DeRedes(Estudios, PruebaConServidor):
         self.assertIn("No se pudo leer: TikTok está limitando las peticiones", e["mensaje"])
 
 
+
+class EnLaBusqueda(Estudios, ConGemini):
+    videos = [con_subtitulos(video(UNO, "Sodio frente a litio"), "es", TRAMOS)]
+
+    def test_se_encuentran_su_texto_sus_notas_y_su_guia(self):
+        e = self.terminado(YOUTUBE)
+        self.servidor.usar("entregar_guia", id=e["id"], numero=1, **guia())
+        for texto, tipo in [("millones de ciclos", "fuente"), ("gráfica de barras", "notas"), ("mide el peso", "guia")]:
+            with self.subTest(tipo):
+                r = self.servidor.usar("buscar", texto=texto, tipo=tipo)
+                self.assertEqual([(h["investigacion"], h["tema"]) for h in r["resultados"]], [(e["id"], "Sodio frente a litio")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -73,6 +73,8 @@ priv fn servir(configuracion: Configuracion) -> ()
                 })
             }
             defer std.tasks.Task.cancel(move videos)
+            let indice = fork { buscador_ponerse_al_dia() }
+            defer std.tasks.Task.cancel(move indice)
             provide { Servidor.Entrada(puerto), http.WorkerLane.FromPool(hilos), http.Ticker.None, http.PipeLane.None } {
                 servidor.run_on_signals(senales)?
             }

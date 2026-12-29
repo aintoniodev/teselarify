@@ -130,11 +130,15 @@ fn almacen_siguiente_video(mut db: bsqlite.Database, id: i64) -> Option<Fuente> 
 }
 
 fn almacen_cerrar_video(mut db: bsqlite.Database, id: i64, v: VideoDeInvestigacion, notas: Vec<Tramo>) needs { std.sys.Fs } fails { bsqlite.Error } {
-    if !almacen_sigue_viendo(mut db, id)? { return }
-    let _ = db.exec_params(
-        "UPDATE videos SET estado = ?, detalle = ?, modelo = ?, cuantas = ?, notas = ? WHERE investigacion = ? AND fuente = ?",
-        [.text(v.estado), .text(v.detalle), .text(v.modelo), .Int(notas.len().to_i64()), .text(std.json.encode(notas)), .Int(id), .Int(v.fuente)],
-    )?
+    db.transaction_immediate { mut t =>
+        if almacen_sigue_viendo(mut t, id)? {
+            let _ = t.exec_params(
+                "UPDATE videos SET estado = ?, detalle = ?, modelo = ?, cuantas = ?, notas = ? WHERE investigacion = ? AND fuente = ?",
+                [.text(v.estado), .text(v.detalle), .text(v.modelo), .Int(notas.len().to_i64()), .text(std.json.encode(notas)), .Int(id), .Int(v.fuente)],
+            )?
+            if !notas.is_empty() { buscador_indexar(mut t, "notas", id, v.fuente)? }
+        }
+    }?
 }
 
 fn almacen_avisar_videos(mut db: bsqlite.Database, id: i64, aviso: str, espera_hasta: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
