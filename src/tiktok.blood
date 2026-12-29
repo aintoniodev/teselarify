@@ -171,6 +171,7 @@ pub fn tiktok_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.t
             duracion_s: pagina_cuenta(medio.duration),
             texto,
             idioma,
+            enlaces: match v.desc { .Some(suya) => .Some(enlaces_de(suya)), .None => .None },
         },
         parar,
     }

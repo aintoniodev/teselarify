@@ -2,7 +2,7 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe que redacta un agente. Falta ver los vídeos. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
 Es una herramienta local para una sola persona. Para TikTok e Instagram usa vías no oficiales, que incumplen las condiciones de esas redes. [Qué se puede leer de cada una](docs/redes.md).
 
@@ -24,7 +24,7 @@ Este comando compila y arranca:
 
 La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. Para pararlo, pulsa Ctrl+C.
 
-Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior y, para buscar por tema en Instagram, `chromium`.
+Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini, y, para buscar por tema en Instagram, `chromium`.
 
 `./compilar` solo compila, y deja el programa en `build/teselarify`.
 
@@ -37,6 +37,10 @@ Se configura con variables de entorno:
 | `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `chromium`, `claude` y `codex` | Se buscan en `PATH` |
 | `TESELARIFY_ESPERA` | Segundos que se espera a cada programa al recoger fuentes | `60` |
 | `TESELARIFY_PAUSA` | Milisegundos entre dos peticiones a TikTok o Instagram | `2000` |
+| `TESELARIFY_GEMINI_CLAVE` | Archivo con la clave de Gemini. Es su ruta, no la clave | `$XDG_CONFIG_HOME/teselarify/gemini.clave` o `~/.config/teselarify/gemini.clave` |
+| `GEMINI_API_KEY` | La clave, si no hay archivo | No se ven vídeos |
+| `TESELARIFY_GEMINI_MODELO` | Modelo que ve los vídeos. Solo admite los que tienen nivel gratuito | `gemini-helium` |
+| `TESELARIFY_GEMINI_ESPERA` | Segundos hasta volver a probar con la cuota diaria agotada | Hasta que se renueva: medianoche en California |
 
 Para tener varias copias a la vez, da a cada una su puerto y su carpeta de datos:
 
@@ -55,13 +59,17 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 
 | Herramienta | Qué hace |
 |---|---|
-| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180), `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`), `canales` (todos), `idioma` del informe (`es`), `cuentas` y `enlaces` |
-| `consultar_investigacion` | Estado, avance de cada canal y qué no se pudo recoger |
+| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180), `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`), `canales` (todos), `idioma` del informe (`es`), `cuentas`, `enlaces`, `videos` (automático) y `cuota_agotada` (`terminar`) |
+| `consultar_investigacion` | Estado, avance de cada canal, qué vídeos se ven y por qué, y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
+| `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
 | `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
+| `obtener_guia` | Guía de lecciones de una fuente, o el encargo de escribirla con el texto por partes |
+| `entregar_guia` | Comprueba la guía y la guarda si todo está en la fuente; si no, da todos los errores |
+| `listar_guias_pedidas` | Guías pedidas desde el panel que faltan por escribir |
 | `listar_investigaciones` | Todas las guardadas |
 | `comprobar_programas` | Qué programas externos hay |
 
@@ -83,6 +91,7 @@ Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus
 
 - Las investigaciones se recogen de una en una. Con YouTube, cada vídeo tarda unos 7 segundos.
 - Si se cierra Teselarify a mitad, al arrancar continúa sin repetir lo recogido.
+- Después ve los vídeos elegidos («viendo vídeos»), si hay clave de Gemini. Mientras, se puede recoger otra investigación.
 - Al terminar queda en «redactando», a la espera del informe, y con él pasa a «completa». Sin ninguna fuente, termina fallida y dice por qué.
 - Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, o si YouTube limita las peticiones, deja de insistir en ese canal.
@@ -98,20 +107,91 @@ Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus
 - En Instagram busca el tema con Chromium, sin ventana y con un perfil vacío, nunca el tuyo. Sin Chromium, solo lee cuentas y enlaces, y lo dice. Los reels entran con su descripción y sus métricas, sin transcripción.
 - Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste.
 
+## Ver los vídeos
+
+La transcripción no recoge lo que solo sale en pantalla: una gráfica, un menú, una demostración. Para eso, Gemini ve algunos vídeos de YouTube y anota qué aparece y en qué momento.
+
+Para activarlo, crea una [clave en Google AI Studio](https://aistudio.google.com/api-keys) y guárdala en un archivo que solo leas tú:
+
+```sh
+mkdir -p ~/.config/teselarify
+(umask 077; read -rs clave; printf '%s\n' "$clave" > ~/.config/teselarify/gemini.clave)
+```
+
+El segundo comando se queda esperando: pega la clave y pulsa Intro. **La clave tiene que ser de un proyecto sin facturación.** Teselarify solo usa modelos con nivel gratuito, pero en un proyecto con facturación Google cobra también esos, y la API no dice cómo está el proyecto. Si Google responde que hay que pagar, Teselarify para.
+
+- **Cuántos.** `videos` va de 0 a 25. Sin indicarlo, elige hasta 4 de hasta una hora cada uno, y dos horas en total. Con un número, admite vídeos de hasta 3 horas.
+- **Cuáles.** Los de más señal: relación con el tema, visualizaciones y reacciones. Cada uno dice por qué se eligió.
+- **Sin clave**, se salta este paso, lo dice y la investigación sigue.
+- **Límite por minuto**: espera y continúa.
+- **Cuota diaria agotada**: con `cuota_agotada: "terminar"`, la investigación acaba «incompleta» y admite informe con lo que haya, sin perder ese aviso. Con `"esperar"`, sigue cuando se renueve, aunque se reinicie Teselarify y sin parar otras investigaciones.
+- **Cuánta cuota queda** no se sabe: Google solo la enseña en [AI Studio](https://aistudio.google.com/rate-limit). Teselarify guarda lo que ha gastado y se para a las 8 horas de vídeo al día, el único límite gratuito que publica.
+
+Las notas son la interpretación de un modelo y puede equivocarse. Se guardan aparte de la transcripción y solo las cita la sección «visuales» del informe, con un enlace al segundo exacto del vídeo.
+
+Antes de usarlo, ten en cuenta:
+
+- Google recibe el tema, el objetivo y el enlace de cada vídeo elegido. En el nivel gratuito puede usarlos para mejorar sus productos, salvo lo que digan sus [condiciones](https://ai.google.dev/gemini-api/terms) para tu país.
+- Esas condiciones piden el nivel de pago para ofrecer una aplicación a otras personas del Espacio Económico Europeo, Suiza o el Reino Unido. Teselarify está pensado para que lo use solo quien pone la clave.
+
 ## El informe
 
-Lo redacta el agente y lo comprueba Teselarify. Tiene veredicto, acciones, playbook, consenso, opiniones contrarias, síntesis y siguientes investigaciones. Consenso y opiniones contrarias pueden ir vacías si las fuentes no dan para ellas.
+Lo redacta el agente y lo comprueba Teselarify. Tiene veredicto, acciones, playbook, consenso, opiniones contrarias, síntesis, hallazgos visuales y siguientes investigaciones. Consenso y opiniones contrarias pueden ir vacías si las fuentes no dan para ellas.
 
 - Todo menos las siguientes investigaciones lleva una o más citas: el número de una fuente y un trozo literal de su texto, en su idioma original.
 - Solo se perdonan diferencias de espacios, mayúsculas y tipo de comillas. Una cita puede cruzar varios subtítulos.
 - Se rechaza la que cambia una palabra, parte una palabra o una cifra, tiene menos de 3 palabras o 12 letras, o pasa de 1.000 caracteres.
-- Un consenso cita al menos dos fuentes distintas. Todavía no se comprueba si son independientes.
+- Un consenso necesita al menos dos [orígenes](#menciones-y-orígenes), no solo dos fuentes.
 - Se guarda entero o no se guarda. Si algo falla, el agente recibe todos los errores, con su sección, elemento, cita y motivo.
+- Los hallazgos visuales citan las notas de los vídeos; las demás secciones, lo que dice la fuente. El minuto lo pone Teselarify, no el agente. Si se vio algún vídeo, la sección tiene que estar, aunque sea vacía.
 - En el panel, cada cita abre la página de su fuente con el trozo señalado.
 - Va en español si no se pide otro idioma al iniciar la investigación (`idioma`).
 - Caben 2.000 citas y 4 MiB.
 
 Que una cita exista prueba de dónde sale la afirmación, no que la fuente tenga razón ni que el agente la haya entendido bien.
+
+### Menciones y orígenes
+
+Diez vídeos que repiten el mismo hilo son diez menciones y un solo origen. Cada elemento de consenso enseña las dos cifras. Las calcula Teselarify comparando entre sí las fuentes que cita ese elemento, y une las que:
+
+- son la misma publicación, aunque su dirección esté escrita de otra forma;
+- llevan en su descripción un enlace a la misma pieza concreta: un vídeo, un hilo, un paper o un artículo. No cuentan portadas, perfiles, listas, tiendas, repositorios ni enlaces acortados;
+- tienen un texto casi idéntico: comparten al menos la mitad de sus grupos de tres palabras seguidas. Eso aguanta una palabra distinta de cada ocho. Dos textos propios sobre lo mismo comparten muchos menos;
+- el agente propone juntar en `origenes_comunes`, con un motivo. El informe enseña que es una propuesta suya. No puede separar lo que ha unido Teselarify.
+
+Si A comparte origen con B y B con C, los tres cuentan como uno. Una fuente que no se cita en ese elemento no hace de puente.
+
+El número es un tope, «hasta 4 orígenes», porque no encontrar relación entre dos fuentes no demuestra que sean independientes. Además dice cuántos no ha podido confirmar. Son los que no se pueden comparar bien, porque:
+
+- su texto es demasiado corto;
+- están en un idioma distinto del más común, o desconocido, y una traducción no se detecta;
+- su canal no dice qué enlaces llevan;
+- no se conoce su autor, o es el mismo que el de otro origen.
+
+Que no haya ninguno sin confirmar solo significa que se han comparado todos y no ha salido nada.
+
+Si queda un solo origen, el informe se rechaza y el agente recibe el motivo: por definición, un consenso tiene varios. Puede añadir otra fuente o llevar la afirmación a la síntesis, diciendo de dónde sale.
+
+No se detecta una copia parcial, una traducción ni un hilo contado con otras palabras y sin enlazarlo. Para eso están las propuestas del agente.
+
+## Guías de lecciones
+
+Una guía enseña lo que dice una sola fuente sin tener que verla entera: idea central, lecciones, cifras, trampas y lista de pasos. Sirve cualquier fuente con texto, de cualquier canal. Sin texto, se explica por qué no se puede.
+
+Hay dos formas de pedirla:
+
+- **Al agente**: «hazme la guía de la fuente 3 de la investigación 1».
+- **Desde el panel**: en la página de la fuente, «Pedir una guía de lecciones». Queda pedida hasta que un agente conectado la escribe; dile que mire `listar_guias_pedidas`. El panel todavía no inicia agentes por sí solo.
+
+La escribe el agente y la comprueba Teselarify, con las mismas reglas de citas que el informe y también entera o nada:
+
+- Tiene de 8 a 12 lecciones. Con menos, el agente tiene que explicar por qué la fuente no da para más, y el panel lo enseña.
+- La idea central y cada lección, cifra y trampa llevan citas. Cada cita enlaza a su fragmento y, en YouTube, a su minuto del vídeo. Los pasos son propuestas del agente y no llevan.
+- Una cifra que no aparece en su cita se rechaza. Se compara el valor: «1.500», «1500» y «1,5 mil» son lo mismo, y en español e inglés también se leen los números escritos con palabras.
+- Si no se puede decidir, como con «la mitad», «1,500» en español o un número en palabras en otro idioma, se guarda con el aviso «Sin comprobar».
+- Solo se comprueban las cifras de su apartado, no los números que aparezcan dentro de una lección.
+
+Una guía guardada se devuelve sin escribir otra. Si pides rehacerla, la anterior se conserva hasta que haya una nueva válida.
 
 ## Seguridad
 
@@ -123,6 +203,8 @@ Teselarify no pide contraseña: cualquier programa de tu ordenador puede usarlo.
 
 El texto de las fuentes es de terceros y puede intentar dar órdenes al agente. Toda respuesta que lo lleva avisa de que son datos, y el panel lo escapa. El aviso ayuda, pero no garantiza que el agente lo respete: usa uno que pida permiso antes de tocar tus archivos.
 
+La clave de Gemini solo la recibe `curl`, por su entrada estándar. No va en argumentos, registros, errores, base de datos ni informes, y ningún programa externo la hereda.
+
 ## Probar
 
 ```sh
@@ -131,6 +213,8 @@ El texto de las fuentes es de terceros y puede intentar dar órdenes al agente. 
 ```
 
 Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con un puerto libre, datos temporales y programas externos falsos, y habla con él solo por HTTP y MCP. Para probar el binario de uso en vez del de desarrollo: `./compilar && python3 pruebas/ejecutar.py`.
+
+Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compilar && python3 pruebas/real_gemini.py`: ve un solo vídeo corto, cita dos notas en un informe y confirma que la clave no queda en ningún archivo. Gasta entre una y tres peticiones de tu cuota.
 
 ## Dónde está cada cosa
 
@@ -149,17 +233,37 @@ Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con
 | `src/instagram.blood` | El canal de Instagram |
 | `src/elegidas.blood` | Cuentas y enlaces concretos de una petición |
 | `src/descarga.blood` | Páginas por HTTPS, con curl |
+| `src/videos.blood` | Elige los vídeos, los ve y espera la cuota |
+| `src/gemini.blood` | Una petición a Gemini y sus errores |
+| `src/clave.blood` | Lee la clave de Gemini y la tacha de cualquier texto |
 | `src/desactivados.blood` | Canales desactivados y su motivo |
 | `src/citas.blood` | Busca una cita en el texto de su fuente |
 | `src/informe.blood` | Secciones del informe y cuándo se acepta |
+| `src/origenes.blood` | Une las fuentes que comparten origen y las cuenta |
+| `src/enlaces.blood` | Qué enlaces llevan a la misma pieza |
+| `src/huella.blood` | Reconoce textos casi idénticos |
+| `src/guia.blood` | Partes de una guía y cuándo se acepta |
+| `src/cifras.blood` | Comprueba que una cifra está en su cita |
 | `src/mcp.blood` | Herramientas para agentes |
 | `src/mcp_informe.blood` | Entregar y leer el informe |
+| `src/informe_visual.blood` | Los hallazgos visuales y su minuto |
+| `src/mcp_videos.blood` | Leer las notas de un vídeo |
+| `src/mcp_guia.blood` | Pedir y entregar guías |
 | `src/panel.blood` | Páginas del panel |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
+| `src/panel_videos.blood` | Vídeos vistos, sus notas y los hallazgos visuales |
+| `src/panel_origenes.blood` | Menciones y orígenes en el panel |
+| `src/panel_guia.blood` | La guía en el panel |
+| `src/servidor_guia.blood` | Rutas de la guía, y dónde se iniciará un agente (#12) |
 | `src/almacen.blood` | Datos guardados, en SQLite |
+| `src/almacen_videos.blood` | Vídeos elegidos, notas y uso de Gemini |
+| `src/almacen_guia.blood` | Guías guardadas y pedidas |
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
+| `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
+| `pruebas/real_gemini.py` | Una comprobación con YouTube y Gemini de verdad |
+| `pruebas/gemini_falso.py` | El `curl` de las pruebas de Gemini |
 | `pruebas/papers_falso.py` | El `curl` de las pruebas de papers |
 | `pruebas/redes_falsas.py` | Páginas inventadas de TikTok e Instagram |
 | `pruebas/redes_curl_falso.py`, `pruebas/chromium_falso.py` | El curl y el Chromium de las pruebas |

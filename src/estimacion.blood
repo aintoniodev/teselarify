@@ -18,12 +18,8 @@ const PESO_INICIAL_FUENTES: i64 = 20
 
 /// Lo que tarda Gemini en ver un vídeo. Es una suposición: no se ha medido.
 const VIDEO_S: i64 = 60
-/// Los que se ven si no se dice cuántos.
-const VIDEOS_SI_NO_SE_DICE: i64 = 4
 /// Lo que dura un vídeo mientras no se haya recogido ninguno.
 const VIDEO_DURACION_S: i64 = 900
-/// Vídeo de YouTube que el nivel gratuito de Gemini deja ver al día: ocho horas.
-const GEMINI_MINUTOS_AL_DIA: i64 = 480
 
 /// Lo que deja leer YouTube a un invitado en una hora, según la wiki de yt-dlp.
 const YOUTUBE_POR_HORA: i64 = 300
@@ -116,9 +112,12 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
     }
     if faltan == p.max_fuentes { avisos.push("Ninguno de los canales pedidos se puede usar: la investigación terminará sin fuentes.") }
 
-    let cuantos = std.num.min(p.videos ?? VIDEOS_SI_NO_SE_DICE, de_youtube)
+    let cuantos = std.num.min(p.videos ?? VIDEOS_EN_AUTOMATICO.to_i64(), de_youtube)
     let videos = EstimacionDeVideos { cuantos, automatico: p.videos is .None, segundos: cuantos * VIDEO_S }
-    let minutos = (cuantos * (Almacen.duracion_media()? ?? VIDEO_DURACION_S) + 59) / 60
+    let duracion = cuantos * (Almacen.duracion_media()? ?? VIDEO_DURACION_S)
+    // Si los elige solo, no pasa de ahí.
+    if videos.automatico { duracion = std.num.min(duracion, VIDEOS_AUTOMATICO_TOTAL_S) }
+    let minutos = (duracion + 59) / 60
     let cuotas: Vec<CuotaPrevista> = []
     for cuota in estimacion_cuotas()? {
         let necesita = if cuota.servicio == "Gemini" { minutos } else { paginas }
@@ -191,13 +190,14 @@ pub fn estimacion_cuotas() -> Vec<Cuota> needs { Almacen } fails { FalloAlmacen 
         openalex.limite = vista.limite
         openalex.detalle = "Lo dijo OpenAlex el ${estimacion_fecha(vista.vista_en)}. La comparte toda tu red y se renueva el ${estimacion_fecha(vista.hasta)}."
     }
+    let quedan = Almacen.gemini_restante_s()?
     [
         Cuota {
             servicio: "Gemini",
             unidad: "minutos de vídeo",
-            restante: .None,
-            limite: GEMINI_MINUTOS_AL_DIA,
-            detalle: "No se conoce: Gemini no dice cuánta queda.",
+            restante: .Some(quedan / 60),
+            limite: VIDEOS_AL_DIA_S / 60,
+            detalle: "${if quedan == 0 { "Hoy ya se ha agotado." } else { "Como mucho: son las 8 horas gratuitas al día menos lo que ha visto Teselarify." }} Google no dice cuántas peticiones más admite, así que puede acabarse antes. Sin clave de Gemini no se ve ningún vídeo.",
         },
         openalex,
     ]

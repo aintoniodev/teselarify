@@ -1,0 +1,220 @@
+/// Los enlaces que lleva la descripción de una fuente, y cuándo dos llevan a la misma pieza.
+///
+/// Solo cuentan las piezas concretas: un hilo, un vídeo, un paper, un artículo. Una portada, un
+/// perfil, una tienda o un patrocinador se repiten en miles de descripciones y no dicen de dónde
+/// sale nada. Ante la duda, un enlace no une.
+namespace teselarify
+
+const ENLACES_POR_FUENTE: u64 = 100
+const ENLACE_MAXIMO: u64 = 2000
+
+/// Los enlaces web de un texto, sin repetir y en su orden. Los guarda cada canal al leer.
+pub fn enlaces_de(texto: str) -> Vec<str> {
+    let minusculas = std.text.ascii_lower_str(texto)
+    let lista: Vec<str> = []
+    let vistos: std.Set<str> = std.Set.new()
+    let desde: u64 = 0
+    while lista.len() < ENLACES_POR_FUENTE {
+        let .Ok(donde) = try minusculas.find_from("http", desde) else { break }
+        desde = donde + 4
+        let resto = minusculas[donde..std.num.min(minusculas.floor_char_boundary(donde + 8), minusculas.len())].clone()
+        if !(resto.starts_with("http://") || resto.starts_with("https://")) { continue }
+        let hasta = enlaces_fin(texto, donde)
+        desde = hasta
+        if hasta - donde > ENLACE_MAXIMO { continue }
+        let enlace = texto[donde..hasta].clone()
+        if vistos.insert(enlace.clone()) { lista.push(enlace) }
+    }
+    lista
+}
+
+/// Dónde acaba el enlace que empieza ahí, sin la puntuación de la frase.
+priv fn enlaces_fin(texto: str, donde: u64) -> u64 {
+    let hasta = donde
+    let abiertos: i64 = 0
+    while hasta < texto.len() {
+        let b = texto.byte(hasta)
+        // Espacios, comillas, < > \ ^ ` { | } y todo lo que no es ASCII.
+        if b <= 32 || b >= 127 || b == 34 || b == 39 || b == 60 || b == 62 || b == 92 || b == 94 || b == 96 || (b >= 123 && b <= 125) { break }
+        if b == 40 { abiertos += 1 }
+        if b == 41 {
+            if abiertos == 0 { break }
+            abiertos -= 1
+        }
+        hasta += 1
+    }
+    // . , ; : ! ? * ]
+    while hasta > donde {
+        let b = texto.byte(hasta - 1)
+        if !(b == 46 || b == 44 || b == 59 || b == 58 || b == 33 || b == 63 || b == 42 || b == 93) { break }
+        hasta -= 1
+    }
+    hasta
+}
+
+/// Una dirección partida, con el nombre del sitio en minúsculas y sin «www.» ni «m.».
+priv struct Direccion {
+    sitio: str
+    partes: Vec<str>
+    consulta: Vec<str>
+}
+
+priv fn direccion_de(enlace: str) -> Option<Direccion> {
+    let .Ok(corte) = try enlace.find_from("://", 0) else { return .None }
+    let resto = enlace[corte + 3..enlace.len()].clone()
+    let sin_ancla = std.text.split(resto, "#")[0].clone()
+    let con_consulta = std.text.splitn(sin_ancla, "?", 2)
+    let trozos = std.text.split(con_consulta[0], "/")
+    let sitio = std.text.ascii_lower_str(trozos[0])
+    if sitio.is_empty() || sitio.contains("@") { return .None }
+    for puerto in [":443", ":80"] { sitio = (sitio.strip_suffix(puerto) ?? sitio).clone() }
+    for prefijo in ["www.", "m.", "mobile.", "old."] { sitio = (sitio.strip_prefix(prefijo) ?? sitio).clone() }
+    let partes: Vec<str> = []
+    for n in 1..trozos.len() {
+        if !trozos[n].is_empty() { partes.push(trozos[n].clone()) }
+    }
+    let consulta: Vec<str> = []
+    if con_consulta.len() > 1 {
+        for p in std.text.split(con_consulta[1], "&") {
+            if !p.is_empty() { consulta.push(p.clone()) }
+        }
+    }
+    .Some(Direccion { sitio, partes, consulta })
+}
+
+/// La misma página se escribe siempre igual, aunque el enlace lleve marcas de seguimiento.
+pub fn enlace_normal(enlace: str) -> str {
+    if enlace_pieza(enlace) is .Some(pieza) { return pieza }
+    let .Some(d) = direccion_de(enlace) else { return enlace.clone() }
+    let utiles: Vec<str> = []
+    for p in d.consulta {
+        let nombre = std.text.split(p, "=")[0].clone()
+        if nombre.starts_with("utm_") || ["fbclid", "gclid", "igsh", "igshid", "si", "ref", "ref_src", "feature", "mc_cid", "mc_eid"].to_vec().contains(nombre) { continue }
+        utiles.push(p.clone())
+    }
+    utiles.sort()
+    let base = "${d.sitio}/${std.text.join(d.partes, "/")}"
+    if utiles.is_empty() { base } else { "$base?${std.text.join(utiles, "&")}" }
+}
+
+/// La pieza concreta a la que lleva un enlace, escrita siempre igual, o nada si no se reconoce una.
+pub fn enlace_pieza(enlace: str) -> Option<str> {
+    let .Some(d) = direccion_de(enlace) else { return .None }
+    let p = d.partes
+    let n = p.len()
+    match d.sitio {
+        "youtu.be" => return enlace_con("youtube.com/watch?v=", enlace_parte(p, 0)),
+        "youtube.com" | "music.youtube.com" | "youtube-nocookie.com" => {
+            if n == 1 && p[0] == "watch" { return enlace_con("youtube.com/watch?v=", enlace_consulta(d, "v")) }
+            if n >= 2 && ["shorts", "embed", "live", "v"].to_vec().contains(p[0]) { return enlace_con("youtube.com/watch?v=", p[1]) }
+            return .None
+        }
+        "x.com" | "twitter.com" => {
+            for i in 1..n {
+                if p[i - 1] == "status" { return enlace_con("x.com/i/status/", p[i]) }
+            }
+            return .None
+        }
+        "redd.it" => return enlace_con("reddit.com/comments/", enlace_parte(p, 0)),
+        "tiktok.com" => {
+            if n >= 3 && (p[1] == "video" || p[1] == "photo") { return enlace_con("tiktok.com/video/", p[2]) }
+            return .None
+        }
+        "instagram.com" => {
+            for i in 1..n {
+                if ["p", "reel", "reels", "tv"].to_vec().contains(p[i - 1]) { return enlace_con("instagram.com/p/", p[i]) }
+            }
+            return .None
+        }
+        "news.ycombinator.com" => return enlace_con("news.ycombinator.com/item?id=", enlace_consulta(d, "id")),
+        // Un repositorio es una herramienta que muchos usan, no el origen de una afirmación.
+        "github.com" => {
+            if n >= 4 && ["issues", "pull", "discussions"].to_vec().contains(p[2]) { return enlace_con("github.com/${p[0]}/${p[1]}/${p[2]}/", p[3]) }
+            return .None
+        }
+        "arxiv.org" => {
+            if n >= 2 && ["abs", "pdf", "html"].to_vec().contains(p[0]) { return enlace_arxiv(std.text.join(p.slice(1, n), "/")) }
+            return .None
+        }
+        "facebook.com" | "linktr.ee" | "discord.gg" | "discord.com" => return .None,
+        _ => (),
+    }
+    if d.sitio == "reddit.com" || d.sitio.ends_with(".reddit.com") {
+        for i in 1..n {
+            if p[i - 1] == "comments" { return enlace_con("reddit.com/comments/", p[i]) }
+        }
+        return .None
+    }
+    if enlace_doi(p) is .Some(doi) { return .Some(doi) }
+    enlace_articulo(d)
+}
+
+priv fn enlace_parte(partes: Vec<str>, n: u64) -> str { if n < partes.len() { partes[n].clone() } else { "" } }
+
+priv fn enlace_consulta(d: Direccion, nombre: str) -> str {
+    for p in d.consulta {
+        if p.starts_with("$nombre=") { return p[nombre.len() + 1..p.len()].clone() }
+    }
+    ""
+}
+
+/// Un identificador solo lleva letras, cifras, «-» y «_».
+priv fn enlace_con(principio: str, identificador: str) -> Option<str> {
+    if identificador.is_empty() { return .None }
+    for i in 0..identificador.len() {
+        let b = identificador.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == 45 || b == 95) { return .None }
+    }
+    .Some("$principio$identificador")
+}
+
+/// Todas las versiones de un paper son el mismo.
+priv fn enlace_arxiv(numero: str) -> Option<str> {
+    let limpio = std.text.ascii_lower_str(numero)
+    limpio = (limpio.strip_suffix(".pdf") ?? limpio).clone()
+    let fin = limpio.len()
+    while fin > 0 && enlace_cifra(limpio.byte(fin - 1)) { fin -= 1 }
+    // v
+    if fin > 1 && fin < limpio.len() && limpio.byte(fin - 1) == 118 { limpio = limpio[0..fin - 1].clone() }
+    if limpio.is_empty() { return .None }
+    .Some("arxiv.org/abs/$limpio")
+}
+
+/// Un DOI vale igual en doi.org que en la web de la editorial.
+priv fn enlace_doi(partes: Vec<str>) -> Option<str> {
+    for i in 1..partes.len() {
+        if !partes[i - 1].starts_with("10.") || partes[i - 1].len() < 7 { continue }
+        let parte = std.text.ascii_lower_str(partes[i])
+        if parte.starts_with("arxiv.") { return enlace_arxiv(parte[6..parte.len()]) }
+        return .Some("doi.org/${std.text.ascii_lower_str(std.text.join(partes.slice(i - 1, partes.len()), "/"))}")
+    }
+    .None
+}
+
+/// Lo que hay en la dirección de tiendas, avisos legales, listados y perfiles.
+const ENLACE_GENERICO: [str; 22] = [
+    "terms", "privacy", "legal", "policies", "policy", "about", "contact", "author", "autor", "tag", "tags", "category",
+    "categoria", "product", "products", "producto", "productos", "shop", "store", "tienda", "dp", "collections",
+]
+
+/// En cualquier otra web, un artículo se reconoce por su título en la dirección: cuatro palabras, o
+/// dos si también lleva el año.
+priv fn enlace_articulo(d: Direccion) -> Option<str> {
+    if d.partes.is_empty() { return .None }
+    let con_fecha = false
+    for p in d.partes {
+        let minusculas = std.text.ascii_lower_str(p)
+        if ENLACE_GENERICO.to_vec().contains(minusculas) { return .None }
+        con_fecha = con_fecha || (p.len() == 4 && (p.starts_with("19") || p.starts_with("20")) && enlace_cifra(p.byte(2)) && enlace_cifra(p.byte(3)))
+    }
+    let ultima = std.text.ascii_lower_str(d.partes[d.partes.len() - 1])
+    for extension in [".html", ".htm", ".php", ".pdf"] { ultima = (ultima.strip_suffix(extension) ?? ultima).clone() }
+    let palabras: u64 = 0
+    for trozo in std.text.split(ultima.replace("_", "-"), "-") {
+        if !trozo.is_empty() && !enlace_cifra(trozo.byte(0)) { palabras += 1 }
+    }
+    if palabras < 2 || (palabras < 4 && !con_fecha) { return .None }
+    .Some("${d.sitio}/${std.text.join(d.partes, "/")}")
+}
+
+priv fn enlace_cifra(b: u8) -> bool { b >= 48 && b <= 57 }

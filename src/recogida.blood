@@ -70,7 +70,7 @@ priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
     if std.tasks.scope_cancelled() { return }
     let .Some(fin) = Almacen.investigacion(p.id)? else { return }
     if fin.fuentes > 0 {
-        Almacen.terminar_recogida(p.id, "redactando", "")?
+        Almacen.terminar_recogida(p.id, "viendo vídeos", "")?
         return
     }
     let motivo = "No se ha recogido ninguna fuente."

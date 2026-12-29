@@ -12,7 +12,7 @@ namespace teselarify
 
 /// Lo que da OpenAlex por página, como mucho. Pedir menos cuesta lo mismo.
 const PAPERS_PAGINA: i64 = 100
-/// Tres segundos y un margen, porque se cuenta desde que se lanza curl.
+/// Tres segundos y un margen.
 const PAPERS_TURNO_NS: i64 = 3_200_000_000
 const PAPERS_TIPOS: str = "article|review|preprint|conference-paper|data-paper|software-paper"
 /// Páginas al día sin clave, mientras OpenAlex no diga otra cosa: 0,10 dólares.
@@ -296,7 +296,13 @@ priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: V
     papers_parametro(mut direccion, "sortBy", if e.peticion.orden == "recientes" { "submittedDate" } else { "relevance" })
     papers_parametro(mut direccion, "max_results", "$cuantos")
     arxiv_esperar_turno(e)?
-    let cuerpo = papers_pedir("arXiv", direccion, e)?
+    let respuesta = try papers_pedir("arXiv", direccion, e)
+    // Otra vez al acabar: con el equipo cargado, curl puede tardar en salir desde que se lanza.
+    arxiv_anotar_turno(e)?
+    let cuerpo = match respuesta {
+        .Ok(c) => c.clone(),
+        .Err(fallo) => fail fallo.clone(),
+    }
     try { arxiv_leer(cuerpo, mut papers)? } catch {
         ArxivRechazo { motivo } => fail .Fallo { motivo: "rechazó la búsqueda: $motivo" }
         _ => fail .Fallo { motivo: PAPERS_CORTADA }
@@ -314,6 +320,11 @@ priv fn arxiv_esperar_turno(e: Encargo) needs { std.sys.Fs, std.sys.Clock, std.t
         let falta = PAPERS_TURNO_NS - std.num.max(pasado, 0)
         if (try std.tasks.sleep(std.time.Duration { ns: falta })).is_err() { fail .Cancelado }
     }
+    arxiv_anotar_turno(e)?
+}
+
+priv fn arxiv_anotar_turno(e: Encargo) needs { std.sys.Fs, std.sys.Clock } fails { FalloCanal } {
+    let marca = "${e.carpeta}-arxiv"
     let ahora = "${std.sys.Clock.wall().ns}"
     if (try std.sys.Fs.write_atomic(marca, std.bytes.of_str(ahora))).is_err() {
         fail .Fallo { motivo: "no se pudo anotar la hora de la petición en la carpeta de datos." }

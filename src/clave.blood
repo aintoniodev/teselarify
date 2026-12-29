@@ -1,0 +1,50 @@
+/// La clave de Gemini: de dónde sale y cómo se evita que se escape.
+///
+/// Se lee justo antes de usarla y solo se entrega a curl, por su entrada. Nunca va en argumentos,
+/// registros, errores, base de datos ni informes, y los demás programas no la heredan.
+namespace teselarify
+
+/// La variable de entorno que puede llevar la clave. `programas_entorno` se la quita a todos.
+pub const CLAVE_VARIABLE: str = "GEMINI_API_KEY"
+
+pub struct OrigenClave {
+    /// Archivo que solo tiene la clave. Manda sobre la variable: es la que se eligió para
+    /// Teselarify, y la del entorno podría ser de un proyecto de pago.
+    pub archivo: str
+    /// Lo que había en `GEMINI_API_KEY`.
+    pub entorno: str
+}
+
+/// Lo que se cuenta cuando no hay una clave que usar. Nunca lleva la clave ni la ruta.
+pub struct ClaveNoDisponible { pub motivo: str }
+
+pub fn OrigenClave.leer(o: OrigenClave) -> str needs { std.sys.Fs } fails { ClaveNoDisponible } {
+    let texto = o.entorno.clone()
+    if !o.archivo.is_empty() {
+        try {
+            texto = std.text.from_utf8_lossy(std.sys.Fs.read_regular_bounded(o.archivo, 4096)?.view_of())
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if !(kind is .NotFound) { fail ClaveNoDisponible { motivo: "No se puede leer el archivo de la clave de Gemini ($kind)." } }
+            }
+        }
+    }
+    let clave = texto.trim().clone()
+    if clave.is_empty() { fail ClaveNoDisponible { motivo: "No hay clave de Gemini, así que no se ha visto ningún vídeo." } }
+    if !clave_valida(clave) { fail ClaveNoDisponible { motivo: "Lo que hay guardado como clave de Gemini no parece una clave." } }
+    clave
+}
+
+/// Letras, cifras, guiones y puntos: acaba dentro de la configuración que lee curl.
+priv fn clave_valida(clave: str) -> bool {
+    if clave.len() < 10 || clave.len() > 300 { return false }
+    for i in 0..clave.len() {
+        let b = clave.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == 45 || b == 46 || b == 95) { return false }
+    }
+    true
+}
+
+/// Google repite la clave en algunos errores («Consumer 'api_key:...'»). Se borra de lo que llega
+/// y otra vez tras leer el JSON: ahí podía venir partida en trozos o con caracteres escapados.
+pub fn clave_tachar(texto: str, clave: str) -> str { texto.replace(clave, "[clave]") }

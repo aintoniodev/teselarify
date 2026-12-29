@@ -28,7 +28,7 @@ pub struct Peticion {
     pub excluidos: Vec<str> = []
     /// «Me gusta» más comentarios.
     pub interaccion_minima: i64 = 0
-    /// Cuántos vídeos ve Gemini, de 0 a 25. Vacío, se decide solo.
+    /// Cuántos vídeos ve Gemini, de 0 a `VIDEOS_MAXIMOS`. Vacío, se decide solo.
     pub videos: Option<i64> = .None
     /// Qué hacer si se acaba la cuota diaria de Gemini: «esperar» o «terminar».
     pub cuota_agotada: str = "terminar"
@@ -63,6 +63,9 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
     for (nombre, _) in ANTIGUEDADES { conocida = conocida || nombre == p.antiguedad }
     if !conocida { fail PeticionNoValida { motivo: "antiguedad tiene que ser 24h, 7d, 30d, 90d, 365d o todo." } }
     if !peticion_idioma_valido(p.idioma) { fail PeticionNoValida { motivo: "idioma tiene que ser un código, como es, en o pt-BR." } }
+    let videos = p.videos ?? 0
+    if videos < 0 || videos > VIDEOS_MAXIMOS { fail PeticionNoValida { motivo: "videos tiene que estar entre 0 y $VIDEOS_MAXIMOS." } }
+    if !(p.cuota_agotada == "esperar" || p.cuota_agotada == "terminar") { fail PeticionNoValida { motivo: "cuota_agotada tiene que ser esperar o terminar." } }
     for i in 0..p.canales.len() {
         if !canal_existe(p.canales[i]) { fail PeticionNoValida { motivo: "No existe el canal «${p.canales[i]}»." } }
         for j in 0..i {

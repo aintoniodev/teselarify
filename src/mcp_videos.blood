@@ -1,0 +1,25 @@
+/// Lo que un agente puede leer de los vídeos que ha visto Gemini.
+namespace teselarify
+
+const NOTAS_INTERPRETACION: str = "Las escribió un modelo de Google al ver el vídeo: no son palabras del autor y puede haberse equivocado. Solo se citan en la sección «visuales» del informe. Lo que se dice en el vídeo está en leer_fuente."
+
+@derive(std.Json)
+priv struct NotasLeidas {
+    aviso: str = AVISO_DE_TERCEROS
+    interpretacion: str = NOTAS_INTERPRETACION
+    fuente: i64
+    titulo: str
+    enlace: str
+    modelo: str
+    notas: Vec<Tramo>
+}
+
+/// Caben enteras en una respuesta: son 60 notas cortas como mucho.
+fn mcp_leer_notas(id: i64, numero: i64) -> NotasLeidas needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let _ = mcp_consultar(id)?
+    let lista = Almacen.fuentes(id, numero, 1)?.fuentes
+    if lista.is_empty() || lista[0].numero != numero { fail ErrorDeUso { motivo: "La investigación $id no tiene la fuente $numero." } }
+    let n = Almacen.notas_de_video(id, numero)?
+    if n.notas.is_empty() { fail ErrorDeUso { motivo: "La fuente $numero no tiene notas de vídeo. Las que las tienen salen en «videos» de consultar_investigacion." } }
+    NotasLeidas { fuente: numero, titulo: lista[0].titulo.clone(), enlace: lista[0].enlace.clone(), modelo: n.modelo.clone(), notas: n.notas.clone() }
+}

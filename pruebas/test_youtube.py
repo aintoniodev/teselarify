@@ -138,6 +138,32 @@ class Recoger(PruebaConServidor):
             ],
         )
 
+    def test_no_toma_por_original_la_pista_de_un_doblaje(self):
+        """YouTube da una pista «-orig» por cada idioma al que ha doblado el vídeo."""
+
+        def doblado(clave, hablado, pistas, audios):
+            v = video(clave, language=hablado, formats=[{"language": a} for a in [None, *audios]])
+            for pista in pistas:
+                con_subtitulos(v, pista, [(0, 1000, f"texto de {pista}")], automaticos=True)
+            return v
+
+        self.servidor.programas.youtube(
+            [
+                doblado("aaaaaaaaaa1", "en-US", ["ar-orig", "en-orig", "es-orig"], ["ar", "en-US", "es-US"]),
+                # Se habla en urdu y solo hay pista del doblaje al inglés: no es lo que se dijo.
+                doblado("aaaaaaaaaa2", "ur", ["en-orig"], ["en-US", "ur"]),
+                # Sin doblajes, la única pista es la original aunque el idioma lleve otro nombre.
+                doblado("aaaaaaaaaa3", "he", ["iw-orig"], ["he"]),
+                # Sin saber en qué idioma se habla no se puede elegir entre varias.
+                doblado("aaaaaaaaaa4", None, ["ar-orig", "en-orig"], ["ar", "en-US"]),
+            ]
+        )
+        numero = self.servidor.investigar(max_fuentes=4)
+        self.servidor.esperar_estado(numero, "redactando")
+        fuentes = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
+        self.assertEqual([f["idioma_texto"] for f in fuentes], ["en", "", "iw", ""])
+        self.assertIn("idioma en que se habla", fuentes[1]["sin_texto"])
+
     def test_descarta_lo_antiguo_y_los_directos_sin_acabar(self):
         self.servidor.programas.youtube(
             [
@@ -179,9 +205,10 @@ class Recoger(PruebaConServidor):
         self.assertEqual(self.servidor.usar("leer_fuente", id=numero, numero=1, desde=5000)["tramos"], [])
 
 
-class Fallos(PruebaConServidor):
+class Colgados(PruebaConServidor):
     def preparar(self):
-        self.servidor.espera = 3
+        # Da tiempo a contestar a los que no se cuelgan, aunque la máquina esté cargada.
+        self.servidor.espera = 4
 
     def test_un_video_que_falla_no_detiene_los_demas_y_se_dice_por_que(self):
         lista = videos(7)
@@ -196,14 +223,14 @@ class Fallos(PruebaConServidor):
         self.servidor.programas.youtube(lista)
 
         numero = self.servidor.investigar(max_fuentes=10)
-        i = self.servidor.esperar_estado(numero, "redactando")
+        i = self.servidor.esperar_estado(numero, "redactando", segundos=60)
         [canal] = i["canales"]
         self.assertEqual((canal["estado"], canal["recogidas"], canal["fallidas"]), ("corto", 3, 4))
         self.assertEqual([f["titulo"] for f in i["faltan"]], ["Vídeo 1", "Vídeo 2", "Vídeo 3", "Vídeo 4"])
         motivos = [f["motivo"] for f in i["faltan"]]
         self.assertIn("Private <b>video</b>", motivos[0])
         self.assertIn("cortados", motivos[1])
-        self.assertIn("no contestó en 3 segundos", motivos[2])
+        self.assertIn("no contestó en 4 segundos", motivos[2])
         self.assertIn("confirm your age", motivos[3])
         fuentes = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
         self.assertIn("no contestó", fuentes[0]["sin_texto"])
@@ -213,10 +240,18 @@ class Fallos(PruebaConServidor):
         self.assertIn("Private &lt;b&gt;video&lt;/b&gt;", panel)
         self.assertNotIn("<b>video", panel)
 
+    def test_si_la_busqueda_no_contesta_termina_fallida(self):
+        self.servidor.programas.youtube(videos(2), buscar="colgado")
+        i = self.servidor.esperar_estado(self.servidor.investigar(), "fallida", segundos=60)
+        self.assertIn("No se ha recogido ninguna fuente", i["motivo"])
+        self.assertIn("no contestó", i["motivo"])
+        self.assertEqual(i["canales"][0]["estado"], "fallido")
+
+
+class Fallos(PruebaConServidor):
     def test_si_no_se_puede_buscar_termina_fallida_y_explica_por_que(self):
         for modo, motivo in [
             ("cortado", "cortada"),
-            ("colgado", "no contestó"),
             (LIMITADO.replace("ERROR", "error:ERROR", 1), "limitando"),
         ]:
             with self.subTest(modo):

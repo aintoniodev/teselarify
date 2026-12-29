@@ -1,0 +1,298 @@
+/// El formulario con el que se crea y se corrige un plan, y su estimación. Funciona sin guion.
+///
+/// Se pinta siempre desde sus campos, como pares de nombre y valor: los de un plan guardado o los
+/// que acaban de llegar. Así, si algo no vale, vuelve tal como estaba escrito. Los de cada canal
+/// llevan su nombre detrás: `usar-youtube`, `fuentes-youtube`.
+///
+/// Aquí se engancha el ticket #12: un botón que inicie un agente con el número del plan. Él lo
+/// completa con `planificar_investigacion` y se ve en esta misma página al volver a cargarla.
+namespace teselarify
+
+const OPCIONES_DE_PROFUNDIDAD: [(str, str); 3] = [("rapida", "Rápida: 60 fuentes"), ("normal", "Normal: 180 fuentes"), ("profunda", "Profunda: 300 fuentes")]
+const OPCIONES_DE_ANTIGUEDAD: [(str, str); 6] = [("24h", "24 horas"), ("7d", "7 días"), ("30d", "30 días"), ("90d", "90 días"), ("365d", "Un año"), ("todo", "Sin límite")]
+const OPCIONES_DE_ORDEN: [(str, str); 3] = [("relevancia", "Relevancia"), ("interaccion", "Más interacción"), ("recientes", "Más recientes")]
+const OPCIONES_DE_CUOTA: [(str, str); 2] = [("terminar", "Terminar con lo que haya"), ("esperar", "Esperar a que se renueve")]
+
+// --- Leer lo escrito ---
+
+/// El valor de un campo, o nada si no está.
+pub fn formulario_valor(campos: Vec<(str, str)>, nombre: str) -> str {
+    for (suyo, valor) in campos {
+        if suyo == nombre { return valor.trim().clone() }
+    }
+    ""
+}
+
+priv fn formulario_lineas(campos: Vec<(str, str)>, nombre: str) -> Vec<str> {
+    let lineas: Vec<str> = []
+    let todo = formulario_valor(campos, nombre)
+    for linea in todo.lines() {
+        if !linea.trim().is_empty() { lineas.push(linea.trim().clone()) }
+    }
+    lineas
+}
+
+/// Vacío, si no se ha escrito nada.
+priv fn formulario_numero(campos: Vec<(str, str)>, nombre: str, que: str) -> Option<i64> fails { PeticionNoValida } {
+    let escrito = formulario_valor(campos, nombre)
+    if escrito.is_empty() { return .None }
+    let leido: Option<i64> = try std.num.parse_i64(escrito)
+    match leido {
+        .Some(n) => .Some(n),
+        .None => fail PeticionNoValida { motivo: "$que tiene que ser un número y pone «${texto_recortar(escrito, 40)}»." },
+    }
+}
+
+/// El tema y la petición ya comprobados. El orden de los canales es el del formulario.
+pub fn formulario_leer(campos: Vec<(str, str)>) -> (str, Peticion) fails { PeticionNoValida } {
+    let por_canal: Vec<PlanDeCanal> = []
+    let cuentas: Vec<Cuenta> = []
+    for (nombre, _) in campos {
+        let .Ok(suyo) = try nombre.strip_prefix("usar-") else { continue }
+        let canal = suyo.clone()
+        por_canal.push(PlanDeCanal {
+            canal: canal.clone(),
+            motivo: formulario_valor(campos, "motivo-$canal"),
+            fuentes: formulario_numero(campos, "fuentes-$canal", "Las fuentes de ${canal_titulo(texto_recortar(canal, 40))}")?,
+            busquedas: formulario_lineas(campos, "busquedas-$canal"),
+        })
+    }
+    if por_canal.is_empty() { fail PeticionNoValida { motivo: "Elige al menos un canal." } }
+    for canal in CANALES {
+        for cuenta in formulario_lineas(campos, "cuentas-$canal") { cuentas.push(Cuenta { canal: canal.clone(), cuenta: cuenta.clone() }) }
+    }
+    let p = plan_aplicar(Peticion {}, CambiosDePlan {
+        objetivo: .Some(formulario_valor(campos, "objetivo")),
+        profundidad: .Some(formulario_valor(campos, "profundidad")),
+        max_fuentes: formulario_numero(campos, "max_fuentes", "El total de fuentes")?,
+        antiguedad: .Some(formulario_valor(campos, "antiguedad")),
+        por_canal: .Some(por_canal),
+        cuentas: .Some(cuentas),
+        enlaces: .Some(formulario_lineas(campos, "enlaces")),
+        idioma: .Some(formulario_valor(campos, "idioma")),
+        orden: .Some(formulario_valor(campos, "orden")),
+        idioma_fuentes: .Some(formulario_valor(campos, "idioma_fuentes")),
+        excluidos: .Some(formulario_lineas(campos, "excluidos")),
+        interaccion_minima: .Some(formulario_numero(campos, "interaccion_minima", "La interacción mínima")? ?? 0),
+        videos: formulario_numero(campos, "videos", "El número de vídeos")?,
+        cuota_agotada: .Some(formulario_valor(campos, "cuota_agotada")),
+    })
+    (peticion_validar(formulario_valor(campos, "tema"), p)?, p)
+}
+
+/// Los campos de una petición guardada.
+priv fn formulario_de(tema: str, p: Peticion) -> Vec<(str, str)> {
+    let campos: Vec<(str, str)> = [
+        ("tema", tema.clone()),
+        ("objetivo", p.objetivo.clone()),
+        ("profundidad", p.profundidad.clone()),
+        ("max_fuentes", if p.max_fuentes == plan_fuentes_automaticas(p) { "" } else { "${p.max_fuentes}" }),
+        ("antiguedad", p.antiguedad.clone()),
+        ("orden", p.orden.clone()),
+        ("idioma_fuentes", p.idioma_fuentes.clone()),
+        ("idioma", p.idioma.clone()),
+        ("interaccion_minima", "${p.interaccion_minima}"),
+        ("videos", formulario_cifra(p.videos)),
+        ("cuota_agotada", p.cuota_agotada.clone()),
+        ("excluidos", std.text.join(p.excluidos, "\n")),
+        ("enlaces", std.text.join(p.enlaces, "\n")),
+    ]
+    for canal in p.canales {
+        let suyo = plan_de(p, canal)
+        campos.push(("usar-$canal", "si"))
+        campos.push(("motivo-$canal", suyo.motivo.clone()))
+        campos.push(("fuentes-$canal", formulario_cifra(suyo.fuentes)))
+        campos.push(("busquedas-$canal", std.text.join(suyo.busquedas, "\n")))
+        campos.push(("cuentas-$canal", std.text.join(elegidas_cuentas(p, canal), "\n")))
+    }
+    campos
+}
+
+priv fn formulario_cifra(n: Option<i64>) -> str {
+    match n { .Some(v) => "$v", .None => "" }
+}
+
+// --- Páginas ---
+
+pub fn panel_plan_nuevo(cuotas: Vec<Cuota>) -> html.Html {
+    let p = Peticion {}
+    // Los que se pueden usar sin indicar nada más.
+    for canal in CANALES {
+        if estimacion_sin_uso(p, canal).is_empty() { p.canales.push(canal.clone()) }
+    }
+    panel_pagina("Nueva investigación", html"""
+        ${panel_plan_formulario("/planes", formulario_de("", p))}
+        ${panel_cuotas(cuotas)}
+        """)
+}
+
+pub fn panel_plan(g: PlanGuardado, e: Estimacion) -> html.Html {
+    panel_pagina(g.tema, html"""
+        <p><strong>Plan guardado, sin iniciar.</strong> Un agente puede completarlo por MCP: es el plan número ${g.id}.</p>
+        ${panel_estimacion(e)}
+        <h2>Plan</h2>
+        ${panel_plan_formulario("/planes/${g.id}", formulario_de(g.tema, g.peticion))}
+        <form method="post" action="/investigaciones/${g.id}/cancelar"><button>Descartar el plan</button></form>
+        """)
+}
+
+pub fn panel_plan_con_error(id: Option<i64>, campos: Vec<(str, str)>, motivo: str) -> html.Html {
+    let ruta = match id { .Some(n) => "/planes/$n", .None => "/planes" }
+    panel_pagina("Corrige el plan", html"""
+        <p class="fallo" role="alert">$motivo No se ha guardado nada.</p>
+        ${panel_plan_formulario(ruta, campos)}
+        """)
+}
+
+// --- Formulario ---
+
+priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>) -> html.Html {
+    // Primero los elegidos, en su orden.
+    let orden: Vec<str> = []
+    for (nombre, _) in campos {
+        let suyo = (nombre.strip_prefix("usar-") ?? "").clone()
+        if canal_existe(suyo) && !plan_esta(orden, suyo) { orden.push(suyo) }
+    }
+    for canal in CANALES { if !plan_esta(orden, canal) { orden.push(canal.clone()) } }
+    let canales: Vec<html.Html> = []
+    for canal in orden { canales.push(panel_plan_canal(campos, canal)) }
+    html"""
+        <form class="plan" method="post" action="$ruta">
+        <label>Tema <input name="tema" required value="${formulario_valor(campos, "tema")}"></label>
+        <label>Objetivo <textarea name="objetivo" rows="2">${formulario_valor(campos, "objetivo")}</textarea></label>
+        <div class="varios">
+        ${panel_opciones(campos, "profundidad", "Profundidad", OPCIONES_DE_PROFUNDIDAD)}
+        <label>Total de fuentes, de 10 a 1000 <input name="max_fuentes" inputmode="numeric" placeholder="Las de la profundidad o el reparto" value="${formulario_valor(campos, "max_fuentes")}"></label>
+        ${panel_opciones(campos, "antiguedad", "Antigüedad máxima", OPCIONES_DE_ANTIGUEDAD)}
+        ${panel_opciones(campos, "orden", "Leer antes", OPCIONES_DE_ORDEN)}
+        <label>Idioma de las fuentes <input name="idioma_fuentes" placeholder="Cualquiera (o es, en…)" value="${formulario_valor(campos, "idioma_fuentes")}"></label>
+        <label>Idioma del informe <input name="idioma" value="${formulario_valor(campos, "idioma")}"></label>
+        <label>Me gusta y comentarios, como mínimo <input name="interaccion_minima" inputmode="numeric" value="${formulario_valor(campos, "interaccion_minima")}"></label>
+        <label>Vídeos que ve Gemini, de 0 a 25 <input name="videos" inputmode="numeric" placeholder="Automático" value="${formulario_valor(campos, "videos")}"></label>
+        ${panel_opciones(campos, "cuota_agotada", "Si se acaba la cuota de Gemini", OPCIONES_DE_CUOTA)}
+        </div>
+        <label>Términos excluidos, uno por línea <textarea name="excluidos" rows="2">${formulario_valor(campos, "excluidos")}</textarea></label>
+        <label>Vídeos y publicaciones propios: enlaces de YouTube, TikTok o Instagram, uno por línea <textarea name="enlaces" rows="2">${formulario_valor(campos, "enlaces")}</textarea></label>
+        <h3>Canales</h3>
+        $canales
+        <p class="botones"><button name="accion" value="guardar">Guardar y estimar</button> <button name="accion" value="iniciar">Iniciar</button></p>
+        </form>
+        """
+}
+
+priv fn panel_plan_canal(campos: Vec<(str, str)>, canal: str) -> html.Html {
+    let titulo = canal_titulo(canal)
+    let usado = false
+    for (nombre, _) in campos { usado = usado || nombre == "usar-$canal" }
+    let casilla = if usado {
+        html"<input type=\"checkbox\" name=\"usar-$canal\" value=\"si\" checked>"
+    } else {
+        html"<input type=\"checkbox\" name=\"usar-$canal\" value=\"si\">"
+    }
+    let nota = if canal == "tiktok" { "No se puede buscar por tema: necesita cuentas o enlaces." } else { canal_desactivado(canal) ?? "" }
+    let busquedas = if canal == "tiktok" { html.Html.empty() } else {
+        html"""
+        <label>Búsquedas, una por línea <textarea name="busquedas-$canal" rows="3" placeholder="El tema tal cual">${formulario_valor(campos, "busquedas-$canal")}</textarea></label>
+        """
+    }
+    let cuentas = if elegidas_cuenta_vale(canal, "a") is .None { html.Html.empty() } else {
+        html"""
+        <label>Cuentas, una por línea <textarea name="cuentas-$canal" rows="3">${formulario_valor(campos, "cuentas-$canal")}</textarea></label>
+        """
+    }
+    html"""
+        <fieldset>
+        <legend><label class="usar">$casilla $titulo</label></legend>
+        <span class="estado">$nota</span>
+        <div class="varios">
+        <label>Fuentes <input name="fuentes-$canal" inputmode="numeric" placeholder="Su parte" value="${formulario_valor(campos, "fuentes-$canal")}"></label>
+        <label>Motivo <input name="motivo-$canal" value="${formulario_valor(campos, "motivo-$canal")}"></label>
+        $busquedas
+        $cuentas
+        </div>
+        </fieldset>
+        """
+}
+
+/// Botones y no un desplegable: `html` no deja insertar opciones dentro de `<select>`.
+priv fn panel_opciones(campos: Vec<(str, str)>, nombre: str, titulo: str, opciones: [(str, str)]) -> html.Html {
+    let elegida = formulario_valor(campos, nombre)
+    let filas: Vec<html.Html> = []
+    for (valor, texto) in opciones {
+        filas.push(if valor == elegida {
+            html"<label><input type=\"radio\" name=\"$nombre\" value=\"$valor\" checked> $texto</label>"
+        } else {
+            html"<label><input type=\"radio\" name=\"$nombre\" value=\"$valor\"> $texto</label>"
+        })
+    }
+    html"""
+        <fieldset class="opciones"><legend>$titulo</legend>$filas</fieldset>
+        """
+}
+
+// --- Estimación ---
+
+priv fn panel_estimacion(e: Estimacion) -> html.Html {
+    let canales: Vec<html.Html> = []
+    for c in e.canales {
+        let titulo = canal_titulo(c.canal)
+        if !c.desactivado.is_empty() {
+            canales.push(html"""
+        <tr><th>$titulo</th><td>0</td><td></td><td class="estado">${c.desactivado}</td></tr>
+        """)
+            continue
+        }
+        let base = if c.fuentes_medidas > 0 { "corregido con ${c.fuentes_medidas} fuentes ya recogidas" } else { "valores iniciales" }
+        canales.push(html"""
+        <tr><th>$titulo</th><td>${c.fuentes}</td><td>${panel_duracion(c.segundos)}</td><td class="estado">$base</td></tr>
+        """)
+    }
+    if e.videos.cuantos > 0 {
+        let como = if e.videos.automatico { "elegidos solos; tiempo supuesto" } else { "tiempo supuesto" }
+        canales.push(html"""
+        <tr><th>Ver vídeos</th><td>${e.videos.cuantos}</td><td>${panel_duracion(e.videos.segundos)}</td><td class="estado">$como</td></tr>
+        """)
+    }
+    let avisos: Vec<html.Html> = []
+    for aviso in e.avisos {
+        avisos.push(html"""
+        <p class="fallo">$aviso</p>
+        """)
+    }
+    let cuotas: Vec<html.Html> = []
+    for c in e.cuotas {
+        let cabe = match c.cabe { .Some(true) => "Cabe.", .Some(false) => "No cabe.", .None => "No se sabe si cabe." }
+        cuotas.push(panel_cuota(c.cuota, "Hacen falta unas ${c.necesita}. $cabe"))
+    }
+    html"""
+        <h2>Estimación</h2>
+        <p>Tardará <strong>${panel_duracion(e.segundos)}</strong>, sin contar el informe.</p>
+        $avisos
+        <table><tr><th>Canal</th><th>Fuentes</th><th>Tiempo</th><th>Según</th></tr>$canales</table>
+        <h2>Cuota gratuita</h2>
+        <ul class="lista">$cuotas</ul>
+        """
+}
+
+priv fn panel_cuotas(cuotas: Vec<Cuota>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for c in cuotas { filas.push(panel_cuota(c, "")) }
+    html"""
+        <h2>Cuota gratuita</h2>
+        <ul class="lista">$filas</ul>
+        """
+}
+
+priv fn panel_cuota(c: Cuota, uso: str) -> html.Html {
+    let queda = match c.restante { .Some(n) => "quedan $n de ${c.limite} ${c.unidad} de hoy", .None => "no se conoce cuánta queda de las ${c.limite} ${c.unidad} al día" }
+    html"""
+        <li><strong>${c.servicio}</strong>: $queda. $uso <span class="estado">${c.detalle}</span></li>
+        """
+}
+
+priv fn panel_duracion(segundos: i64) -> str {
+    if segundos < 60 { return "menos de un minuto" }
+    let minutos = (segundos + 30) / 60
+    if minutos < 60 { return "unos $minutos min" }
+    "unas ${minutos / 60} h ${minutos % 60} min"
+}

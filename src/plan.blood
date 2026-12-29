@@ -23,8 +23,6 @@ const BUSQUEDA_MAXIMA: u64 = 200
 const MOTIVO_MAXIMO: u64 = 1000
 const EXCLUIDOS_MAXIMOS: u64 = 50
 const EXCLUIDO_MAXIMO: u64 = 100
-/// Los que se pueden pedir. El mismo tope que pone quien los ve.
-const PLAN_VIDEOS_MAXIMOS: i64 = 25
 
 /// Lo que se quiere poner o cambiar. Lo que va vacío se queda como estaba.
 @derive(std.Json)
@@ -55,6 +53,12 @@ pub fn plan_fuentes_de(profundidad: str) -> Option<i64> {
         if nombre == profundidad { return .Some(fuentes) }
     }
     .None
+}
+
+/// El total que sale si no se indica un máximo: la suma de un reparto completo o la profundidad.
+pub fn plan_fuentes_automaticas(p: Peticion) -> i64 {
+    if !p.canales.is_empty() && plan_libres(p, p.canales) == 0 { return plan_fijas(p) }
+    plan_fuentes_de(p.profundidad) ?? 0
 }
 
 /// Pone los cambios sobre una petición. El número de fuentes sale, por este orden, del máximo
@@ -125,9 +129,6 @@ pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
     if !plan_esta(ORDENES.to_vec(), p.orden) { fail PeticionNoValida { motivo: "orden tiene que ser relevancia, interaccion o recientes." } }
     if !p.idioma_fuentes.is_empty() && !peticion_idioma_valido(p.idioma_fuentes) { fail PeticionNoValida { motivo: "idioma_fuentes tiene que ser un código, como es, en o pt-BR." } }
     if p.interaccion_minima < 0 || p.interaccion_minima > 1_000_000_000 { fail PeticionNoValida { motivo: "interaccion_minima tiene que ser un número entre 0 y 1000000000." } }
-    let videos = p.videos ?? 0
-    if videos < 0 || videos > PLAN_VIDEOS_MAXIMOS { fail PeticionNoValida { motivo: "videos tiene que estar entre 0 y $PLAN_VIDEOS_MAXIMOS." } }
-    if p.cuota_agotada != "esperar" && p.cuota_agotada != "terminar" { fail PeticionNoValida { motivo: "cuota_agotada tiene que ser esperar o terminar." } }
     if p.excluidos.len() > EXCLUIDOS_MAXIMOS { fail PeticionNoValida { motivo: "Caben $EXCLUIDOS_MAXIMOS términos excluidos como mucho." } }
     for termino in p.excluidos {
         if termino.len() > EXCLUIDO_MAXIMO || papers_palabras(termino).is_empty() { fail PeticionNoValida { motivo: "«${texto_recortar(termino, 60)}» no vale como término excluido: tiene que llevar alguna letra o cifra y caber en $EXCLUIDO_MAXIMO bytes." } }
@@ -229,14 +230,24 @@ priv fn plan_ya_iniciado(id: i64, estado: str) -> PeticionNoValida {
 /// Crea el plan, o cambia el de `id`, sin iniciarlo. Da su número.
 pub fn plan_guardar(c: CambiosDePlan) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     let (tema, p) = plan_preparar(c)?
-    let .Some(id) = Almacen.guardar_plan(c.id, tema, p)? else { fail plan_ya_iniciado(c.id ?? 0, "marcha") }
-    id
+    plan_poner(c.id, tema, p)?
+}
+
+/// Lo mismo con una petición entera y ya comprobada.
+pub fn plan_poner(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let .Some(suyo) = Almacen.guardar_plan(id, tema, p)? else { fail plan_ya_iniciado(id ?? 0, "marcha") }
+    suyo
 }
 
 /// Pone en cola un plan guardado, con lo que se corrija, o una petición nueva. Da su número.
 pub fn plan_iniciar(c: CambiosDePlan) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     let (tema, p) = plan_preparar(c)?
-    let .Some(id) = c.id else { return Almacen.crear(tema, p)? }
-    if !Almacen.iniciar_plan(id, tema, p)? { fail plan_ya_iniciado(id, "marcha") }
-    id
+    plan_empezar(c.id, tema, p)?
+}
+
+/// Lo mismo con una petición entera y ya comprobada.
+pub fn plan_empezar(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let .Some(suyo) = id else { return Almacen.crear(tema, p)? }
+    if !Almacen.iniciar_plan(suyo, tema, p)? { fail plan_ya_iniciado(suyo, "marcha") }
+    suyo
 }

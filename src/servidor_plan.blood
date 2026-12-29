@@ -1,0 +1,49 @@
+/// Las rutas del formulario con el que se prepara un plan en el panel.
+namespace teselarify
+
+/// Un plan que aún no se ha iniciado se ve en su formulario.
+priv fn servidor_investigacion_o_plan(id: i64) -> http.Response needs { Almacen } {
+    if (try Almacen.plan(id)) is .Ok(.Some(g)) {
+        if g.estado == "planificada" { return http.Response.empty(303).with_header("Location", "/planes/$id") }
+    }
+    servidor_pagina(try servidor_investigacion(id))
+}
+
+priv fn servidor_plan_nuevo() -> http.Response needs { Almacen } {
+    match try estimacion_cuotas() {
+        .Ok(cuotas) => http.Response.html(200, panel_plan_nuevo(cuotas)),
+        .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
+    }
+}
+
+priv fn servidor_plan(id: i64) -> http.Response needs { Almacen } {
+    let guardado = try Almacen.plan(id)
+    if guardado is .Ok(.Some(g)) {
+        if g.estado != "planificada" { return http.Response.empty(303).with_header("Location", "/investigaciones/$id") }
+        return match try estimacion_de(g.tema, g.peticion) {
+            .Ok(e) => http.Response.html(200, panel_plan(g, e)),
+            .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
+        }
+    }
+    servidor_pagina(match guardado { .Err(fallo) => .Err(fallo.clone()), .Ok(_) => .Ok(.None) })
+}
+
+/// Guarda lo escrito y enseña su estimación, o lo inicia. Si algo no vale, devuelve el formulario
+/// con el motivo y tal como estaba escrito.
+priv fn servidor_guardar_plan(id: Option<i64>, cuerpo: [u8]) -> http.Response needs { Almacen } {
+    let texto = (std.text.from_utf8_slice(cuerpo) ?? "").clone()
+    let .Ok(campos) = try http.parse_query_pairs(texto) else {
+        return http.Response.html(400, panel_aviso("No se entiende el formulario", "Vuelve atrás y envíalo otra vez."))
+    }
+    if id is .Some(suyo) {
+        if (try Almacen.plan(suyo)) is .Ok(.None) { return servidor_pagina(.Ok(.None)) }
+    }
+    let destino = try {
+        let (tema, p) = formulario_leer(campos)?
+        if formulario_valor(campos, "accion") == "iniciar" { "/investigaciones/${plan_empezar(id, tema, p)?}" } else { "/planes/${plan_poner(id, tema, p)?}" }
+    } catch {
+        PeticionNoValida { motivo } => return http.Response.html(422, panel_plan_con_error(id, campos, motivo)),
+        FalloAlmacen { motivo } => return http.Response.html(500, panel_aviso("No se pudo guardar el plan", motivo)),
+    }
+    http.Response.empty(303).with_header("Location", destino)
+}

@@ -122,6 +122,11 @@ fn almacen_cuota(mut db: bsqlite.Database, servicio: str, ahora: i64) -> Option<
     .Some(CuotaVista { restante: almacen_entero(filas, 0, 0), limite: almacen_entero(filas, 0, 1), vista_en: almacen_entero(filas, 0, 2), hasta: almacen_entero(filas, 0, 3) })
 }
 
+fn almacen_gemini_restante(mut db: bsqlite.Database, desde: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !db.query_params("SELECT 1 FROM uso_de_gemini WHERE momento >= ? AND resultado = 'límite diario' LIMIT 1", [.Int(desde)])?.is_empty() { return 0 }
+    std.num.max(VIDEOS_AL_DIA_S - almacen_segundos_vistos(mut db, desde)?, 0)
+}
+
 /// Por qué se descartaron candidatas de cada canal y cuántas por cada motivo, de más a menos.
 fn almacen_descartes(mut db: bsqlite.Database, id: i64, canal: str) -> Vec<Descarte> needs { std.sys.Fs } fails { bsqlite.Error } {
     let filas = db.query_params("SELECT motivo, COUNT(*) FROM candidatas WHERE investigacion = ? AND canal = ? AND estado = 'descartada' GROUP BY motivo ORDER BY COUNT(*) DESC, motivo LIMIT 60", [.Int(id), .text(canal)])?

@@ -1,0 +1,50 @@
+/// Las rutas de la guía de una fuente.
+namespace teselarify
+
+const RUTA_GUIA: u32 = 41
+const RUTA_PEDIR_GUIA: u32 = 42
+const RUTA_REHACER_GUIA: u32 = 43
+
+priv fn servidor_fuente_suelta(id: i64, numero: i64) -> Option<Fuente> needs { Almacen } fails { FalloAlmacen } {
+    let lista = Almacen.fuentes(id, numero, 1)?.fuentes
+    if lista.is_empty() || lista[0].numero != numero { return .None }
+    .Some(lista[0].clone())
+}
+
+/// `anfitrion` ya se ha comprobado al aceptar la petición.
+priv fn servidor_guia(id: i64, numero: i64, anfitrion: str) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    let .Some(f) = servidor_fuente_suelta(id, numero)? else { return .None }
+    .Some(panel_guia(id, f, i.idioma, Almacen.guia(id, numero)?, Almacen.guia_pedida(id, numero)?, anfitrion))
+}
+
+/// Deja la guía pedida y vuelve a su página, que explica qué hacer.
+///
+/// Aquí se engancha el ticket #12: justo después de `pedir_guia`, iniciar Claude Code o Codex con
+/// este encargo. No hay que cambiar nada más: ese agente la entregará por MCP como cualquier otro.
+priv fn servidor_pedir_guia(id: i64, numero: i64, rehacer: bool) -> http.Response needs { Almacen } {
+    let existe = try {
+        let f = servidor_fuente_suelta(id, numero)?
+        // Sin texto no se pide: la página explica por qué.
+        if f is .Some(fuente) && !fuente.tipo_texto.is_empty() { Almacen.pedir_guia(id, numero, rehacer)? }
+        f.is_some()
+    } catch {
+        FalloAlmacen { motivo } => return http.Response.html(500, panel_aviso("No se pudo pedir la guía", motivo)),
+    }
+    if !existe { return http.Response.html(404, panel_aviso("No existe", "No hay nada guardado en esta dirección.")) }
+    http.Response.empty(303).with_header("Location", "/investigaciones/$id/fuentes/$numero/guia")
+}
+
+/// La cita con ese número en la guía de la fuente.
+priv fn servidor_cita_de_guia(id: i64, numero: i64, cita: i64) -> Option<Cita> needs { Almacen } fails { FalloAlmacen } {
+    if cita <= 0 { return .None }
+    let .Some(g) = Almacen.guia(id, numero)? else { return .None }
+    let hallada: Option<Cita> = .None
+    let guia = g.guia.clone()
+    guia_recorrer(mut guia, { _, mut citas =>
+        for c in citas {
+            if c.numero == cita { hallada = .Some(c.clone()) }
+        }
+    })
+    hallada
+}
