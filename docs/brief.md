@@ -39,10 +39,8 @@ Construir nuestra propia versión de un sistema de investigación como [Eciton](
 - **Vídeos**: nivel gratuito de Gemini.
 - **REA**: la web pública y una cuenta gratuita propia, sin pagar.
 
-## Pendiente
-
-- Qué parte va en la nube gratuita (aintonio.dev, en Cloudflare) y cuál se queda en el ordenador.
-- Quién puede ver el panel y los informes.
-- Con qué cuentas se leen las redes.
+- **Dónde se ejecuta**: todo en local, en el ordenador del usuario: panel, informes, MCP y recogida. Se descartó la nube porque las suscripciones usan sesiones locales y YouTube bloquea transcripciones desde servidores.
+- **Acceso**: solo desde el propio ordenador. Sin inicio de sesión ni enlaces públicos.
+- **Cuentas**: se prueba primero lo que funcione sin iniciar sesión. Un canal que lo exija queda desactivado hasta que el usuario decida con qué cuenta entrar.
 
 Lo observado en Eciton está en [eciton.md](eciton.md).
