@@ -12,6 +12,13 @@ namespace teselarify
 /// En el orden en que se recogen.
 pub const CANALES: [str; 1] = ["youtube"]
 
+pub fn canal_existe(canal: str) -> bool {
+    for conocido in CANALES {
+        if conocido == canal { return true }
+    }
+    false
+}
+
 pub fn canal_titulo(canal: str) -> str {
     match canal {
         "youtube" => "YouTube",

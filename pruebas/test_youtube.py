@@ -254,6 +254,19 @@ class Fallos(PruebaConServidor):
         self.assertIn("sin red", i["motivo"])
         self.assertEqual(i["canales"][0]["fallidas"], 5)
 
+    def test_se_eligen_los_canales_y_se_rechazan_los_que_no_valen(self):
+        self.servidor.programas.youtube(videos(1))
+        numero = self.servidor.investigar(max_fuentes=1, canales=["youtube"])
+        i = self.servidor.esperar_estado(numero, "redactando")
+        self.assertEqual([c["canal"] for c in i["canales"]], ["youtube"])
+
+        for canales, motivo in ((["inventado"], "No existe el canal"), (["youtube", "youtube"], "repetido")):
+            with self.subTest(canales=canales):
+                r = self.servidor.herramienta("iniciar_investigacion", {"tema": "Sodio", "canales": canales})
+                self.assertTrue(r["isError"])
+                self.assertIn(motivo, r["content"][0]["text"])
+        self.assertEqual(len(self.servidor.usar("listar_investigaciones")["investigaciones"]), 1)
+
     def test_explica_lo_que_esta_mal_en_la_peticion(self):
         for argumentos, motivo in [
             ({}, "tema"),

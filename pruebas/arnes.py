@@ -243,8 +243,8 @@ class Servidor:
         return r["structuredContent"]
 
     def investigar(self, tema="Baterías de sodio", **resto):
-        """Inicia una investigación y devuelve su número."""
-        return self.usar("iniciar_investigacion", tema=tema, **resto)["id"]
+        """Inicia una investigación, solo con YouTube si no se indica otra cosa, y devuelve su número."""
+        return self.usar("iniciar_investigacion", tema=tema, **{"canales": ["youtube"], **resto})["id"]
 
     def esperar_estado(self, numero, *estados, segundos=15):
         """Espera a que la investigación llegue a uno de esos estados y la devuelve."""

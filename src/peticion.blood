@@ -39,6 +39,12 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
     let conocida = false
     for (nombre, _) in ANTIGUEDADES { conocida = conocida || nombre == p.antiguedad }
     if !conocida { fail PeticionNoValida { motivo: "antiguedad tiene que ser 24h, 7d, 30d, 90d, 365d o todo." } }
+    for i in 0..p.canales.len() {
+        if !canal_existe(p.canales[i]) { fail PeticionNoValida { motivo: "No existe el canal «${p.canales[i]}»." } }
+        for j in 0..i {
+            if p.canales[i] == p.canales[j] { fail PeticionNoValida { motivo: "El canal «${p.canales[i]}» está repetido." } }
+        }
+    }
     limpio
 }
 
