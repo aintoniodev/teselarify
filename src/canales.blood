@@ -10,7 +10,7 @@
 namespace teselarify
 
 /// En el orden en que se recogen.
-pub const CANALES: [str; 1] = ["youtube"]
+pub const CANALES: [str; 3] = ["youtube", "x", "reddit"]
 
 pub fn canal_existe(canal: str) -> bool {
     for conocido in CANALES {
@@ -22,6 +22,8 @@ pub fn canal_existe(canal: str) -> bool {
 pub fn canal_titulo(canal: str) -> str {
     match canal {
         "youtube" => "YouTube",
+        "x" => "X",
+        "reddit" => "Reddit",
         _ => canal.clone(),
     }
 }

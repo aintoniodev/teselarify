@@ -2,9 +2,9 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción. Faltan los demás canales, ver los vídeos y el informe. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. Faltan los demás canales, ver los vídeos y el informe. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
-Es una herramienta local para una sola persona. Para X, Reddit, TikTok e Instagram usará herramientas no oficiales, que incumplen las condiciones de esas redes.
+Es una herramienta local para una sola persona. Para TikTok e Instagram usará herramientas no oficiales, que incumplen las condiciones de esas redes.
 
 El nombre junta Teseo, *singularity* y *deepify*. También lleva dentro «tesela»: cada fuente es una pieza y el informe es el mosaico.
 
@@ -54,7 +54,7 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 
 | Herramienta | Qué hace |
 |---|---|
-| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180) y `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`) |
+| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180), `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`) y `canales` (todos) |
 | `consultar_investigacion` | Estado, avance de cada canal y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
@@ -69,6 +69,7 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 - Al terminar queda en «redactando», a la espera del informe. Sin ninguna fuente, termina fallida y dice por qué.
 - Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, o si YouTube limita las peticiones, deja de insistir en ese canal.
+- X y Reddit están desactivados: no se les hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida esos dos termina fallida y dice por qué. [Qué se probó](docs/redes.md).
 - De YouTube solo lee datos y subtítulos: no descarga vídeos ni usa tu cuenta, tus cookies o tu configuración de yt-dlp. Prefiere los subtítulos escritos a los automáticos, en el idioma en que se habla, y nunca usa los traducidos por YouTube.
 
 ## Seguridad
@@ -100,6 +101,7 @@ Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con
 | `src/recogida.blood` | Recoge, continúa, cancela y decide cuándo parar |
 | `src/canales.blood` | Lista de canales y cómo añadir uno |
 | `src/youtube.blood` | El canal de YouTube |
+| `src/desactivados.blood` | Canales desactivados y su motivo |
 | `src/mcp.blood` | Herramientas para agentes |
 | `src/panel.blood` | Páginas del panel |
 | `src/almacen.blood` | Datos guardados, en SQLite |
