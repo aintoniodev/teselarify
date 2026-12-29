@@ -40,7 +40,7 @@ Lo que conviene saber antes de tocar el código. El principio de cada archivo de
 Cómo tiene que contestar:
 
 - Usa `e.busquedas`, no `e.tema`, y junta varias listas con `elegidas_por_turnos`. Da más candidatas de las pedidas: así puede cubrir lo que no dé otro canal. Si quedan resultados sin pedir y pedirlos no gasta cuota, devuelve `hay_mas` y suma `e.conocidas` a lo que pides.
-- Si busca temas en una red sin cuenta, reúne cada uno en un `TemaBuscado` y júntalos con `elegidas_con_temas`, que ya trata los que fallan. Una página que necesite un navegador se abre con `navegador_abrir`.
+- Si busca temas en una red sin cuenta, reúne cada uno en un `TemaBuscado` y júntalos con `elegidas_con_temas`, que ya trata los que fallan. Si la red bloquea la búsqueda, usa `elegidas_tras_bloqueo`: no se busca más, pero se lee lo que eligió el usuario. Una página que necesite un navegador se abre con `navegador_abrir`.
 - Límite de peticiones o inicio de sesión: `.Parar`. Un fallo suelto: `.Fallo`; a los cinco seguidos se deja el canal. Si al buscar falla solo una parte, añade `elegidas_aviso(...)` como candidata y llama a `elegidas_comprobar` al leer.
 - Si la búsqueda ya lo trae todo, guárdalo en `Candidata.datos`: no se pide dos veces.
 - `Candidata.enlace` acaba siendo un enlace del panel. Constrúyelo tú: no uses el recibido.

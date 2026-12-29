@@ -125,6 +125,39 @@ class PorTema(ConTikTok):
                 self.assertEqual(len(navegaciones(self.servidor.programas)) - antes, 1)
         self.assertEqual(direcciones(self.servidor.programas), [])
 
+    def test_si_bloquean_el_tema_no_busca_mas_pero_lee_lo_elegido(self):
+        elegido, suyo, otro = (tiktok_clave(d) for d in (400, 1, 2))
+        poner_navegador(self.servidor.programas, cuerpo=tiktok_busqueda(["bb"], '<div id="captcha-verify-image">x</div>'))
+        for bloqueado, recogidos, motivos in [
+            (False, [("zz", elegido), ("aa", suyo), ("aa", otro)], ["no se eluden"]),
+            (True, [("zz", elegido)], ["no se eluden", "403"]),
+        ]:
+            with self.subTest(bloqueado=bloqueado):
+                antes = len(direcciones(self.servidor.programas)), len(navegaciones(self.servidor.programas))
+                poner_red(
+                    self.servidor.programas,
+                    {
+                        **tiktok_cuenta("aa", [(suyo, "x"), (otro, "x")]),
+                        **tiktok_video("zz", elegido),
+                        **tiktok_video("aa", suyo),
+                        **tiktok_video("aa", otro),
+                        **({tiktok_enlace("aa", suyo): {"estado": 403}} if bloqueado else {}),
+                    },
+                )
+                numero = self.servidor.investigar(
+                    canales=["tiktok"],
+                    max_fuentes=10,
+                    por_canal=[{"canal": "tiktok", "busquedas": ["uno", "dos"]}],
+                    cuentas=[{"canal": "tiktok", "cuenta": "aa"}],
+                    enlaces=[tiktok_enlace("zz", elegido)],
+                )
+                i = self.servidor.esperar_estado(numero, "redactando", "fallida")
+                self.assertEqual([f["enlace"] for f in self.fuentes(i)], [tiktok_enlace(*r) for r in recogidos])
+                for motivo in motivos:
+                    self.assertIn(motivo, i["canales"][0]["motivo"])
+                self.assertEqual(len(direcciones(self.servidor.programas)) - antes[0], 3 if bloqueado else 4)
+                self.assertEqual(len(navegaciones(self.servidor.programas)) - antes[1], 1)
+
     def test_un_bloqueo_al_mirar_las_cuentas_encontradas_para(self):
         i = self.investigar({"https://www.tiktok.com/embed/@aa": {"estado": 429}}, estado="fallida", encuentra=["aa", "bb"])
         self.assertIn("429", i["motivo"])

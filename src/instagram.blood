@@ -1,7 +1,7 @@
 /// Instagram sin cuenta y con curl: temas, cuentas y enlaces.
 ///
 /// Un tema se pide a la misma dirección que usa su página pública. Si Instagram la cambia, se abre
-/// esa página con Chromium. Un bloqueo no es un cambio: ahí el canal para y no prueba otra vía.
+/// esa página con Chromium. Un bloqueo no es un cambio: ahí no se prueba otra vía.
 ///
 /// Los reels no traen subtítulos y aquí no se transcriben: entran con su descripción. Lo que se
 /// puede leer y lo que no está en `docs/redes.md`.
@@ -82,29 +82,25 @@ pub fn instagram_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas, std.sys
         if !seguir { break }
     }
     navegador_borrar([INSTAGRAM_GALLETAS.clone()], e)
-    if parado is .Some(fallo) { return instagram_parado(fallo, temas, e)? }
+    if parado is .Some(fallo) {
+        let .Parar { motivo } = fallo else { fail fallo.clone() }
+        return elegidas_tras_bloqueo(motivo, elegidas, instagram_completas(temas, e), e.peticion.orden)?
+    }
     let avisos: Vec<str> = []
     if visita.con_navegador { avisos.push("Instagram ha cambiado cómo da los reels de un tema. Se buscó con Chromium, que enseña menos.") }
     for t in temas { if !t.cortada.is_empty() { avisos.push("La búsqueda «${t.busqueda}» se quedó a medias: ${t.cortada}") } }
     Busqueda { candidatas: elegidas_con_temas("instagram", e, elegidas, temas)?, aviso: std.text.join(avisos, " ") }
 }
 
-/// Tras un bloqueo no se pide nada más. Quedan los reels que ya venían enteros en la lista; lo que
-/// habría que leer aparte se pierde, y se dice.
-priv fn instagram_parado(fallo: FalloCanal, temas: Vec<TemaBuscado>, e: PedidoDeCanal) -> Busqueda fails { FalloCanal } {
-    let .Parar { motivo } = fallo else { fail fallo.clone() }
+/// Los reels de esos temas que ya venían enteros en la lista: no hay que pedir nada más.
+priv fn instagram_completas(temas: Vec<TemaBuscado>, e: PedidoDeCanal) -> Vec<Vec<Candidata>> {
     let listas: Vec<Vec<Candidata>> = []
-    let cuantas: u64 = 0
     for t in temas {
         let enteras: Vec<Candidata> = []
         for c in t.candidatas { if instagram_de_lista(c, e).is_some() { enteras.push(c.clone()) } }
-        cuantas += enteras.len()
         listas.push(enteras)
     }
-    if cuantas == 0 { fail fallo.clone() }
-    let aviso = "Se dejó de buscar: $motivo"
-    if !elegidas_cuentas(e.peticion, "instagram").is_empty() || !elegidas_enlaces(e.peticion, "instagram").is_empty() { aviso.push(" No se leyeron las cuentas ni los enlaces indicados.") }
-    Busqueda { candidatas: elegidas_por_turnos(listas, e.peticion.orden), aviso }
+    listas
 }
 
 /// Las publicaciones que enseña la página para incrustar una cuenta.

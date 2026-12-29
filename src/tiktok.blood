@@ -101,6 +101,8 @@ pub fn tiktok_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas, std.sys.Fs
             .Ok(videos) => { t.candidatas = videos.clone(); alguno = true }
             .Err(.Fallo { motivo }) => t.motivo = motivo.clone(),
             .Err(.Desactivado { motivo }) => { t.motivo = motivo.clone(); t.sin_programa = true }
+            // Lo encontrado en otros temas habría que leerlo aparte: se deja.
+            .Err(.Parar { motivo }) => return elegidas_tras_bloqueo(motivo, elegidas, [], e.peticion.orden)?,
             .Err(otro) => fail otro.clone(),
         }
         let seguir = !t.sin_programa

@@ -189,6 +189,17 @@ pub fn elegidas_con_temas(canal: str, e: PedidoDeCanal, elegidas: Vec<Candidata>
     juntas
 }
 
+/// Cuando una red bloquea la búsqueda por tema: no se busca más, pero se sigue con lo pedido con cuentas
+/// y enlaces que ya estaba listado. `completas` es lo de los temas que no necesita más peticiones. Si
+/// no hay nada de eso, el canal para.
+pub fn elegidas_tras_bloqueo(motivo: str, elegidas: Vec<Candidata>, completas: Vec<Vec<Candidata>>, orden: str) -> Busqueda fails { FalloCanal } {
+    let juntas = elegidas.clone()
+    for c in elegidas_por_turnos(completas, orden) { juntas.push(c.clone()) }
+    if juntas.is_empty() { fail .Parar { motivo: motivo.clone() } }
+    let sigue = if elegidas.is_empty() { "" } else { " Se siguió con las cuentas y los enlaces indicados." }
+    Busqueda { candidatas: juntas, aviso: "Se dejó de buscar por tema: $motivo$sigue" }
+}
+
 /// Ordena cada lista y las junta por turnos, para que una cuenta o una búsqueda no tape a las demás. Si a una
 /// le toca algo que ya dio otra, da lo siguiente que tenga.
 pub fn elegidas_por_turnos(sin_ordenar: Vec<Vec<Candidata>>, orden: str) -> Vec<Candidata> {

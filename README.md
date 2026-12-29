@@ -222,7 +222,7 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - Para esa búsqueda usa Chromium, sin ventana y con un perfil vacío, nunca el tuyo. Sin Chromium, solo lee cuentas y enlaces, y lo dice.
 - En Instagram busca el tema en su página pública, sin Chromium: hasta 48 reels de cualquier fecha por búsqueda. Hay temas que no dan ninguno. Los reels entran con su descripción y sus vistas, sin «me gusta», comentarios, duración ni transcripción. Las publicaciones de cuentas y enlaces sí traen las demás cifras.
 - Si Instagram cambia esa búsqueda, se usa Chromium de reserva, que enseña unos 12 reels, y el motivo del canal lo dice.
-- Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste ni prueba otra vía. También si pasa al buscar el tema: entonces no se leen las cuentas ni los enlaces que pediste en ese canal.
+- Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste ni prueba otra vía. Si pasa al buscar un tema, no busca más, pero sigue con las cuentas y los enlaces que pediste, y el motivo del canal lo dice. Si también se bloquea al leerlos, para.
 
 ## Ver los vídeos
 

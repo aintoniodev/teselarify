@@ -70,7 +70,7 @@ Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo.** Por tema 
 - La fecha sale del número del vídeo: `número >> 32` son segundos desde 1970.
 - No se usa yt-dlp: resuelve por su cuenta un reto de la web, y aquí los retos no se eluden.
 - Los subtítulos traducidos por TikTok no se usan.
-- La página montada nombra el captcha en sus guiones aunque no salga. Se reconoce por los nombres de su recuadro, sin comprobar: en las pruebas no salió ninguno. Si fallan, una página sin cuentas también para el canal.
+- La página montada nombra el captcha en sus guiones aunque no salga. Se reconoce por los nombres de su recuadro, sin comprobar: en las pruebas no salió ninguno. Si fallan, una página sin cuentas se trata igual: no se busca más.
 
 ## Instagram
 
@@ -87,7 +87,7 @@ Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo.** Chromium 
 - La búsqueda es la que hace la propia página pública. Primero se abre `/popular/TEMA/`, que da dos fichas (`LSD` y `csrf_token`) y unas cookies de visitante. Con ellas se envía un formulario con el tema, el cursor de la página y el número de la consulta, `doc_id`. Sin las cabeceras `Sec-Fetch-*` contesta con una página web. Las fichas y las cookies se tiran al acabar.
 - Funciona con el nombre de programa normal de Teselarify, sin hacerse pasar por un navegador.
 - Cada búsqueda pide hasta 4 páginas. «Recetas de pan» dio 48 reels, 34 de 2026; «meta ads andromeda», 44, 18 de 2026; «testeo de creatividades», ninguno.
-- Con un `doc_id` que no existe, Instagram contesta «document … was not found». Ahí se pasa a Chromium. Para ponerlo al día, mira qué número envía la página de un tema en las herramientas del navegador y cambia `INSTAGRAM_CONSULTA_NUMERO`. Un bloqueo no es un cambio: el canal para sin probar Chromium.
+- Con un `doc_id` que no existe, Instagram contesta «document … was not found». Ahí se pasa a Chromium. Para ponerlo al día, mira qué número envía la página de un tema en las herramientas del navegador y cambia `INSTAGRAM_CONSULTA_NUMERO`. Un bloqueo no es un cambio: se deja de buscar sin probar Chromium.
 - Una cuenta o una publicación que no existe da una página normal con `contextJSON` a `null`. Si `contextJSON` no está, Instagram está enseñando otra cosa y el canal para.
 - La fecha sale del código, que es un número en base 64: `(número >> 23) + 1314220021721` son milisegundos desde 1970. En dos publicaciones se desvió 0 y 36 segundos de la que da Instagram.
 - Chromium abre una página por búsqueda, una tras otra, con un perfil vacío que se borra después y sin ver la carpeta personal del usuario.

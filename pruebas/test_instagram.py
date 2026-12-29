@@ -168,21 +168,43 @@ class PorTema(ConInstagram):
         self.assertEqual(navegaciones(self.servidor.programas), [])
 
     def test_si_lo_bloquean_a_mitad_conserva_lo_que_ya_tenia_y_no_pide_mas(self):
-        a, suya = instagram_codigo(1), instagram_codigo(2)
+        a = instagram_codigo(1)
         i = self.investigar(
             {
-                **instagram_cuenta("sodio.lab", [(suya, "x")]),
                 **instagram_lista("Baterías de sodio", [instagram_reel(a)], sigue="dos"),
                 f"{INSTAGRAM_DATOS}#Baterías de sodio#dos": {"estado": 429},
             },
-            cuentas=[CUENTA],
         )
         self.assertEqual([f["enlace"] for f in self.fuentes(i)], [instagram_enlace(a)])
         [canal] = i["canales"]
         self.assertEqual(canal["estado"], "corto")
         self.assertIn("429", canal["motivo"])
-        self.assertIn("cuentas", canal["motivo"])
-        self.assertEqual(len(direcciones(self.servidor.programas)), 4)
+        self.assertEqual(len(direcciones(self.servidor.programas)), 3)
+
+    def test_si_bloquean_el_tema_no_busca_mas_pero_lee_lo_elegido(self):
+        elegido, suya, otra = (instagram_codigo(d) for d in (400, 1, 2))
+        lectura = instagram_enlace(suya) + "embed/captioned/"
+        for bloqueada, recogidas, motivos in [(False, [elegido, suya, otra], ["429"]), (True, [elegido], ["429", "403"])]:
+            with self.subTest(bloqueada=bloqueada):
+                antes = len(direcciones(self.servidor.programas))
+                i = self.investigar(
+                    {
+                        **instagram_cuenta("sodio.lab", [(suya, "x"), (otra, "x")]),
+                        **instagram_publicacion(elegido),
+                        **instagram_publicacion(suya),
+                        **instagram_publicacion(otra),
+                        **({lectura: {"estado": 403}} if bloqueada else {}),
+                        "https://www.instagram.com/popular/uno/": {"estado": 429},
+                    },
+                    por_canal=[{"canal": "instagram", "busquedas": ["uno", "dos"]}],
+                    cuentas=[CUENTA],
+                    enlaces=[instagram_enlace(elegido)],
+                )
+                self.assertEqual([f["enlace"] for f in self.fuentes(i)], [instagram_enlace(c) for c in recogidas])
+                for motivo in motivos:
+                    self.assertIn(motivo, i["canales"][0]["motivo"])
+                # La cuenta, el tema bloqueado y las lecturas: ni otro tema ni nada tras el segundo bloqueo.
+                self.assertEqual(len(direcciones(self.servidor.programas)) - antes, 4 if bloqueada else 5)
 
 
 class DeReserva(ConInstagram):
