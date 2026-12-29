@@ -320,7 +320,7 @@ priv fn origenes_explicar(origenes: i64, sin_confirmar: i64) -> str {
     if origenes == 1 { return "$tope." }
     if sin_confirmar == 0 { return "$tope: no se ha encontrado relación entre ellos, aunque eso no demuestra que no la haya." }
     let verbo = if sin_confirmar == 1 { "lo sea" } else { "lo sean" }
-    "$tope; no se ha podido confirmar que $sin_confirmar $verbo."
+    "$tope; no se ha podido confirmar que $sin_confirmar $verbo. No encontrar relación entre ellos no demuestra que no la haya."
 }
 
 priv fn origenes_uno_solo(r: Recuento) -> str {

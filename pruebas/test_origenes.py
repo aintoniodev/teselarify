@@ -298,6 +298,8 @@ class LoQueNoSeSabe(Origenes):
         for motivo, esperado in zip(motivos[2:], ["mismo autor", "otro idioma", "demasiado corto"]):
             self.assertIn(esperado, motivo)
         self.assertIn("no se ha podido confirmar que 3 lo sean", c["explicacion"])
+        # Tampoco se da por probado que los otros dos lo sean.
+        self.assertIn("no demuestra", c["explicacion"])
         panel = html.unescape(self.servidor.ver(f"/investigaciones/{numero}").texto)
         self.assertIn(c["explicacion"], panel)
         self.assertIn("mismo autor", panel)
