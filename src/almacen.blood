@@ -37,6 +37,8 @@ pub shareable service Almacen {
 
 /// Guarda en `carpeta`. Una sola conexión, protegida con un cerrojo, sirve a todos los hilos.
 pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs } fails { FalloAlmacen } {
+    let reserva: std.os.Fd = almacen_reservar(carpeta)?
+    defer std.sys.Fs.close_quiet(move reserva)
     let base: std.sync.Mutex<bsqlite.Database> = almacen_proteger(carpeta)?
     defer almacen_cerrar(move base)
 
@@ -45,17 +47,30 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs } fails { Fa
     }
 }
 
+/// Crea la carpeta y la reserva para esta copia. El sistema suelta la reserva al terminar el
+/// proceso, también si se corta de golpe.
+priv fn almacen_reservar(carpeta: str) -> std.os.Fd needs { std.sys.Fs } fails { FalloAlmacen } {
+    let archivo = try {
+        std.sys.Fs.make_dir_all(carpeta)?
+        std.sys.Fs.open(std.path.join(carpeta, "en-uso"), .ReadWriteCreate)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede usar la carpeta $carpeta ($kind)" }
+    }
+    errdefer std.sys.Fs.close_quiet(move archivo)
+    try {
+        std.sys.Fs.lock(archivo, .ExclusiveNonBlocking)?
+    } catch {
+        std.sys.IoError { .. } => fail FalloAlmacen { motivo: "otra copia de Teselarify está usando la carpeta $carpeta" }
+    }
+    archivo
+}
+
 priv fn almacen_proteger(carpeta: str) -> std.sync.Mutex<bsqlite.Database> needs { std.sys.Fs } fails { FalloAlmacen } {
     std.sync.Mutex.new(almacen_abrir(carpeta)?)
 }
 
 priv fn almacen_abrir(carpeta: str) -> bsqlite.Database needs { std.sys.Fs } fails { FalloAlmacen } {
     let ruta = std.path.join(carpeta, "teselarify.db")
-    try {
-        std.sys.Fs.make_dir_all(carpeta)?
-    } catch {
-        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede crear la carpeta $carpeta ($kind)" }
-    }
     let db = try {
         bsqlite.Database.open_rw(ruta)?
     } catch {

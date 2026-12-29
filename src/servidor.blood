@@ -5,6 +5,8 @@ const RUTA_INICIO: u32 = 1
 const RUTA_ESTILO: u32 = 2
 const RUTA_API_INVESTIGACIONES: u32 = 3
 const RUTA_MCP: u32 = 4
+const RUTA_PROGRAMAS: u32 = 5
+const RUTA_API_PROGRAMAS: u32 = 6
 
 /// Registra las rutas. Las que leen datos o lanzan programas van a los hilos de trabajo
 /// (`Worker`) para que una lenta no pare a las demás.
@@ -13,6 +15,8 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/", RUTA_INICIO, .Worker {})?
         b.add_with_plan(.Get, "/estilo.css", RUTA_ESTILO, .Worker {})?
         b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
+        b.add_with_plan(.Get, "/programas", RUTA_PROGRAMAS, .Worker {})?
+        b.add_with_plan(.Get, "/api/programas", RUTA_API_PROGRAMAS, .Worker {})?
         b.add_with_plan(.Post, "/mcp", RUTA_MCP, .Worker {})?
     }
 
@@ -33,12 +37,14 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
 }
 
 /// Contesta cada petición en un hilo de trabajo.
-pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen } {
+pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.tasks.Tasks } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         .Reply(match meta.route_id {
             RUTA_INICIO => servidor_inicio(),
             RUTA_ESTILO => http.Response.text(200, PANEL_ESTILO.clone()).with_content_type("text/css; charset=utf-8"),
             RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
+            RUTA_PROGRAMAS => http.Response.html(200, panel_programas(programas_comprobar())),
+            RUTA_API_PROGRAMAS => http.Response.json(200, programas_comprobar()),
             RUTA_MCP => servidor_mcp(req),
             _ => http.Response.status(404),
         })
@@ -59,8 +65,19 @@ priv fn servidor_api_investigaciones() -> http.Response needs { Almacen } {
     }
 }
 
-priv fn servidor_mcp(req: http.Request) -> http.Response needs { Almacen } {
-    match try mcp_contestar(req.body_bytes(), .V2025_06_18) {
+priv fn servidor_mcp(req: http.Request) -> http.Response needs { Almacen, Programas, std.tasks.Tasks } {
+    let tipo = std.text.ascii_lower_str(req.header("Content-Type") ?? "")
+    if !(tipo == "application/json" || tipo.starts_with("application/json;")) {
+        return http.Response.error_json(415, "tipo", "El mensaje tiene que ser application/json.")
+    }
+    let version: mcp.Version = .V2025_06_18
+    if req.header("MCP-Protocol-Version") is .Some(pedida) {
+        let .Some(conocida) = mcp.Version.parse(pedida) else {
+            return http.Response.error_json(400, "version", "Versión de MCP no admitida: $pedida.")
+        }
+        version = conocida
+    }
+    match try mcp_contestar(req.body_bytes(), version) {
         .Ok(.Mensaje(texto)) => http.Response.text(200, texto.clone()).with_content_type("application/json"),
         .Ok(.SinRespuesta) => http.Response.empty(202),
         .Err(fallo) => http.Response.error_json(500, "mcp", fallo.message),

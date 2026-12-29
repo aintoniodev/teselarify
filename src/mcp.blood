@@ -16,6 +16,7 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
     mcp.Catalog.new(mcp.Catalog.Spec {
         tools: [
             mcp_de_lectura("listar_investigaciones", "Lista todas las investigaciones guardadas, de la más reciente a la más antigua, con su tema y su estado."),
+            mcp_de_lectura("comprobar_programas", "Dice qué programas externos puede usar Teselarify (yt-dlp, curl, claude y codex), con su versión o el motivo por el que no están disponibles."),
         ],
     })?
 }
@@ -25,12 +26,13 @@ priv fn mcp_de_lectura(nombre: str, descripcion: str) -> mcp.Tool {
         .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) })
 }
 
-priv fn mcp_usar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error } {
+priv fn mcp_usar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen, Programas, std.tasks.Tasks } fails { mcp.Error } {
     match llamada.name {
         "listar_investigaciones" => match try Almacen.investigaciones() {
             .Ok(lista) => mcp.Tool.Result.structured(lista)?,
             .Err(fallo) => mcp.Tool.Result.error("No se pudo leer lo guardado: ${fallo.motivo}"),
         },
+        "comprobar_programas" => mcp.Tool.Result.structured(programas_comprobar())?,
         _ => mcp.Tool.Result.error("No existe la herramienta ${llamada.name}."),
     }
 }
@@ -39,7 +41,7 @@ priv fn mcp_usar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fa
 priv struct MetodoMcp { method: str = "" }
 
 /// Contesta a un mensaje JSON-RPC. `version` es la que declara la cabecera MCP-Protocol-Version.
-pub fn mcp_contestar(mensaje: [u8], version: mcp.Version) -> RespuestaMcp needs { Almacen } fails { mcp.Error } {
+pub fn mcp_contestar(mensaje: [u8], version: mcp.Version) -> RespuestaMcp needs { Almacen, Programas, std.tasks.Tasks } fails { mcp.Error } {
     let configuracion = mcp.Session.Config.new("teselarify", "0.1.0")
     configuracion.instructions = .Some(MCP_INSTRUCCIONES.clone())
     let sesion = mcp.Session.new(move configuracion, mcp_catalogo()?)?

@@ -1,0 +1,168 @@
+/// La única puerta por la que se lanzan programas externos.
+///
+/// Todos corren sin entrada, en su propio grupo de procesos, con tiempo límite y con un máximo
+/// de salida. Para cancelar uno se cancela la tarea que lo lanzó (`Task.cancel`, `with_timeout`
+/// o el cierre del servidor): `ejecutar` lo nota en 50 ms y acaba también con lo que haya lanzado.
+namespace teselarify
+
+pub struct Orden {
+    pub programa: str
+    pub argumentos: Vec<str>
+    pub limite_ms: u64
+    /// Bytes que puede escribir, contando la salida normal y la de errores.
+    pub max_salida: u64
+}
+
+/// Lo que dejó un programa que terminó por su cuenta. Un código distinto de 0 no es un
+/// `FalloPrograma`: puede traer una salida parcial que sirve.
+pub struct Salida {
+    pub fin: std.sys.Exit
+    pub salida: std.bytes.Bytes
+    pub errores: std.bytes.Bytes
+}
+
+pub enum FalloPrograma {
+    NoInstalado
+    NoArranca { motivo: str }
+    TiempoAgotado { limite_ms: u64 }
+    SalidaDemasiadoGrande
+    Cancelado
+}
+
+pub fn FalloPrograma.explicar(f: FalloPrograma) -> str {
+    match f {
+        .NoInstalado => "no está instalado",
+        .NoArranca(motivo) => "no se pudo arrancar ($motivo)",
+        .TiempoAgotado(limite_ms) => "no contestó en ${limite_ms / 1000} segundos",
+        .SalidaDemasiadoGrande => "escribió más de lo permitido",
+        .Cancelado => "se canceló",
+    }
+}
+
+pub shareable service Programas {
+    fn ejecutar(orden: Orden) -> Salida fails { FalloPrograma };
+}
+
+/// Con `carpeta`, los programas se buscan solo en ella: así las pruebas ponen los suyos y nunca
+/// se lanza uno de verdad. Sin ella, se buscan en PATH.
+pub layer Programas.DelSistema(carpeta: Option<str>): Programas needs { std.sys.Process, std.sys.Clock } {
+    fn ejecutar(orden: Orden) -> Salida fails { FalloPrograma } {
+        let ruta = match carpeta {
+            .Some(c) => std.path.join(c, orden.programa),
+            .None => orden.programa.clone(),
+        }
+        programas_ejecutar(ruta, orden)?
+    }
+}
+
+const PROGRAMAS_PASO_NS: u64 = 50_000_000
+
+priv fn programas_ejecutar(ruta: str, orden: Orden) -> Salida needs { std.sys.Process, std.sys.Clock } fails { FalloPrograma } {
+    let comando = std.sys.command(ruta)
+    comando.args = orden.argumentos.clone()
+    let opciones = std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .Capture,
+        stderr: .Capture,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+    let hijo = try {
+        std.sys.spawn_io(comando, opciones)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { fail .NoInstalado }
+            fail .NoArranca { motivo: "$kind" }
+        }
+    }
+    // Se ejecuta siempre, también si terminó bien: acaba con los procesos que haya dejado sueltos.
+    defer hijo.abort()
+    programas_seguir(mut hijo, orden)?
+}
+
+/// Lee las dos salidas a la vez hasta que el programa las cierra, y espera a que termine.
+priv fn programas_seguir(mut hijo: std.sys.IoChild, orden: Orden) -> Salida needs { std.sys.Clock } fails { FalloPrograma } {
+    let fin = std.sys.Clock.now() + orden.limite_ms * 1_000_000
+    let salida = std.bytes.Bytes.new()
+    let errores = std.bytes.Bytes.new()
+    let salida_abierta = true
+    let errores_abiertos = true
+    while salida_abierta || errores_abiertos {
+        programas_comprobar_tiempo(fin, orden.limite_ms)?
+        // Espera en la que siga abierta; la otra solo se vacía.
+        if salida_abierta {
+            salida_abierta = programas_leido(try hijo.read_stdout_within(mut salida, PROGRAMAS_PASO_NS))?
+        }
+        if errores_abiertos {
+            let espera: u64 = if salida_abierta { 0 } else { PROGRAMAS_PASO_NS }
+            errores_abiertos = programas_leido(try hijo.read_stderr_within(mut errores, espera))?
+        }
+        if salida.len() + errores.len() > orden.max_salida { fail .SalidaDemasiadoGrande }
+    }
+    loop {
+        programas_comprobar_tiempo(fin, orden.limite_ms)?
+        match try hijo.wait_within(PROGRAMAS_PASO_NS) {
+            .Ok(.Some(codigo)) => return Salida { fin: codigo, salida, errores },
+            .Ok(.None) => (),
+            .Err(e) => fail .NoArranca { motivo: "${e.kind}" },
+        }
+    }
+}
+
+priv fn programas_comprobar_tiempo(fin: u64, limite_ms: u64) needs { std.sys.Clock } fails { FalloPrograma } {
+    if std.tasks.scope_cancelled() { fail .Cancelado }
+    if std.sys.Clock.now() >= fin { fail .TiempoAgotado { limite_ms } }
+}
+
+/// Dice si la salida sigue abierta tras una lectura.
+priv fn programas_leido(lectura: Result<u64, std.sys.IoError>) -> bool fails { FalloPrograma } {
+    match lectura {
+        .Ok(n) => n > 0,
+        .Err(e) => {
+            if e.kind is .TimedOut { return true }
+            if std.tasks.scope_cancelled() { fail .Cancelado }
+            fail .NoArranca { motivo: "${e.kind}" }
+        }
+    }
+}
+
+// --- Comprobar qué programas hay ---
+
+const PROGRAMAS_USADOS: [str; 4] = ["yt-dlp", "curl", "claude", "codex"]
+
+@derive(std.Json)
+pub struct EstadoPrograma {
+    pub nombre: str
+    pub disponible: bool
+    /// Su versión o, si no está disponible, el motivo.
+    pub detalle: str
+}
+
+@derive(std.Json)
+pub struct ListaDeProgramas {
+    pub programas: Vec<EstadoPrograma>
+}
+
+pub fn programas_comprobar() -> ListaDeProgramas needs { Programas, std.tasks.Tasks } {
+    ListaDeProgramas {
+        programas: std.tasks.par_map(PROGRAMAS_USADOS[0..PROGRAMAS_USADOS.len()], { nombre => programas_estado(nombre) }),
+    }
+}
+
+priv fn programas_estado(nombre: str) -> EstadoPrograma needs { Programas } {
+    let orden = Orden { programa: nombre.clone(), argumentos: ["--version"], limite_ms: 5000, max_salida: 65_536 }
+    let (disponible, detalle) = match try Programas.ejecutar(orden) {
+        .Err(fallo) => (false, fallo.explicar()),
+        .Ok(s) => match s.fin {
+            .Code { code: 0 } => (true, programas_primera_linea(s.salida)),
+            .Code { code } => (false, "terminó con código $code: ${programas_primera_linea(s.errores)}"),
+            _ => (false, "terminó de golpe"),
+        },
+    }
+    EstadoPrograma { nombre: nombre.clone(), disponible, detalle }
+}
+
+priv fn programas_primera_linea(texto: std.bytes.Bytes) -> str {
+    for linea in std.text.from_utf8_lossy(texto.view_of()).trim().lines() { return linea.trim().clone() }
+    ""
+}

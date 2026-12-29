@@ -20,6 +20,19 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
     panel_pagina("Investigaciones", contenido)
 }
 
+pub fn panel_programas(lista: ListaDeProgramas) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for p in lista.programas {
+        let estado = if p.disponible { "Disponible" } else { "No disponible" }
+        filas.push(html"""
+        <li><strong>${p.nombre}</strong> $estado: <span class="estado">${p.detalle}</span></li>
+        """)
+    }
+    panel_pagina("Programas externos", html"""
+        <ul class="lista">$filas</ul>
+        """)
+}
+
 pub fn panel_aviso(titulo: str, texto: str) -> html.Html {
     panel_pagina(titulo, html"""
         <p>$texto</p>
@@ -37,7 +50,7 @@ priv fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html {
 <link rel="stylesheet" href="/estilo.css">
 </head>
 <body>
-<header><a class="marca" href="/">Teselarify</a> <nav><a href="/">Investigaciones</a></nav></header>
+<header><a class="marca" href="/">Teselarify</a> <nav><a href="/">Investigaciones</a> <a href="/programas">Programas</a></nav></header>
 <main>
 <h1>$titulo</h1>
 $contenido

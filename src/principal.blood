@@ -5,13 +5,14 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
             let configuracion = Configuracion.leer()?
-            provide { Almacen.EnDisco(configuracion.datos) } {
+            provide { Almacen.EnDisco(configuracion.datos), Programas.DelSistema(configuracion.programas) } {
                 servir(configuracion)?
             }
             0
         } catch {
             ConfiguracionNoValida { motivo } => { std.sys.Stdio.eprintln("teselarify: $motivo"); 1 }
             FalloAlmacen { motivo } => { std.sys.Stdio.eprintln("teselarify: $motivo"); 1 }
+            PuertoOcupado { puerto } => { std.sys.Stdio.eprintln("teselarify: el puerto $puerto está ocupado; elige otro con TESELARIFY_PUERTO"); 1 }
             std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("teselarify: no se puede servir ($kind $path)"); 1 }
             http.WorkerLimitExceeded { .. } => { std.sys.Stdio.eprintln("teselarify: no hay hilos suficientes"); 1 }
             e => { std.sys.Stdio.eprintln("teselarify: hay dos rutas que chocan ($e)"); 1 }
@@ -19,19 +20,34 @@ pub fn main() -> u8 {
     }
 }
 
+@derive(Copy)
+priv struct PuertoOcupado { puerto: u16 }
+
+/// Abre el puerto solo en 127.0.0.1. Al parar, espera un segundo a las peticiones en marcha.
+priv fn abrir_puerto(puerto: u16) -> (http.BoundServer, http.ServerHandle) needs { std.sys.Net } fails { PuertoOcupado, std.sys.IoError } {
+    try {
+        http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: puerto, drain_ms: 1000 })?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if kind is .Other(code) && code == std.os.EADDRINUSE { fail PuertoOcupado { puerto } }
+            fail std.sys.IoError { kind, path }
+        }
+    }
+}
+
 priv fn servir(configuracion: Configuracion) -> ()
-    needs { Almacen, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks }
-    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded }
+    needs { Almacen, Programas, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks }
+    fails { PuertoOcupado, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded }
 {
     let senales = std.sys.Signals.open([.Int, .Term])?
     defer senales.close() ?? ()
     let hilos = http.WorkerPool.new(http.WorkerConfig {})?
     defer hilos.release()
-    let (servidor, mando) = http.BoundServer.bind(http.ServerConfig { port: configuracion.puerto })?
+    let (servidor, mando) = abrir_puerto(configuracion.puerto)?
     defer mando.release()
     let puerto = servidor.port()
     // El puerto ya está abierto: quien lea esta línea puede conectarse.
-    let _ = try std.sys.Stdio.write_out("Teselarify está en http://127.0.0.1:$puerto/\n")
+    std.sys.Stdio.write_out("Teselarify está en http://127.0.0.1:$puerto/\n") ?? ()
     provide { Servidor.Trabajo, http.SseHub.None } {
         scope {
             let trabajo = fork { hilos.run() }

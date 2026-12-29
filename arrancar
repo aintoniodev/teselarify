@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compila Teselarify si hace falta y lo arranca.
+# Compila Teselarify y lo arranca.
 set -eu
 "$(dirname "$0")/compilar"
 exec "$(dirname "$0")/build/teselarify"
