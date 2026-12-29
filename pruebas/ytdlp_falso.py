@@ -69,7 +69,7 @@ consulta = urllib.parse.parse_qs(direccion.query)
 if direccion.path == "/results" or direccion.path.endswith("/videos"):
     # Una búsqueda sin resultados propios da los de todas; una cuenta que no se conoce, un error.
     if direccion.path == "/results":
-        lista = guion.get("busquedas", {}).get(consulta["search_query"][0], guion["busqueda"])
+        lista = guion.get("busquedas", {}).get(consulta["search_query"][0].split(' -"')[0], guion["busqueda"])
     else:
         lista = guion.get("cuentas", {}).get(direccion.path.removesuffix("/videos").removeprefix("/@"))
         if lista is None:

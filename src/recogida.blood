@@ -73,6 +73,10 @@ priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
         Almacen.terminar_recogida(p.id, "viendo vídeos", "")?
         return
     }
+    if !p.peticion.estudio.is_empty() {
+        Almacen.terminar_recogida(p.id, "fallida", estudio_fallo(fin))?
+        return
+    }
     let motivo = "No se ha recogido ninguna fuente."
     for c in fin.canales { motivo.push(" ${canal_titulo(c.canal)}: ${c.motivo}") }
     Almacen.terminar_recogida(p.id, "fallida", motivo)?
@@ -97,7 +101,8 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
         let pedidas = if canales[i].buscado { canales[i].pedidas } else { plan_parte(p.peticion, quedan, p.peticion.max_fuentes - antes.fuentes) }
         let tiempo = TiempoDeCanal {}
         recogida_canal(p, r, canales[i], pedidas, mut tiempo)?
-        if tiempo.busquedas > 0 || tiempo.leer_ms > 0 { Almacen.anotar_tiempo(canales[i].canal, tiempo)? }
+        // Un estudio lee una sola fuente: no dice lo que tarda una investigación.
+        if p.peticion.estudio.is_empty() && (tiempo.busquedas > 0 || tiempo.leer_ms > 0) { Almacen.anotar_tiempo(canales[i].canal, tiempo)? }
         if std.tasks.scope_cancelled() { return }
     }
 }

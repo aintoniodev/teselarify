@@ -102,9 +102,9 @@ fn almacen_tiempo(mut db: bsqlite.Database, canal: str) -> TiempoDeCanal needs {
     t
 }
 
-/// Lo que suelen durar los vídeos de YouTube ya recogidos, en segundos. Nada si no hay ninguno.
+/// Lo que suelen durar los vídeos de YouTube ya recogidos, en segundos y sin contar los estudiados. Nada si no hay ninguno.
 fn almacen_duracion_media(mut db: bsqlite.Database) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let filas = db.query("SELECT SUM(duracion_s), COUNT(duracion_s) FROM (SELECT duracion_s FROM fuentes WHERE canal = 'youtube' ORDER BY id DESC LIMIT 500)")?
+    let filas = db.query(r#"SELECT SUM(duracion_s), COUNT(duracion_s) FROM (SELECT duracion_s FROM fuentes WHERE canal = 'youtube' AND investigacion NOT IN (SELECT id FROM investigaciones WHERE peticion LIKE '%"estudio":"http%') ORDER BY id DESC LIMIT 500)"#)?
     let cuantos = almacen_entero(filas, 0, 1)
     if cuantos == 0 { .None } else { .Some(almacen_entero(filas, 0, 0) / cuantos) }
 }

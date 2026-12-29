@@ -1,0 +1,78 @@
+/// La herramienta con la que un agente estudia una sola dirección.
+namespace teselarify
+
+const MCP_ESTUDIAR_DESCRIPCION: str = "Estudia una sola dirección, sin investigar un tema: un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok o Instagram. Vuelve enseguida; llámala otra vez con la misma dirección para ver cómo va. «estado» puede ser: «en marcha» (todavía se está leyendo), «encargo» (ya hay texto: lee «encargo» y escribe la guía con entregar_guia), «guardada» (la guía ya está en «guia»), «sin texto» (no se puede escribir guía; «falta» dice por qué y qué hay) o «fallido» (no se pudo leer). «notas» dice si Gemini ha visto el vídeo: se leen con leer_notas_de_video. Si la dirección ya se había estudiado, devuelve lo guardado; con `rehacer` la estudia de nuevo."
+
+const MCP_ESTUDIAR: str = r#"{"type":"object","properties":{"url":{"type":"string","description":"Dirección completa del vídeo, el paper o la publicación."},"rehacer":{"type":"boolean","default":false,"description":"Leerla de nuevo aunque ya esté estudiada. Úsalo una vez y solo si el usuario lo quiere; para ver cómo va, llama sin él."},"idioma":{"type":"string","description":"Idioma de la guía y de las notas, como código: es, en, pt-BR. Si no se indica, es."},"ver_video":{"type":"boolean","default":true,"description":"Que Gemini vea el vídeo de YouTube y anote lo que sale en pantalla. Gasta cuota gratuita."}},"required":["url"],"additionalProperties":false}"#
+
+@derive(std.Json)
+priv struct ArgumentosEstudiar { url: str, rehacer: bool = false, idioma: Option<str> = .None, ver_video: bool = true }
+
+@derive(std.Json)
+priv struct EstudioDeUrl {
+    aviso: str = AVISO_DE_TERCEROS
+    /// El de su investigación, para las demás herramientas.
+    id: i64
+    enlace: str
+    estado: str
+    /// Qué hacer ahora.
+    mensaje: str
+    /// Ya estaba estudiada, o en ello: no se ha iniciado otra vez.
+    reutilizado: bool
+    falta: str = ""
+    notas: NotasDeEstudio
+    fuente: Option<Fuente> = .None
+    encargo: Option<EncargoDeGuia> = .None
+    guia: Option<GuiaLeida> = .None
+}
+
+priv fn mcp_estudiar(a: ArgumentosEstudiar) -> EstudioDeUrl needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let idioma = a.idioma ?? "es"
+    let peticion = estudio_peticion(a.url, idioma, a.ver_video) catch { PeticionNoValida { motivo } => fail ErrorDeUso { motivo } }
+    let pedido = Almacen.estudiar(peticion, a.rehacer, false)?
+    let i = mcp_consultar(pedido.id)?
+    let e = EstudioDeUrl { id: i.id, enlace: i.estudio.clone(), estado: "", mensaje: "", reutilizado: pedido.reutilizado, notas: estudio_notas(i) }
+    let avisos: Vec<str> = []
+    if pedido.intento_fallido { avisos.push("El último intento de rehacerlo falló o se canceló: esto es lo que ya había.") }
+    if a.idioma is .Some(pedida) && i.idioma != pedida { avisos.push("Se estudió para una guía en «${i.idioma}». Para tenerla en «$pedida», usa `rehacer`.") }
+
+    let fuentes = Almacen.fuentes(i.id, 1, 1)?.fuentes
+    if fuentes.is_empty() {
+        if estudio_en_marcha(i.estado) {
+            e.estado = "en marcha"
+            avisos.push("Se está leyendo, y suele tardar menos de un minuto. Vuelve a llamar a estudiar_url con la misma dirección y sin `rehacer`.")
+        } else {
+            e.estado = "fallido"
+            avisos.push(if i.estado == "cancelada" { "Se canceló antes de leerla." } else { i.motivo.clone() })
+            avisos.push("Para intentarlo otra vez, usa `rehacer`.")
+        }
+    } else {
+        let f = fuentes[0]
+        e.fuente = .Some(f.clone())
+        e.falta = estudio_falta(f, e.notas)
+        if f.tipo_texto.is_empty() {
+            e.estado = "sin texto"
+            avisos.push("Cuéntale al usuario lo que dice «falta».")
+        } else if Almacen.guia(i.id, f.numero)? is .Some(g) {
+            e.estado = "guardada"
+            e.guia = .Some(mcp_guia_leida(i.id, f, g)?)
+            avisos.push("La guía ya está escrita.")
+        } else {
+            e.estado = "encargo"
+            e.encargo = .Some(mcp_encargo_de_guia(i.id, f, 0, false)?)
+            avisos.push("Escribe la guía con el texto de «encargo» y entrégala con entregar_guia, con este `id` y `numero` ${f.numero}. Si `siguiente` no es nulo, pide el resto del texto con obtener_guia.")
+        }
+        match e.notas.estado {
+            "en marcha" => avisos.push("Gemini todavía está viendo el vídeo; la guía no lo necesita."),
+            "vistas" => avisos.push("Con leer_notas_de_video se lee lo que se ve en pantalla: hay ${estudio_cuantas(e.notas.cuantas)}. La guía solo puede citar el texto, no las notas."),
+            _ => (),
+        }
+    }
+    e.mensaje = std.text.join(avisos, " ")
+    e
+}
+
+priv fn mcp_herramienta_estudiar() -> mcp.Tool fails { mcp.Error } {
+    mcp.Tool.new("estudiar_url", MCP_ESTUDIAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_ESTUDIAR)?)
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(true) })
+}

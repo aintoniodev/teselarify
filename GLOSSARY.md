@@ -12,6 +12,10 @@ _Avoid_: Run, job, enjambre
 Lo que se va a investigar antes de iniciarlo: canales con su motivo, reparto, búsquedas y filtros.
 _Avoid_: Configuración, borrador
 
+**Estudio**:
+La lectura de una sola fuente, dada por su dirección, para sacar sus notas y su guía. No lleva informe.
+_Avoid_: Investigación de una fuente
+
 **Canal**:
 Un lugar del que salen fuentes: X, YouTube, Reddit, TikTok, Instagram o papers.
 _Avoid_: Plataforma, proveedor

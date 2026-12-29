@@ -51,8 +51,9 @@ class Mil(PruebaConServidor):
             enlaces += [f["enlace"] for f in fuentes]
             desde = fuentes[-1]["numero"] + 1
         self.assertEqual((len(enlaces), len(set(enlaces))), (1000, 1000))
-        pagina = self.servidor.ver(f"/investigaciones/{numero}")
-        self.assertEqual((pagina.estado, pagina.texto.count("Ver original")), (200, 1000))
+        self.assertEqual(self.servidor.usar("explorar_fuentes", id=numero, con_ruido=True)["total"], 1000)
+        for ruta in (f"/investigaciones/{numero}", f"/investigaciones/{numero}/fuentes?pagina=20"):
+            self.assertEqual(self.servidor.ver(ruta).estado, 200)
         self.assertLess(self.memoria(), 300)
 
 

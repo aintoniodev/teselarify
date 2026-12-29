@@ -62,7 +62,9 @@ priv struct InformeLeido {
 /// El informe llega en los mismos argumentos que el número. O se guarda entero o no se guarda.
 priv fn mcp_entregar_informe(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
     let id = llamada.decode<ArgumentosId>()?.id
-    let estado = mcp_consultar(id)?.estado
+    let i = mcp_consultar(id)?
+    if !i.estudio.is_empty() { fail ErrorDeUso { motivo: "La investigación $id es el estudio de una sola fuente y no lleva informe. Entrega su guía con entregar_guia." } }
+    let estado = i.estado.clone()
     if Almacen.informe(id)?.is_some() { fail ErrorDeUso { motivo: "La investigación $id ya tiene informe. Puedes leerlo con leer_informe." } }
     match estado {
         "redactando" | "incompleta" => (),

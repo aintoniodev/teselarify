@@ -1,0 +1,87 @@
+/// El estudio de una sola fuente en el panel.
+namespace teselarify
+
+/// El campo para pegar una dirección. `url` es lo que ya se había escrito.
+pub fn panel_estudio_campo(url: str) -> html.Html {
+    html"""
+        <form class="estudiar" method="post" action="/estudios">
+        <label for="url">Estudiar una sola fuente</label>
+        <input id="url" name="url" type="text" inputmode="url" autocomplete="off" required value="$url" placeholder="https://www.youtube.com/watch?v=…" aria-describedby="admitidas">
+        <button>Estudiar</button>
+        <p id="admitidas" class="estado">$ESTUDIO_ADMITIDAS Deja pedida su guía de lecciones.</p>
+        </form>
+        """
+}
+
+pub fn panel_estudio_rechazado(motivo: str, url: str) -> html.Html {
+    panel_pagina("No se puede estudiar", html"""
+        <p class="fallo" role="alert">$motivo</p>
+        ${panel_estudio_campo(url)}
+        """)
+}
+
+/// `hay` es si la guía está escrita, y `pedida`, si alguien la tiene que escribir.
+pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, pedida: bool) -> html.Html {
+    let en_marcha = estudio_en_marcha(i.estado)
+    let notas = estudio_notas(i)
+    let estado = if en_marcha && fuentes.is_empty() { "Leyendo la fuente" }
+        else if en_marcha { "Viendo el vídeo" }
+        else if fuentes.is_empty() { panel_estado(i.estado) }
+        else { "Fuente leída" }
+    // También mientras se espera la guía: aparece sola en cuanto el agente la entrega.
+    let marca = if en_marcha || (pedida && !fuentes.is_empty()) { "si" } else { "no" }
+    let partes: Vec<html.Html> = [html"""
+        <p data-en-marcha="$marca"><strong>$estado</strong> · Estudio de una fuente · <a href="${i.estudio}" rel="noreferrer">${i.estudio}</a> · <time datetime="${i.creada_en}">${i.creada_en}</time></p>
+        """]
+    if !i.motivo.is_empty() {
+        partes.push(html"""
+        <p class="fallo">${i.motivo}</p>
+        """)
+    }
+    if !fuentes.is_empty() {
+        let f = fuentes[0]
+        let ruta = "/investigaciones/${i.id}/fuentes/${f.numero}"
+        let falta = estudio_falta(f, notas)
+        partes.push(html"""
+        <p>${panel_ficha(f)}</p>
+        """)
+        if !falta.is_empty() {
+            partes.push(html"""
+        <p><strong>Qué falta:</strong> $falta</p>
+        """)
+        }
+        partes.push(html"""
+        <h2>Guía de lecciones</h2>
+        """)
+        partes.push(if f.tipo_texto.is_empty() {
+            html"""
+        <p class="vacio">Sin texto no se puede escribir.</p>
+        """
+        } else { panel_guia_en_fuente(i.id, f, hay, pedida) })
+        partes.push(html"""
+        <h2>Notas y texto</h2>
+        <p>${panel_estudio_notas(notas)}</p>
+        <p><a href="$ruta">Ver la fuente con sus notas y su texto</a></p>
+        """)
+    }
+    if en_marcha {
+        partes.push(html"""
+        <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar</button></form>
+        """)
+    } else {
+        partes.push(html"""
+        <form method="post" action="/estudios"><input type="hidden" name="url" value="${i.estudio}"><input type="hidden" name="rehacer" value="si"><button>Estudiar de nuevo</button> <span class="estado">Vuelve a leer la fuente en otro estudio. Este se conserva.</span></form>
+        """)
+    }
+    panel_pagina(i.tema, html"""
+        $partes
+        """)
+}
+
+priv fn panel_estudio_notas(n: NotasDeEstudio) -> str {
+    match n.estado {
+        "vistas" => "Gemini ha visto el vídeo: hay ${estudio_cuantas(n.cuantas)} de lo que sale en pantalla.",
+        "en marcha" => "Gemini está viendo el vídeo. La guía no lo necesita. ${n.aviso}",
+        _ => "No hay notas de lo que sale en pantalla. ${n.aviso}",
+    }
+}

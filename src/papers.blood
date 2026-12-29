@@ -295,6 +295,11 @@ priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: V
     papers_parametro(mut direccion, "search_query", busqueda)
     papers_parametro(mut direccion, "sortBy", if e.peticion.orden == "recientes" { "submittedDate" } else { "relevance" })
     papers_parametro(mut direccion, "max_results", "$cuantos")
+    arxiv_pedir(direccion, e, mut papers)?
+}
+
+/// Espera el turno, pide una dirección de la API y añade los papers que dé.
+priv fn arxiv_pedir(direccion: str, e: Encargo, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     arxiv_esperar_turno(e)?
     let respuesta = try papers_pedir("arXiv", direccion, e)
     // Otra vez al acabar: con el equipo cargado, curl puede tardar en salir desde que se lanza.

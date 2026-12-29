@@ -66,6 +66,13 @@ class Estimar(ConEstimacion):
         # El programa falso tarda mucho menos que YouTube.
         self.assertLess(despues["segundos"], antes["segundos"] * 0.7)
 
+    def test_estudiar_un_video_no_cambia_lo_que_se_estima(self):
+        self.servidor.programas.youtube([video("aaaaaaaaaa1", duration=3 * 3600)])
+        antes = self.estimar(canales=["youtube"], max_fuentes=10)
+        numero = self.servidor.usar("estudiar_url", url="https://youtu.be/aaaaaaaaaa1")["id"]
+        self.servidor.esperar_estado(numero, "completa")
+        self.assertEqual(self.estimar(canales=["youtube"], max_fuentes=10), antes)
+
 
 class CuotaDeOpenAlex(ConEstimacion):
     def test_no_se_conoce_hasta_que_lo_dice_y_avisa_si_no_cabe(self):

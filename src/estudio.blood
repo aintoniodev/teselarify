@@ -1,0 +1,189 @@
+/// Estudiar una sola dirección, sin investigar un tema.
+///
+/// Un estudio es una investigación con `Peticion.estudio`: recoge esa única fuente, ve su vídeo si
+/// se puede y termina «completa», sin informe. Lo demás (guardar, continuar tras un reinicio,
+/// cancelar, la cuota de Gemini, las guías) es lo de siempre.
+///
+/// La dirección recibida nunca se pide: de ella se saca un identificador y se construye otra.
+namespace teselarify
+
+const ESTUDIO_ADMITIDAS: str = "Se puede estudiar un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok o Instagram."
+
+/// Lo que pasó al pedir un estudio.
+pub struct EstudioPedido {
+    pub id: i64
+    /// Ya estaba: no se ha iniciado otro.
+    pub reutilizado: bool
+    /// Lo devuelto es anterior a otro intento, que falló o se canceló.
+    pub intento_fallido: bool
+}
+
+/// La petición de estudiar una dirección, o por qué no se admite. No hace ninguna petición a la red.
+pub fn estudio_peticion(url: str, idioma: str, ver_video: bool) -> Peticion fails { PeticionNoValida } {
+    if !peticion_idioma_valido(idioma) { fail PeticionNoValida { motivo: "idioma tiene que ser un código, como es, en o pt-BR." } }
+    let (canal, pieza) = estudio_leer_enlace(url)?
+    Peticion {
+        max_fuentes: 1,
+        antiguedad: "todo",
+        idioma: idioma.clone(),
+        // Uno pedido a propósito puede durar más que los que se eligen solos.
+        videos: .Some(if canal == "youtube" && ver_video { 1 } else { 0 }),
+        estudio: pieza.enlace.clone(),
+        canales: [canal],
+    }
+}
+
+/// El canal y la publicación a la que lleva, con su dirección escrita siempre igual.
+priv fn estudio_leer_enlace(url: str) -> (str, Candidata) fails { PeticionNoValida } {
+    let limpio = url.trim().clone()
+    if limpio.is_empty() { fail PeticionNoValida { motivo: "Falta la dirección. $ESTUDIO_ADMITIDAS" } }
+    let corto = texto_recortar(texto_en_una_linea(limpio), 100)
+    if !limpio.contains("://") { limpio = "https://$limpio" }
+    let minusculas = std.text.ascii_lower_str(limpio)
+    if minusculas.starts_with("http://") { limpio = "https://${limpio[7..limpio.len()]}" }
+    else if minusculas.starts_with("https://") { limpio = "https://${limpio[8..limpio.len()]}" }
+    let sitio = descarga_anfitrion(limpio) ?? ""
+    if !sitio.contains(".") { fail PeticionNoValida { motivo: "«$corto» no es una dirección web que se pueda usar. $ESTUDIO_ADMITIDAS" } }
+    match sitio {
+        "youtu.be" | "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtube-nocookie.com" | "www.youtube-nocookie.com" => {
+            let pieza = enlace_pieza(limpio) ?? ""
+            let clave = (pieza.strip_prefix("youtube.com/watch?v=") ?? "").clone()
+            if !youtube_clave_valida(clave) { fail PeticionNoValida { motivo: "«$corto» no lleva a un vídeo de YouTube. Las listas y los canales no se pueden estudiar: abre un vídeo y copia su dirección." } }
+            return ("youtube", Candidata { enlace: youtube_enlace(clave), titulo: youtube_enlace(clave), clave, datos: ELEGIDA.clone() })
+        }
+        "arxiv.org" | "www.arxiv.org" | "export.arxiv.org" => {
+            let pieza = enlace_pieza(limpio.replace("//export.", "//").replace("//EXPORT.", "//")) ?? ""
+            let .Some(numero) = estudio_arxiv_numero((pieza.strip_prefix("arxiv.org/abs/") ?? "").clone()) else {
+                fail PeticionNoValida { motivo: "«$corto» no lleva a un paper de arXiv. Usa la dirección de su resumen o de su PDF, como https://arxiv.org/abs/1706.03762." }
+            }
+            let enlace = "https://arxiv.org/abs/$numero"
+            return ("papers", Candidata { clave: numero, titulo: enlace.clone(), enlace })
+        }
+        "vm.tiktok.com" | "vt.tiktok.com" => fail PeticionNoValida { motivo: estudio_corto(corto, "TikTok") },
+        "instagr.am" | "www.instagr.am" => fail PeticionNoValida { motivo: estudio_corto(corto, "Instagram") },
+        "x.com" | "www.x.com" | "mobile.x.com" | "twitter.com" | "www.twitter.com" | "mobile.twitter.com" | "t.co" => fail PeticionNoValida { motivo: estudio_cerrada("X", "no deja leer sus publicaciones") },
+        "redd.it" | "reddit.com" => fail PeticionNoValida { motivo: estudio_cerrada("Reddit", "bloquea la lectura") },
+        _ => (),
+    }
+    if sitio.ends_with(".reddit.com") { fail PeticionNoValida { motivo: estudio_cerrada("Reddit", "bloquea la lectura") } }
+    if elegidas_canal(sitio) is .None { fail PeticionNoValida { motivo: "«$sitio» no se puede estudiar. $ESTUDIO_ADMITIDAS" } }
+    if sitio.ends_with("tiktok.com") && limpio.contains("tiktok.com/t/") { fail PeticionNoValida { motivo: estudio_corto(corto, "TikTok") } }
+    let (canal, pieza) = elegidas_leer_enlace(limpio)?
+    (canal, Candidata { clave: pieza.clave.clone(), titulo: pieza.enlace.clone(), enlace: pieza.enlace.clone(), datos: ELEGIDA.clone() })
+}
+
+priv fn estudio_corto(url: str, red: str) -> str {
+    "«$url» es un enlace corto de $red y no dice a qué publicación lleva. Ábrelo en el navegador y copia la dirección completa."
+}
+
+priv fn estudio_cerrada(red: str, motivo: str) -> str {
+    "$red no se puede estudiar: sin cuenta, $motivo, y Teselarify no usa cuentas. $ESTUDIO_ADMITIDAS"
+}
+
+/// `1706.03762`, o los de antes de 2007, como `hep-th/9901001`. Llega en minúsculas y sin versión.
+priv fn estudio_arxiv_numero(numero: str) -> Option<str> {
+    let partes = std.text.split(numero, "/")
+    if partes.len() == 1 {
+        if numero.len() < 9 || numero.len() > 10 || numero.byte(4) != 46 { return .None }
+        if !estudio_cifras(numero[0..4]) || !estudio_cifras(numero[5..numero.len()]) { return .None }
+        return .Some(numero.clone())
+    }
+    if partes.len() != 2 || partes[1].len() != 7 || !estudio_cifras(partes[1]) { return .None }
+    // `math.gt/0309136` es el mismo que `math/0309136`.
+    let archivo = std.text.split(partes[0], ".")[0].clone()
+    if archivo.is_empty() || archivo.len() > 20 { return .None }
+    for i in 0..archivo.len() {
+        if !(std.text.is_ascii_alpha(archivo.byte(i)) || archivo.byte(i) == 45) { return .None }
+    }
+    .Some("$archivo/${partes[1]}")
+}
+
+priv fn estudio_cifras(texto: str) -> bool {
+    for i in 0..texto.len() { if !std.text.is_ascii_digit(texto.byte(i)) { return false } }
+    !texto.is_empty()
+}
+
+// --- Recoger ---
+
+/// En un estudio no se busca: la única candidata es la pedida. arXiv da aquí mismo su ficha.
+pub fn estudio_buscar(e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    let (canal, pieza) = estudio_leer_enlace(e.peticion.estudio) catch { PeticionNoValida { motivo } => fail .Fallo { motivo } }
+    if canal != "papers" { return Busqueda { candidatas: [pieza] } }
+    let direccion = "https://export.arxiv.org/api/query"
+    papers_parametro(mut direccion, "id_list", pieza.clave)
+    papers_parametro(mut direccion, "max_results", "1")
+    let papers: Vec<Paper> = []
+    match try arxiv_pedir(direccion, e, mut papers) {
+        .Ok(_) => (),
+        .Err(.Fallo { motivo }) => fail .Fallo { motivo: "arXiv falló: $motivo" },
+        .Err(otro) => fail otro.clone(),
+    }
+    for p in papers {
+        if p.enlace == pieza.enlace { return Busqueda { candidatas: [Candidata { clave: pieza.clave.clone(), titulo: p.titulo.clone(), enlace: p.enlace.clone(), datos: std.json.encode(p.datos) }] } }
+    }
+    fail .Fallo { motivo: "arXiv no tiene ningún paper con el número ${pieza.clave}." }
+}
+
+/// Lo que no encaja en una investigación, en un estudio es un fallo: no hay otra fuente.
+pub fn estudio_lectura(e: Encargo, leida: Lectura) -> Lectura fails { FalloCanal } {
+    if !e.peticion.estudio.is_empty() && leida is .Descartada { motivo } { fail .Fallo { motivo: motivo.clone() } }
+    leida.clone()
+}
+
+/// Por qué no se pudo leer, sin las cuentas de una recogida normal.
+pub fn estudio_fallo(i: DetalleInvestigacion) -> str {
+    if !i.faltan.is_empty() { return "No se pudo leer: ${i.faltan[0].motivo}" }
+    if i.canales.is_empty() { return "No se pudo leer." }
+    let motivo = i.canales[0].motivo.clone()
+    if (try motivo.split_once(" con fallo). ")) is .Ok(partes) { motivo = partes.after.clone() }
+    "No se pudo leer: $motivo"
+}
+
+// --- Contar lo que hay y lo que falta ---
+
+pub fn estudio_en_marcha(estado: str) -> bool {
+    !(estado == "completa" || estado == "incompleta" || estado == "fallida" || estado == "cancelada")
+}
+
+@derive(std.Json)
+pub struct NotasDeEstudio {
+    /// en marcha, vistas o no hay.
+    pub estado: str
+    pub cuantas: i64
+    /// Por qué no hay, o a qué se espera.
+    pub aviso: str
+}
+
+pub fn estudio_notas(i: DetalleInvestigacion) -> NotasDeEstudio {
+    let v = i.videos
+    if (v.pedidos ?? 0) == 0 {
+        let de_youtube = !i.canales.is_empty() && i.canales[0].canal == "youtube"
+        return NotasDeEstudio { estado: "no hay", cuantas: 0, aviso: if de_youtube { "Se pidió no ver el vídeo." } else { "Gemini solo ve vídeos de YouTube." } }
+    }
+    if estudio_en_marcha(i.estado) { return NotasDeEstudio { estado: "en marcha", cuantas: 0, aviso: v.aviso.clone() } }
+    let aviso = v.aviso.clone()
+    if !v.elegidos.is_empty() {
+        let e = v.elegidos[0]
+        if e.notas > 0 { return NotasDeEstudio { estado: "vistas", cuantas: e.notas, aviso } }
+        if !e.detalle.is_empty() { aviso = e.detalle.clone() }
+    }
+    NotasDeEstudio { estado: "no hay", cuantas: 0, aviso }
+}
+
+/// Qué le falta a la fuente para dar una buena guía, y qué se puede hacer con lo que hay. Vacío si
+/// no le falta nada.
+pub fn estudio_falta(f: Fuente, notas: NotasDeEstudio) -> str {
+    if f.tipo_texto.is_empty() {
+        let motivo = "No se puede escribir su guía porque no hay texto que citar. ${f.sin_texto}"
+        if notas.estado == "vistas" { return "$motivo Sí hay ${estudio_cuantas(notas.cuantas)} de lo que se ve en pantalla." }
+        if f.canal == "youtube" { return "$motivo Su descripción se puede leer en el original, pero no sustituye a lo que se dice en el vídeo." }
+        return "$motivo Solo se han guardado su autor, su fecha y sus cifras: lo demás está en el original."
+    }
+    if f.tipo_texto.contains("sin transcripción") {
+        return "Falta la transcripción: solo hay descripción. La guía puede recoger lo que dice esa descripción, no lo que se dice o se ve en el vídeo. Si es corta, dará para pocas lecciones."
+    }
+    if f.tipo_texto == "resumen" { return "Solo está el resumen del paper, no su texto completo. La guía puede enseñar lo que dice el resumen; los métodos y los detalles están en el original." }
+    ""
+}
+
+pub fn estudio_cuantas(notas: i64) -> str { if notas == 1 { "1 nota" } else { "$notas notas" } }

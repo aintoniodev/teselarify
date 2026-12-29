@@ -26,6 +26,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/estilo.css", RUTA_ESTILO, .Worker {})?
         b.add_with_plan(.Get, "/panel.js", RUTA_GUION, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}", RUTA_INVESTIGACION, .Worker {})?
+        b.add_with_plan(.Post, "/estudios", RUTA_ESTUDIAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/cancelar", RUTA_CANCELAR, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes", RUTA_FUENTES, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}", RUTA_FUENTE, .Worker {})?
@@ -72,6 +73,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.t
             RUTA_CREAR_PLAN => servidor_guardar_plan(.None, req.body_bytes()),
             RUTA_PLAN => servidor_plan(servidor_numero(req, 0)),
             RUTA_CAMBIAR_PLAN => servidor_guardar_plan(.Some(servidor_numero(req, 0)), req.body_bytes()),
+            RUTA_ESTUDIAR => servidor_estudiar(req),
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
             RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")), buscador_leer_trozo(servidor_consulta(req, "notas")))),
             RUTA_FUENTES => servidor_pagina(try servidor_explorar(servidor_numero(req, 0), req)),
@@ -111,6 +113,7 @@ priv fn servidor_pagina(pagina: Result<Option<html.Html>, FalloAlmacen>) -> http
 
 priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    if !i.estudio.is_empty() { return .Some(servidor_estudio(i)?) }
     let informe = match Almacen.informe(id)? {
         .Some(g) => panel_informe(i, g, Almacen.fuentes(id, 1, 1000)?.fuentes, senalado),
         .None => html.Html.empty(),

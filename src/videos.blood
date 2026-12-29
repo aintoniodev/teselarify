@@ -232,7 +232,8 @@ priv fn videos_sin_cuota(p: Pendiente, v: Videos, motivo: str) needs { Almacen, 
         total = i.videos.elegidos.len()
         for e in i.videos.elegidos { if e.estado == "visto" { vistos += 1 } }
     }
-    Almacen.terminar_videos(p.id, "incompleta", "$motivo: se vieron $vistos de $total vídeos elegidos. El informe se puede redactar con lo recogido.", "$motivo.")?
+    let resto = if p.peticion.estudio.is_empty() { "se vieron $vistos de $total vídeos elegidos. El informe se puede redactar con lo recogido." } else { "no se ha visto el vídeo. La guía sale de su texto y no lo necesita." }
+    Almacen.terminar_videos(p.id, "incompleta", "$motivo: $resto", "$motivo.")?
 }
 
 priv fn videos_aviso_final(p: Pendiente) -> str needs { Almacen } fails { FalloAlmacen } {
@@ -283,7 +284,7 @@ priv fn videos_elegir(p: Pendiente) -> Vec<VideoElegido> needs { Almacen } fails
         let duracion = candidatos[n].fuente.duracion_s ?? 0
         if p.peticion.videos is .None && total + duracion > VIDEOS_AUTOMATICO_TOTAL_S { continue }
         total += duracion
-        elegidos.push(VideoElegido { fuente: candidatos[n].fuente.numero, motivo: videos_motivo(candidatos[n], n + 1, candidatos.len()) })
+        elegidos.push(VideoElegido { fuente: candidatos[n].fuente.numero, motivo: if p.peticion.estudio.is_empty() { videos_motivo(candidatos[n], n + 1, candidatos.len()) } else { "Es el vídeo que se ha pedido estudiar." } })
     }
     elegidos
 }

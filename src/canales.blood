@@ -34,6 +34,7 @@ pub fn canal_titulo(canal: str) -> str {
 
 /// Las candidatas en el orden pedido, y lo que ese canal no puede cumplir de los filtros.
 pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    if !e.peticion.estudio.is_empty() { return estudio_buscar(e)? }
     let b = canal_buscar_sin_ordenar(canal, e)?
     let avisos: Vec<str> = []
     if !b.aviso.is_empty() { avisos.push(b.aviso.clone()) }
@@ -54,7 +55,7 @@ priv fn canal_buscar_sin_ordenar(canal: str, e: Encargo) -> Busqueda needs { Alm
 
 pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     match canal {
-        "youtube" => youtube_leer(c, e)?,
+        "youtube" => estudio_lectura(e, youtube_leer(c, e)?)?,
         "papers" => papers_leer(c, e)?,
         "tiktok" => tiktok_leer(c, e)?,
         "instagram" => instagram_leer(c, e)?,
