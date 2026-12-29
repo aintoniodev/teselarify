@@ -25,7 +25,8 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
         b.add_with_plan(.Get, "/programas", RUTA_PROGRAMAS, .Worker {})?
         b.add_with_plan(.Get, "/api/programas", RUTA_API_PROGRAMAS, .Worker {})?
-        b.add_with_plan(.Post, "/mcp", RUTA_MCP, .Worker {})?
+        // El tope general, de 1 MiB, se queda corto para un informe.
+        b.add(.Post, "/mcp", RUTA_MCP, http.RoutePolicy { body_plan: .Worker {}, max_body: .Some(MCP_MENSAJE_MAXIMO) })?
     }
 
     /// Se mira antes de leer el cuerpo y también en lo que no tiene ruta.
@@ -53,7 +54,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.t
             RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
             RUTA_INVESTIGACION => servidor_pagina(try servidor_investigacion(servidor_numero(req, 0))),
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
-            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1))),
+            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req))),
             RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
             RUTA_PROGRAMAS => http.Response.html(200, panel_programas(programas_comprobar())),
             RUTA_API_PROGRAMAS => http.Response.json(200, programas_comprobar()),
@@ -86,13 +87,35 @@ priv fn servidor_pagina(pagina: Result<Option<html.Html>, FalloAlmacen>) -> http
 
 priv fn servidor_investigacion(id: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
-    .Some(panel_investigacion(i, Almacen.fuentes(id, 1, 1000)?))
+    let fuentes = Almacen.fuentes(id, 1, 1000)?
+    let informe = match Almacen.informe(id)? {
+        .Some(g) => panel_informe(i, g, fuentes.fuentes),
+        .None => html.Html.empty(),
+    }
+    .Some(panel_investigacion(i, fuentes, informe))
 }
 
-priv fn servidor_fuente(id: i64, numero: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+/// Con `cita`, señala en el texto lo que cita el informe con ese número.
+priv fn servidor_fuente(id: i64, numero: i64, cita: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let lista = Almacen.fuentes(id, numero, 1)?.fuentes
     if lista.is_empty() || lista[0].numero != numero { return .None }
-    .Some(panel_fuente(id, lista[0], Almacen.texto_de_fuente(id, numero)?))
+    let citada: Option<Cita> = .None
+    if cita > 0 && Almacen.informe(id)? is .Some(g) {
+        let informe = g.informe.clone()
+        informe_recorrer(mut informe, { _, mut citas =>
+            for c in citas {
+                if c.numero == cita && c.fuente == numero { citada = .Some(c.clone()) }
+            }
+        })
+    }
+    .Some(panel_fuente(id, lista[0], Almacen.texto_de_fuente(id, numero)?, citada))
+}
+
+/// El número de `?cita=`, o 0.
+priv fn servidor_cita(req: http.Request) -> i64 {
+    let consulta = std.text.from_utf8_slice(req.query()) ?? ""
+    let numero = consulta.strip_prefix("cita=") ?? ""
+    std.num.parse_i64(numero) ?? 0
 }
 
 /// Vuelve a la página, que enseña cómo ha quedado.

@@ -14,6 +14,8 @@ pub struct Peticion {
     pub cuentas: Vec<Cuenta> = []
     /// Publicaciones concretas. Se recogen primero y aunque sean antiguas.
     pub enlaces: Vec<str> = []
+    /// En qué idioma se redacta el informe, como código: es, en, pt-BR.
+    pub idioma: str = "es"
 }
 
 pub struct PeticionNoValida {
@@ -43,6 +45,7 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
     let conocida = false
     for (nombre, _) in ANTIGUEDADES { conocida = conocida || nombre == p.antiguedad }
     if !conocida { fail PeticionNoValida { motivo: "antiguedad tiene que ser 24h, 7d, 30d, 90d, 365d o todo." } }
+    if !peticion_idioma_valido(p.idioma) { fail PeticionNoValida { motivo: "idioma tiene que ser un código, como es, en o pt-BR." } }
     for i in 0..p.canales.len() {
         if !canal_existe(p.canales[i]) { fail PeticionNoValida { motivo: "No existe el canal «${p.canales[i]}»." } }
         for j in 0..i {
@@ -51,6 +54,21 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
     }
     elegidas_validar(p)?
     limpio
+}
+
+/// Dos o tres letras y, si hace falta, partes de hasta ocho letras o cifras tras un guion.
+priv fn peticion_idioma_valido(idioma: str) -> bool {
+    if idioma.len() > 35 { return false }
+    let primera = true
+    for parte in idioma.split("-") {
+        if parte.is_empty() || parte.len() > 8 || (primera && (parte.len() < 2 || parte.len() > 3)) { return false }
+        for i in 0..parte.len() {
+            let b = parte.byte(i)
+            if !(std.text.is_ascii_alpha(b) || (!primera && std.text.is_ascii_digit(b))) { return false }
+        }
+        primera = false
+    }
+    true
 }
 
 /// Cambia saltos de línea, tabuladores, espacios duros y repetidos por un solo espacio.

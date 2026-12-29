@@ -64,7 +64,15 @@ priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas,
 }
 
 priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloAlmacen } {
-    let canales = Almacen.canales_pendientes(p.id)?
+    // Los desactivados se cierran antes de repartir: no cuentan, se pidan en el orden que se pidan.
+    let canales: Vec<CanalPendiente> = []
+    for c in Almacen.canales_pendientes(p.id)? {
+        if canal_desactivado(c.canal) is .Some(motivo) {
+            Almacen.terminar_canal(p.id, c.canal, "desactivado", motivo)?
+        } else {
+            canales.push(c.clone())
+        }
+    }
     for i in 0..canales.len() {
         // Lo que no dio un canal se reparte entre los que quedan.
         let .Some(antes) = Almacen.investigacion(p.id)? else { return }

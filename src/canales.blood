@@ -11,7 +11,7 @@ namespace teselarify
 
 /// En el orden en que se recogen. Lo que no da un canal se reparte entre los que vienen detrás:
 /// los que dan pocas fuentes van delante y YouTube, que da muchas, al final.
-pub const CANALES: [str; 3] = ["tiktok", "instagram", "youtube"]
+pub const CANALES: [str; 5] = ["tiktok", "instagram", "youtube", "x", "reddit"]
 
 pub fn canal_existe(canal: str) -> bool {
     for conocido in CANALES {
@@ -25,6 +25,8 @@ pub fn canal_titulo(canal: str) -> str {
         "youtube" => "YouTube",
         "tiktok" => "TikTok",
         "instagram" => "Instagram",
+        "x" => "X",
+        "reddit" => "Reddit",
         _ => canal.clone(),
     }
 }

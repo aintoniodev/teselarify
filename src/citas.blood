@@ -1,0 +1,228 @@
+/// Busca una cita en el texto guardado de una fuente y dice dónde está exactamente.
+///
+/// Solo perdona diferencias de espacios, de mayúsculas y de tipo de comillas. Una palabra
+/// cambiada, añadida o quitada hace que la cita no valga.
+namespace teselarify
+
+/// El texto de una fuente preparado para buscar muchas citas en él.
+pub struct TextoBuscable {
+    /// Los tramos, unidos con un espacio: una frase puede empezar en uno y acabar en otro.
+    original: str
+    /// Byte de `original` donde empieza cada tramo.
+    inicios: Vec<u64>
+    plano: TextoPlano
+}
+
+/// Un texto sin las diferencias que se perdonan.
+priv struct TextoPlano {
+    texto: str
+    /// Para cada byte de `texto`, el byte del original donde empieza su carácter.
+    origen: Vec<u64>
+}
+
+/// Dónde está una cita. Los tramos se cuentan desde cero, como en `leer_fuente`; `desde` y
+/// `hasta` son bytes dentro del primer tramo y del último.
+@derive(Copy)
+pub struct Lugar {
+    pub tramo_inicio: u64
+    pub desde: u64
+    pub tramo_fin: u64
+    pub hasta: u64
+}
+
+pub struct CitaEncontrada {
+    /// Tal como está en la fuente.
+    pub texto: str
+    pub lugar: Lugar
+}
+
+pub struct CitaNoValida { pub motivo: str }
+
+pub fn texto_buscable(tramos: Vec<Tramo>) -> TextoBuscable {
+    let original = std.text.Builder.new()
+    let inicios: Vec<u64> = []
+    for t in tramos {
+        if !inicios.is_empty() { original.push_str(" ") }
+        inicios.push(original.len())
+        original.push_str(t.texto)
+    }
+    let todo = std.text.Builder.finish(move original)
+    let plano = citas_aplanar(todo)
+    TextoBuscable { original: todo, inicios, plano }
+}
+
+/// Menos que esto aparece en cualquier texto y no prueba nada. Las letras de los idiomas sin
+/// espacios cuentan cada una como una palabra y dos letras.
+const CITA_PALABRAS: u64 = 3
+const CITA_LETRAS: u64 = 12
+const CITA_MAXIMA: u64 = 1000
+
+pub fn TextoBuscable.localizar(t: TextoBuscable, cita: str) -> CitaEncontrada fails { CitaNoValida } {
+    let buscada = citas_aplanar(cita).texto.trim_matches("'").trim().clone()
+    citas_medir(buscada)?
+    let desde: u64 = 0
+    let partida = false
+    loop {
+        let .Ok(donde) = try t.plano.texto.find_from(buscada, desde) else { break }
+        let hasta = donde + buscada.len()
+        if !citas_empieza_a_mitad(t.plano.texto, donde) && !citas_acaba_a_mitad(t.plano.texto, hasta) {
+            return t.encontrada(donde, hasta)
+        }
+        partida = true
+        desde = donde + std.text.scalar_len(buscada.byte(0))
+    }
+    if partida {
+        fail CitaNoValida { motivo: "Está en la fuente, pero empieza o acaba a mitad de una palabra o de una cifra. Cópiala entera." }
+    }
+    fail CitaNoValida { motivo: "No aparece en la fuente.${t.hasta_donde(buscada)} Copia un trozo seguido tal como está, en su idioma, sin corregirlo, traducirlo ni recortarlo por dentro." }
+}
+
+priv fn citas_medir(buscada: str) fails { CitaNoValida } {
+    let palabras: u64 = 0
+    let letras: u64 = 0
+    let dentro = false
+    for c in buscada.chars() {
+        if citas_es_letra(c) {
+            if !dentro { palabras += 1 }
+            letras += 1
+            dentro = true
+        } else {
+            if citas_sin_espacios(c) && std.text.is_alphanumeric(c) {
+                palabras += 1
+                letras += 2
+            }
+            dentro = false
+        }
+    }
+    if palabras < CITA_PALABRAS || letras < CITA_LETRAS {
+        fail CitaNoValida { motivo: "Es demasiado corta para probar nada: hacen falta al menos $CITA_PALABRAS palabras y $CITA_LETRAS letras." }
+    }
+    if buscada.char_count() > CITA_MAXIMA {
+        fail CitaNoValida { motivo: "Es demasiado larga: caben $CITA_MAXIMA caracteres. Cita solo la frase que prueba la afirmación, o divídela en varias citas." }
+    }
+}
+
+/// Las primeras palabras que sí están, para que el agente vea dónde se ha desviado.
+priv fn TextoBuscable.hasta_donde(t: TextoBuscable, buscada: str) -> str {
+    let cortes: Vec<u64> = []
+    for i in 0..buscada.len() {
+        if buscada.byte(i) == 32 { cortes.push(i) }
+    }
+    let bien: u64 = 0
+    let mal = cortes.len() + 1
+    while bien + 1 < mal {
+        let medio = (bien + mal) / 2
+        if t.plano.texto.contains(buscada[0..cortes[medio - 1]]) { bien = medio } else { mal = medio }
+    }
+    if bien < 2 { return "" }
+    " Coincide hasta «${buscada[0..cortes[bien - 1]]}»."
+}
+
+/// Un trozo literal puede decir lo contrario que la fuente si parte una palabra o una cifra:
+/// «viable» en «inviable», «we can» en «we can't», «5 %» en «1,5 %» o en «-5 %».
+priv fn citas_empieza_a_mitad(texto: str, donde: u64) -> bool {
+    let primera = citas_caracter_en(texto, donde)
+    let antes = citas_caracter_antes(texto, donde)
+    if !citas_es_letra(primera) { return false }
+    if citas_es_letra(antes) { return true }
+    if citas_es_cifra(primera) { return citas_es_guion(antes) || antes == '.' || antes == ',' || antes == '+' }
+    citas_es_guion(antes) && citas_es_letra(citas_caracter_antes(texto, donde - std.text.scalar_len(texto.byte(texto.floor_char_boundary(donde - 1)))))
+}
+
+priv fn citas_acaba_a_mitad(texto: str, hasta: u64) -> bool {
+    let ultima = citas_caracter_antes(texto, hasta)
+    let despues = citas_caracter_en(texto, hasta)
+    // Una cita que acaba en «1,» parte «1,5».
+    if (ultima == '.' || ultima == ',') && citas_es_cifra(despues) { return true }
+    if !citas_es_letra(ultima) { return false }
+    if citas_es_letra(despues) { return true }
+    if despues == 0 { return false }
+    let otra = citas_caracter_en(texto, hasta + std.text.scalar_len(texto.byte(hasta)))
+    if citas_es_guion(despues) || despues == 0x27 { return citas_es_letra(otra) }
+    (despues == '.' || despues == ',') && citas_es_cifra(ultima) && citas_es_cifra(otra)
+}
+
+/// El carácter que empieza en ese byte, o 0 si ahí acaba el texto.
+priv fn citas_caracter_en(texto: str, byte: u64) -> u32 {
+    if byte >= texto.len() { return 0 }
+    texto.decode_char(byte).c
+}
+
+/// El carácter que termina en ese byte, o 0 si ahí empieza el texto.
+priv fn citas_caracter_antes(texto: str, byte: u64) -> u32 {
+    if byte == 0 { return 0 }
+    texto.decode_char(texto.floor_char_boundary(byte - 1)).c
+}
+
+/// Letra o cifra de un idioma que separa las palabras con espacios.
+priv fn citas_es_letra(c: u32) -> bool {
+    if citas_sin_espacios(c) { return false }
+    // Las tildes sueltas también forman parte de la palabra.
+    if c >= 0x300 && c <= 0x36F { return true }
+    match std.text.Char.check(c) { .Some(valido) => std.text.is_alphanumeric(valido), .None => false }
+}
+
+priv fn citas_es_cifra(c: u32) -> bool { c >= '0' && c <= '9' }
+
+priv fn citas_es_guion(c: u32) -> bool { c == '-' || c == 0x2010 || c == 0x2011 || c == 0x2212 }
+
+/// Pasa de bytes del texto plano a tramos de la fuente.
+priv fn TextoBuscable.encontrada(t: TextoBuscable, desde: u64, hasta: u64) -> CitaEncontrada {
+    let a = t.plano.origen[desde]
+    let ultimo = t.plano.origen[hasta - 1]
+    let b = ultimo + std.text.scalar_len(t.original.byte(ultimo))
+    let primero = t.tramo_en(a)
+    let final = t.tramo_en(ultimo)
+    CitaEncontrada {
+        texto: t.original[a..b].clone(),
+        lugar: Lugar { tramo_inicio: primero, desde: a - t.inicios[primero], tramo_fin: final, hasta: b - t.inicios[final] },
+    }
+}
+
+/// El tramo que contiene ese byte del original.
+priv fn TextoBuscable.tramo_en(t: TextoBuscable, byte: u64) -> u64 {
+    let i = t.inicios.len() - 1
+    while i > 0 && t.inicios[i] > byte { i -= 1 }
+    i
+}
+
+priv fn citas_aplanar(original: str) -> TextoPlano {
+    let texto = std.text.Builder.with_capacity(original.len())
+    let origen: Vec<u64> = Vec.with_capacity(original.len())
+    let hueco = false
+    let antes_pegada = false
+    for (donde, c) in original.char_indices() {
+        if std.text.is_whitespace(c) || citas_es_invisible(c) {
+            hueco = hueco || !citas_es_invisible(c)
+            continue
+        }
+        let pegada = citas_sin_espacios(c)
+        if hueco && !texto.is_empty() && !pegada && !antes_pegada {
+            texto.push_str(" ")
+            origen.push(donde)
+        }
+        hueco = false
+        antes_pegada = pegada
+        let antes = texto.len()
+        if citas_es_comilla(c) { texto.push_str("'") } else { texto.push_char(std.text.lower_char(c)) }
+        for _ in antes..texto.len() { origen.push(donde) }
+    }
+    TextoPlano { texto: std.text.Builder.finish(move texto), origen }
+}
+
+/// Marcas de ancho cero que algunas webs meten entre letras.
+priv fn citas_es_invisible(c: u32) -> bool { c == 0xAD || c == 0x200B || c == 0x2060 || c == 0xFEFF }
+
+priv fn citas_es_comilla(c: u32) -> bool {
+    c == 0x22 || c == 0x27 || c == 0x60 || c == 0xB4 || c == 0xAB || c == 0xBB
+        || (c >= 0x2018 && c <= 0x201F) || c == 0x2032 || c == 0x2033 || c == 0x2039 || c == 0x203A
+        || (c >= 0x300C && c <= 0x300F) || c == 0xFF02 || c == 0xFF07
+}
+
+/// Letras de idiomas que no separan las palabras con espacios (chino, japonés, tailandés...). En
+/// ellos, el corte entre dos subtítulos no es un espacio que el agente vaya a escribir.
+priv fn citas_sin_espacios(c: u32) -> bool {
+    (c >= 0x0E00 && c <= 0x0EFF) || (c >= 0x1000 && c <= 0x109F) || (c >= 0x1780 && c <= 0x17FF)
+        || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF)
+        || (c >= 0x20000 && c <= 0x3FFFF)
+}
