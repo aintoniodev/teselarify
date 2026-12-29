@@ -5,7 +5,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
             let configuracion = Configuracion.leer()?
-            provide { Almacen.EnDisco(configuracion.datos), Programas.DelSistema(configuracion.programas) } {
+            provide { Almacen.EnDisco(configuracion.datos), Programas.DelSistema(configuracion.programas, programas_entorno()) } {
                 servir(configuracion)?
             }
             0

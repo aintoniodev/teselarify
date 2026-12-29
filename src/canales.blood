@@ -11,7 +11,7 @@ namespace teselarify
 
 /// En el orden en que se recogen. Lo que no da un canal se reparte entre los que vienen detrás:
 /// los que dan pocas fuentes van delante y YouTube, que da muchas, al final.
-pub const CANALES: [str; 2] = ["tiktok", "youtube"]
+pub const CANALES: [str; 3] = ["tiktok", "instagram", "youtube"]
 
 pub fn canal_existe(canal: str) -> bool {
     for conocido in CANALES {
@@ -24,6 +24,7 @@ pub fn canal_titulo(canal: str) -> str {
     match canal {
         "youtube" => "YouTube",
         "tiktok" => "TikTok",
+        "instagram" => "Instagram",
         _ => canal.clone(),
     }
 }
@@ -32,6 +33,7 @@ pub fn canal_buscar(canal: str, e: Encargo) -> Vec<Candidata> needs { Programas,
     match canal {
         "youtube" => youtube_buscar(e)?,
         "tiktok" => tiktok_buscar(e)?,
+        "instagram" => instagram_buscar(e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
     }
 }
@@ -40,6 +42,7 @@ pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Progr
     match canal {
         "youtube" => youtube_leer(c, e)?,
         "tiktok" => tiktok_leer(c, e)?,
+        "instagram" => instagram_leer(c, e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
     }
 }

@@ -21,6 +21,8 @@ priv fn elegidas_canal(anfitrion: str) -> Option<str> {
         "tiktok.com" => .Some("tiktok"),
         "www.tiktok.com" => .Some("tiktok"),
         "m.tiktok.com" => .Some("tiktok"),
+        "instagram.com" => .Some("instagram"),
+        "www.instagram.com" => .Some("instagram"),
         _ => .None,
     }
 }
@@ -29,6 +31,7 @@ priv fn elegidas_canal(anfitrion: str) -> Option<str> {
 priv fn elegidas_cuenta_vale(canal: str, nombre: str) -> Option<bool> {
     match canal {
         "tiktok" => .Some(elegidas_nombre_vale(nombre, 24)),
+        "instagram" => .Some(elegidas_nombre_vale(nombre, 30)),
         _ => .None,
     }
 }
@@ -37,6 +40,7 @@ priv fn elegidas_cuenta_vale(canal: str, nombre: str) -> Option<bool> {
 priv fn elegidas_pieza(canal: str, ruta: Vec<str>) -> Option<Candidata> {
     match canal {
         "tiktok" => tiktok_pieza(ruta),
+        "instagram" => instagram_pieza(ruta),
         _ => .None,
     }
 }

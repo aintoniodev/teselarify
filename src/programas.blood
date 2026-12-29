@@ -13,6 +13,8 @@ pub struct Orden {
     pub max_salida: u64
     /// Carpeta en la que arranca. Vacía, la del servidor.
     pub carpeta: str = ""
+    /// Carpeta personal que verá, para que no encuentre los ajustes del usuario. Vacía, la suya.
+    pub casa: str = ""
 }
 
 /// Lo que dejó un programa que terminó por su cuenta. Un código distinto de 0 no es un
@@ -47,22 +49,29 @@ pub shareable service Programas {
 
 /// Con `carpeta`, los programas se buscan solo en ella: así las pruebas ponen los suyos y nunca
 /// se lanza uno de verdad. Sin ella, se buscan en PATH.
-pub layer Programas.DelSistema(carpeta: Option<str>): Programas needs { std.sys.Process, std.sys.Clock } {
+///
+/// `entorno` es el que reciben los que van con otra carpeta personal: ver `programas_entorno`.
+pub layer Programas.DelSistema(carpeta: Option<str>, entorno: Vec<str>): Programas needs { std.sys.Process, std.sys.Clock } {
     fn ejecutar(orden: Orden) -> Salida fails { FalloPrograma } {
         let ruta = match carpeta {
             .Some(c) => std.path.join(c, orden.programa),
             .None => orden.programa.clone(),
         }
-        programas_ejecutar(ruta, orden)?
+        programas_ejecutar(ruta, orden, entorno)?
     }
 }
 
 const PROGRAMAS_PASO_NS: u64 = 50_000_000
 
-priv fn programas_ejecutar(ruta: str, orden: Orden) -> Salida needs { std.sys.Process, std.sys.Clock } fails { FalloPrograma } {
+priv fn programas_ejecutar(ruta: str, orden: Orden, entorno: Vec<str>) -> Salida needs { std.sys.Process, std.sys.Clock } fails { FalloPrograma } {
     let comando = std.sys.command(ruta)
     comando.args = orden.argumentos.clone()
     comando.cwd = orden.carpeta.clone()
+    if !orden.casa.is_empty() {
+        let suyo = entorno.clone()
+        suyo.push("HOME=${orden.casa}")
+        comando.env = .Some(suyo)
+    }
     let opciones = std.sys.SpawnOptions {
         stdin: .Null,
         stdout: .Capture,
@@ -81,6 +90,15 @@ priv fn programas_ejecutar(ruta: str, orden: Orden) -> Salida needs { std.sys.Pr
     // Se ejecuta siempre, también si terminó bien: acaba con los procesos que haya dejado sueltos.
     defer hijo.abort()
     programas_seguir(mut hijo, orden)?
+}
+
+/// El entorno del servidor sin las variables que llevan a la carpeta personal del usuario.
+pub fn programas_entorno() -> Vec<str> needs { std.sys.Env } {
+    let entorno: Vec<str> = []
+    for (nombre, valor) in std.sys.Env.vars() {
+        if nombre != "HOME" && !nombre.starts_with("XDG_") { entorno.push("$nombre=$valor") }
+    }
+    entorno
 }
 
 /// Lee las dos salidas a la vez hasta que el programa las cierra, y espera a que termine.

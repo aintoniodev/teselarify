@@ -2,9 +2,9 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción. Faltan los demás canales, ver los vídeos y el informe. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, y publicaciones de TikTok e Instagram. Faltan los demás canales, ver los vídeos y el informe. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
-Es una herramienta local para una sola persona. Para X, Reddit, TikTok e Instagram usará herramientas no oficiales, que incumplen las condiciones de esas redes.
+Es una herramienta local para una sola persona. Para X, Reddit, TikTok e Instagram usa vías no oficiales, que incumplen las condiciones de esas redes. Qué se puede leer de cada una está en [docs/redes.md](docs/redes.md).
 
 El nombre junta Teseo, *singularity* y *deepify*. También lleva dentro «tesela»: cada fuente es una pieza y el informe es el mosaico.
 
@@ -24,7 +24,7 @@ Este comando compila y arranca:
 
 La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. Para pararlo, pulsa Ctrl+C.
 
-Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos.
+Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para TikTok e Instagram hace falta `curl` y, para buscar por tema en Instagram, `chromium`.
 
 `./compilar` solo compila, y deja el programa en `build/teselarify`.
 
@@ -34,8 +34,9 @@ Se configura con variables de entorno:
 |---|---|---|
 | `TESELARIFY_PUERTO` | Puerto en 127.0.0.1. Con `0` se elige uno libre | `7373` |
 | `TESELARIFY_DATOS` | Carpeta donde se guarda todo | `$XDG_DATA_HOME/teselarify` o `~/.local/share/teselarify` |
-| `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `claude` y `codex` | Se buscan en `PATH` |
+| `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `chromium`, `claude` y `codex` | Se buscan en `PATH` |
 | `TESELARIFY_ESPERA` | Segundos que se espera a cada programa al recoger fuentes | `60` |
+| `TESELARIFY_PAUSA` | Milisegundos entre dos peticiones a TikTok o Instagram | `2000` |
 
 Para tener varias copias a la vez, da a cada una su puerto y su carpeta de datos:
 
@@ -54,13 +55,27 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 
 | Herramienta | Qué hace |
 |---|---|
-| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180) y `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`) |
+| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180) y `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`), `canales`, `cuentas` y `enlaces` |
 | `consultar_investigacion` | Estado, avance de cada canal y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
 | `listar_investigaciones` | Todas las guardadas |
 | `comprobar_programas` | Qué programas externos hay |
+
+### Cuentas y enlaces
+
+`iniciar_investigacion` admite cuentas (hasta 50) y publicaciones concretas (hasta 200) de TikTok e Instagram:
+
+```json
+{
+  "tema": "Baterías de sodio",
+  "cuentas": [{ "canal": "tiktok", "cuenta": "@una.cuenta" }],
+  "enlaces": ["https://www.instagram.com/reel/DhAAAAAAAAA/"]
+}
+```
+
+Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus publicaciones recientes, dentro de la antigüedad pedida. Los enlaces cortos, como los de `vm.tiktok.com`, no valen: usa el completo.
 
 ## Cómo recoge
 
@@ -70,6 +85,10 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 - Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, o si YouTube limita las peticiones, deja de insistir en ese canal.
 - De YouTube solo lee datos y subtítulos: no descarga vídeos ni usa tu cuenta, tus cookies o tu configuración de yt-dlp. Prefiere los subtítulos escritos a los automáticos, en el idioma en que se habla, y nunca usa los traducidos por YouTube.
+- TikTok solo se puede leer por cuentas y enlaces: su búsqueda pide resolver un captcha. Sin ellos, queda desactivado.
+- En Instagram busca el tema con Chromium, sin ventana y con un perfil vacío, nunca el tuyo. Sin Chromium, solo lee cuentas y enlaces, y lo dice. Los reels entran con su descripción y sus métricas, sin transcripción.
+- Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste.
+- Lo que no da un canal se pide a los siguientes. Por eso YouTube va el último.
 
 ## Seguridad
 
@@ -100,9 +119,15 @@ Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con
 | `src/recogida.blood` | Recoge, continúa, cancela y decide cuándo parar |
 | `src/canales.blood` | Lista de canales y cómo añadir uno |
 | `src/youtube.blood` | El canal de YouTube |
+| `src/tiktok.blood` | El canal de TikTok |
+| `src/instagram.blood` | El canal de Instagram |
+| `src/elegidas.blood` | Cuentas y enlaces concretos de una petición |
+| `src/descarga.blood` | Páginas por HTTPS, con curl |
 | `src/mcp.blood` | Herramientas para agentes |
 | `src/panel.blood` | Páginas del panel |
 | `src/almacen.blood` | Datos guardados, en SQLite |
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
+| `pruebas/redes_falsas.py` | Páginas inventadas de TikTok e Instagram |
+| `pruebas/redes_curl_falso.py`, `pruebas/chromium_falso.py` | El curl y el Chromium de las pruebas |

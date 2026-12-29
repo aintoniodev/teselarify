@@ -97,3 +97,78 @@ def tiktok_video(cuenta, clave, desc="Una idea", subtitulos=(), codigo=0, **camb
             + "</script></html>"
         }
     }
+
+
+# --- Instagram ---
+
+LETRAS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+def instagram_codigo(hace_dias=2, n=0):
+    """El código de una publicación lleva dentro su fecha."""
+    numero = ((int((time.time() - hace_dias * DIA) * 1000) - 1314220021721) << 23) + n
+    codigo = ""
+    while numero:
+        numero, resto = divmod(numero, 64)
+        codigo = LETRAS[resto] + codigo
+    return codigo
+
+
+def instagram_enlace(codigo):
+    return f"https://www.instagram.com/p/{codigo}/"
+
+
+def _instagram_pagina(contexto):
+    datos = json.dumps(None if contexto is None else json.dumps(contexto))
+    return {"cuerpo": '<script>s.handle({"require":[["PolarisEmbedSimple","init",[],[{"isRichEmbed":true,"contextJSON":' + datos + "}]]]})</script>"}
+
+
+def instagram_cuenta(cuenta, publicaciones):
+    """La página para incrustar una cuenta. `publicaciones` son (código, texto); con None, no existe."""
+    contexto = None
+    if publicaciones is not None:
+        medios = [
+            {"shortcode_media": {"shortcode": c, "edge_media_to_caption": {"edges": [{"node": {"text": t}}]}}}
+            for c, t in publicaciones
+        ]
+        contexto = {"context": {"username": cuenta, "graphql_media": medios}}
+    return {f"https://www.instagram.com/{cuenta}/embed/": _instagram_pagina(contexto)}
+
+
+def instagram_publicacion(codigo, texto="Una idea", existe=True, **cambios):
+    medio = {
+        "shortcode": codigo,
+        "is_video": True,
+        "video_duration": 61.4,
+        "video_view_count": 1200,
+        "edge_media_to_caption": {"edges": [{"node": {"text": texto}}] if texto else []},
+        "edge_media_to_comment": {"count": 5},
+        "edge_liked_by": {"count": 34},
+        "owner": {"username": "sodio.lab"},
+        **cambios,
+    }
+    contexto = {"context": {"shortcode": codigo}, "gql_data": {"shortcode_media": medio}} if existe else None
+    return {instagram_enlace(codigo) + "embed/captioned/": _instagram_pagina(contexto)}
+
+
+def poner_navegador(programas, codigos=(), cuerpo=None, modo=""):
+    """Pone un Chromium que enseña la página de un tema con estos reels."""
+    if cuerpo is None:
+        cuerpo = '<link rel="canonical" href="https://www.instagram.com/popular/x/"><script>captcha login</script>' + "".join(
+            f'<a href="/reel/{c}/?utm_source=popular_topic_grid">x</a><a href="/reel/{c}/">x</a>' for c in codigos
+        )
+    guion = programas.carpeta / "navegador.json"
+    guion.write_text(json.dumps({"cuerpo": cuerpo, "modo": modo}))
+    falso = [
+        sys.executable,
+        "-I",
+        str(RAIZ / "pruebas" / "chromium_falso.py"),
+        str(guion),
+        str(programas.carpeta / "navegador.jsonl"),
+    ]
+    programas.poner("chromium", f'exec {shlex.join(falso)} "$@"\n')
+
+
+def navegaciones(programas):
+    ruta = programas.carpeta / "navegador.jsonl"
+    return [json.loads(linea) for linea in ruta.read_text().splitlines()] if ruta.exists() else []
