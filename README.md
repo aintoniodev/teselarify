@@ -2,7 +2,7 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, y publicaciones de TikTok e Instagram. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe que redacta un agente. Faltan los papers y ver los vídeos. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe que redacta un agente. Falta ver los vídeos. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
 Es una herramienta local para una sola persona. Para TikTok e Instagram usa vías no oficiales, que incumplen las condiciones de esas redes. [Qué se puede leer de cada una](docs/redes.md).
 
@@ -24,7 +24,7 @@ Este comando compila y arranca:
 
 La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. Para pararlo, pulsa Ctrl+C.
 
-Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para TikTok e Instagram hace falta `curl` y, para buscar por tema en Instagram, `chromium`.
+Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior y, para buscar por tema en Instagram, `chromium`.
 
 `./compilar` solo compila, y deja el programa en `build/teselarify`.
 
@@ -87,11 +87,16 @@ Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus
 - Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, o si YouTube limita las peticiones, deja de insistir en ese canal.
 - X y Reddit están desactivados: no se les hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida esos dos termina fallida y dice por qué. [Qué se probó](docs/redes.md).
+- Si un canal da menos de su parte, la cubren los demás, vayan antes o después.
+- De los papers guarda el resumen, y la fuente lo dice: «resumen». No descarga el texto completo.
+- Un paper que está en OpenAlex y en arXiv aparece una vez, con el texto y el enlace de arXiv y el número de citas de OpenAlex.
+- Si OpenAlex o arXiv falla, sigue con el otro y lo dice en el motivo del canal.
+- De tu investigación, OpenAlex y arXiv solo reciben las palabras del tema y la fecha desde la que buscar. Casi todos sus papers están en inglés: con un tema corto y en inglés salen más.
+- A arXiv le hace como mucho una petición cada tres segundos, como piden sus condiciones. OpenAlex funciona sin clave, con unas 100 búsquedas gratis al día que comparte toda tu red.
 - De YouTube solo lee datos y subtítulos: no descarga vídeos ni usa tu cuenta, tus cookies o tu configuración de yt-dlp. Prefiere los subtítulos escritos a los automáticos, en el idioma en que se habla, y nunca usa los traducidos por YouTube.
 - TikTok solo se puede leer por cuentas y enlaces: su búsqueda pide resolver un captcha. Sin ellos, queda desactivado.
 - En Instagram busca el tema con Chromium, sin ventana y con un perfil vacío, nunca el tuyo. Sin Chromium, solo lee cuentas y enlaces, y lo dice. Los reels entran con su descripción y sus métricas, sin transcripción.
 - Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste.
-- Lo que no da un canal se pide a los siguientes. Por eso YouTube va el último.
 
 ## El informe
 
@@ -163,6 +168,7 @@ Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con
 | `src/recogida.blood` | Recoge, continúa, cancela y decide cuándo parar |
 | `src/canales.blood` | Lista de canales y cómo añadir uno |
 | `src/youtube.blood` | El canal de YouTube |
+| `src/papers.blood` | El canal de papers: OpenAlex y arXiv |
 | `src/tiktok.blood` | El canal de TikTok |
 | `src/instagram.blood` | El canal de Instagram |
 | `src/elegidas.blood` | Cuentas y enlaces concretos de una petición |
@@ -183,5 +189,6 @@ Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
 | `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
+| `pruebas/papers_falso.py` | El `curl` de las pruebas de papers |
 | `pruebas/redes_falsas.py` | Páginas inventadas de TikTok e Instagram |
 | `pruebas/redes_curl_falso.py`, `pruebas/chromium_falso.py` | El curl y el Chromium de las pruebas |

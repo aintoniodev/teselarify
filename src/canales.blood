@@ -9,9 +9,9 @@
 /// continuar tras un reinicio, cancelar y dejar de insistir ya lo hace `recogida.blood`.
 namespace teselarify
 
-/// En el orden en que se recogen. Lo que no da un canal se reparte entre los que vienen detrás:
-/// los que dan pocas fuentes van delante y YouTube, que da muchas, al final.
-pub const CANALES: [str; 5] = ["tiktok", "instagram", "youtube", "x", "reddit"]
+/// En el orden en que se recogen. Lo que no da un canal lo cubren los demás. Si los que dan pocas
+/// fuentes van delante y YouTube al final, casi siempre basta con una vuelta.
+pub const CANALES: [str; 6] = ["tiktok", "instagram", "papers", "youtube", "x", "reddit"]
 
 pub fn canal_existe(canal: str) -> bool {
     for conocido in CANALES {
@@ -23,6 +23,7 @@ pub fn canal_existe(canal: str) -> bool {
 pub fn canal_titulo(canal: str) -> str {
     match canal {
         "youtube" => "YouTube",
+        "papers" => "Papers",
         "tiktok" => "TikTok",
         "instagram" => "Instagram",
         "x" => "X",
@@ -31,18 +32,21 @@ pub fn canal_titulo(canal: str) -> str {
     }
 }
 
-pub fn canal_buscar(canal: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
-    match canal {
+pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    if canal == "papers" { return papers_buscar(e)? }
+    let candidatas = match canal {
         "youtube" => youtube_buscar(e)?,
         "tiktok" => tiktok_buscar(e)?,
         "instagram" => instagram_buscar(e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
     }
+    Busqueda { candidatas }
 }
 
 pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     match canal {
         "youtube" => youtube_leer(c, e)?,
+        "papers" => papers_leer(c, e)?,
         "tiktok" => tiktok_leer(c, e)?,
         "instagram" => instagram_leer(c, e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
@@ -63,6 +67,13 @@ pub struct Encargo {
     pub espera_ms: u64
     /// Lo que se espera entre dos peticiones a la misma red.
     pub pausa_ms: u64
+}
+
+/// Lo que da un canal al buscar.
+pub struct Busqueda {
+    pub candidatas: Vec<Candidata>
+    /// Lo que falló sin impedir la búsqueda. Se enseña en el motivo del canal, acabe como acabe.
+    pub aviso: str = ""
 }
 
 pub struct Candidata {
@@ -112,6 +123,8 @@ pub struct Metricas {
     pub vistas: Option<i64> = .None
     pub me_gusta: Option<i64> = .None
     pub comentarios: Option<i64> = .None
+    /// Citas recibidas de otros papers.
+    pub citas: Option<i64> = .None
 }
 
 pub enum Texto {
