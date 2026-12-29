@@ -9,6 +9,13 @@ const ENCARGO_DE_PLAN: [str; 3] = ["planificar_investigacion", "estimar_investig
 const ENCARGO_DE_INFORME: [str; 7] = ["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]
 const ENCARGO_DE_GUIA: [str; 3] = ["leer_fuente", "leer_notas_de_video", "entregar_guia"]
 
+/// Solo lo que puede poner. Lo demás se rechaza aunque lo envíe.
+const MCP_COMPLETAR_PLAN: str = r#"{"type":"object","properties":{
+"id":{"type":"integer"},
+"por_canal":{"type":"array","minItems":1,"description":"Los canales marcados que dan algo en este tema.","items":{"type":"object","properties":{"canal":{"type":"string"},"motivo":{"type":"string","description":"Por qué se usa este canal para este tema."},"fuentes":{"type":"integer","minimum":1,"maximum":1000},"busquedas":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Lo que se busca en él. Si está vacía, el tema."}},"required":["canal","motivo","fuentes"],"additionalProperties":false}},
+MCP_SIN_USAR
+},"required":["id","por_canal"],"additionalProperties":false}"#
+
 const ENCARGO_FUENTES_POR_PAGINA: i64 = 80
 
 pub fn mcp_encargo_herramientas(tipo: str) -> Vec<str> {
@@ -37,6 +44,10 @@ priv fn mcp_encargo_catalogo(tipo: str) -> mcp.Catalog fails { mcp.Error } {
         let una = h.clone()
         match h.name {
             "listar_fuentes" => una.description = .Some("Lista las fuentes recogidas, una por línea y de $ENCARGO_FUENTES_POR_PAGINA en $ENCARGO_FUENTES_POR_PAGINA: número, canal, título, autor, fecha, métricas y cuántas palabras tiene su texto. Al final dice desde qué número pedir las que siguen."),
+            "planificar_investigacion" => {
+                una.description = .Some("Completa el plan guardado: qué busca y cuántas fuentes da cada canal que ha marcado el usuario. Todo lo demás lo ha elegido él y no se puede cambiar.")
+                una.input_schema = mcp.Schema.parse(MCP_COMPLETAR_PLAN.replace("MCP_SIN_USAR", MCP_SIN_USAR))?
+            }
             "leer_fuente" => una.description = .Some("Lee el texto de una fuente, seguido y por partes. Empieza en el tramo «desde» y dice desde cuál pedir lo que sigue."),
             _ => (),
         }
@@ -89,6 +100,7 @@ priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.
         match llamada.name {
             "listar_fuentes" => mcp.Tool.Result.text(mcp_encargo_listar(p.investigacion, llamada.decode<ArgumentosListarFuentes>()?.desde)?),
             "leer_fuente" => mcp.Tool.Result.text(mcp_encargo_leer(llamada.decode<ArgumentosLeerFuente>()?)?),
+            "planificar_investigacion" => mcp.Tool.Result.structured(mcp_completar_plan(llamada, p.investigacion)?)?,
             "buscar" => {
                 let b = llamada.decode<ArgumentosBuscar>()?
                 b.investigacion = p.investigacion

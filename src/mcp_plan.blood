@@ -22,6 +22,7 @@ const MCP_PLAN: str = r#"{"type":"object","properties":{
 "max_fuentes":{"type":"integer","minimum":10,"maximum":1000,"description":"Total de fuentes. Si no se indica, la suma del reparto cuando todos los canales tienen número y, si no, las de la profundidad."},
 "canales":{"type":"array","items":{"type":"string"},"description":"Canales de los que recoger, en orden: youtube, papers, instagram, tiktok, x, reddit. Si no se indica, los de por_canal y, si tampoco, todos."},
 "por_canal":{"type":"array","description":"El plan de cada canal.","items":{"type":"object","properties":{"canal":{"type":"string"},"motivo":{"type":"string","description":"Por qué se usa este canal para este tema."},"fuentes":{"type":"integer","minimum":1,"maximum":1000,"description":"Cuántas se quieren de él. Los canales sin número se reparten lo que quede."},"busquedas":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Lo que se busca en él. Si está vacía, el tema."}},"required":["canal"],"additionalProperties":false}},
+MCP_SIN_USAR,
 "antiguedad":{"type":"string","enum":["24h","7d","30d","90d","365d","todo"],"default":"30d","description":"Lo más antiguo que se admite."},
 "orden":{"type":"string","enum":["relevancia","interaccion","recientes"],"default":"relevancia","description":"Cuáles se leen antes. La interacción son vistas o «me gusta» y, en papers, citas recibidas."},
 "idioma_fuentes":{"type":"string","description":"Admite solo fuentes en este idioma, como código: es, en. Vacío, cualquiera."},
@@ -34,6 +35,8 @@ const MCP_PLAN: str = r#"{"type":"object","properties":{
 "idioma":{"type":"string","default":"es","description":"Idioma del informe, como código: es, en, pt-BR. Las citas quedan siempre en el idioma de su fuente."}
 },"additionalProperties":false}"#
 
+const MCP_SIN_USAR: str = r#""sin_usar":{"type":"array","description":"Canales que no se usan y por qué. El motivo se enseña en el plan y en el informe.","items":{"type":"object","properties":{"canal":{"type":"string"},"motivo":{"type":"string","description":"En una frase."}},"required":["canal","motivo"],"additionalProperties":false}}"#
+
 /// Solo al iniciar. No forman parte del plan.
 const MCP_REPETIR: str = r#"
 "reciente_dias":{"type":"integer","minimum":0,"maximum":3650,"default":7,"description":"Días que vale un informe anterior del mismo tema."},
@@ -42,16 +45,18 @@ const MCP_REPETIR: str = r#"
 @derive(std.Json)
 priv struct ArgumentosRepetir { reciente_dias: i64 = RECIENTE_DIAS, forzar: bool = false }
 
-const MCP_PLAN_CLAVES: [str; 17] = ["id", "tema", "objetivo", "profundidad", "max_fuentes", "canales", "por_canal", "antiguedad", "orden", "idioma_fuentes", "cuentas", "enlaces", "excluidos", "interaccion_minima", "videos", "cuota_agotada", "idioma"]
+const MCP_PLAN_CLAVES: [str; 18] = ["id", "tema", "objetivo", "profundidad", "max_fuentes", "canales", "por_canal", "sin_usar", "antiguedad", "orden", "idioma_fuentes", "cuentas", "enlaces", "excluidos", "interaccion_minima", "videos", "cuota_agotada", "idioma"]
 const MCP_PLAN_CLAVES_DE_CANAL: [str; 4] = ["canal", "motivo", "fuentes", "busquedas"]
 
+priv fn mcp_plan_esquema() -> str { MCP_PLAN.replace("MCP_SIN_USAR", MCP_SIN_USAR) }
+
 fn mcp_herramienta_planificar() -> mcp.Tool fails { mcp.Error } {
-    mcp.Tool.new("planificar_investigacion", MCP_PLANIFICAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_PLAN)?)
+    mcp.Tool.new("planificar_investigacion", MCP_PLANIFICAR_DESCRIPCION.clone(), mcp.Schema.parse(mcp_plan_esquema())?)
         .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(false) })
 }
 
 fn mcp_herramienta_iniciar() -> mcp.Tool fails { mcp.Error } {
-    mcp.Tool.new("iniciar_investigacion", MCP_INICIAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_PLAN.replace("\"properties\":{\n\"id\"", "\"properties\":{$MCP_REPETIR\n\"id\""))?)
+    mcp.Tool.new("iniciar_investigacion", MCP_INICIAR_DESCRIPCION.clone(), mcp.Schema.parse(mcp_plan_esquema().replace("\"properties\":{\n\"id\"", "\"properties\":{$MCP_REPETIR\n\"id\""))?)
         .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(true) })
 }
 
@@ -73,9 +78,10 @@ priv fn mcp_cambios(llamada: mcp.Tool.Call, ademas: Vec<str>) -> CambiosDePlan f
     let conocidas = MCP_PLAN_CLAVES.to_vec()
     for clave in ademas { conocidas.push(clave.clone()) }
     mcp_claves(todo, conocidas, "")?
-    if (try todo.get("por_canal")) is .Ok(lista) {
+    for (clave, suyas) in [("por_canal", MCP_PLAN_CLAVES_DE_CANAL.to_vec()), ("sin_usar", ["canal", "motivo"].to_vec())] {
+        let .Ok(lista) = try todo.get(clave) else { continue }
         if lista is .List { items } {
-            for i in 0..items.len() { mcp_claves(items.get(i), MCP_PLAN_CLAVES_DE_CANAL.to_vec(), " en por_canal")? }
+            for i in 0..items.len() { mcp_claves(items.get(i), suyas, " en $clave")? }
         }
     }
     llamada.decode<CambiosDePlan>()?
@@ -109,6 +115,15 @@ fn mcp_iniciar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fail
 
 fn mcp_planificar(llamada: mcp.Tool.Call) -> PlanLeido needs { Almacen } fails { ErrorDeUso, FalloAlmacen, std.json.Bad } {
     let id = try { plan_guardar(mcp_cambios(llamada, [])?)? } catch {
+        PeticionNoValida { motivo } => fail ErrorDeUso { motivo }
+        _ => ?
+    }
+    mcp_leer_plan(id)?
+}
+
+/// Como `mcp_planificar`, en un plan que el usuario ha encargado completar.
+fn mcp_completar_plan(llamada: mcp.Tool.Call, id: i64) -> PlanLeido needs { Almacen } fails { ErrorDeUso, FalloAlmacen, std.json.Bad } {
+    try { plan_completar(id, mcp_cambios(llamada, [])?)? } catch {
         PeticionNoValida { motivo } => fail ErrorDeUso { motivo }
         _ => ?
     }

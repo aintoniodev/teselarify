@@ -14,6 +14,8 @@ pub struct Peticion {
     pub canales: Vec<str> = []
     /// Motivo, reparto y búsquedas de los canales que los lleven. Ver `plan.blood`.
     pub por_canal: Vec<PlanDeCanal> = []
+    /// Lo que dijo quien hizo el plan de los canales que no están en `canales`.
+    pub sin_usar: Vec<CanalSinUsar> = []
     /// Cuentas de las que recoger, cada una con su red.
     pub cuentas: Vec<Cuenta> = []
     /// Publicaciones concretas. Se recogen primero y aunque sean antiguas.

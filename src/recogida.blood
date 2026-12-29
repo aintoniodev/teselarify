@@ -87,11 +87,8 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
     // Los desactivados se cierran antes de repartir: no cuentan, se pidan en el orden que se pidan.
     let canales: Vec<CanalPendiente> = []
     for c in Almacen.canales_pendientes(p.id)? {
-        if canal_desactivado(c.canal) is .Some(motivo) {
-            Almacen.terminar_canal(p.id, c.canal, "desactivado", motivo)?
-        } else {
-            canales.push(c.clone())
-        }
+        let motivo = estimacion_sin_uso(p.peticion, c.canal)
+        if motivo.is_empty() { canales.push(c.clone()) } else { Almacen.terminar_canal(p.id, c.canal, "desactivado", motivo)? }
     }
     for i in 0..canales.len() {
         // Lo que no dio un canal se reparte entre los que quedan.
@@ -187,8 +184,8 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
                 .Fallo(motivo) => {
                     Almacen.cerrar_candidata(p.id, canal.canal, c.clave, "fallida", motivo)?
                     hechas.fallidas += 1
-                    // Lo que ya falló al buscar no dice que el canal esté caído ahora.
-                    if elegidas_es(c) || !elegidas_va_delante(c) { seguidos += 1 }
+                    // Un enlace caído, o lo que ya falló al buscar, no dice que lo esté el canal.
+                    if !elegidas_va_delante(c) { seguidos += 1 }
                     if seguidos >= FALLOS_SEGUIDOS { parar = .Some("Hubo $FALLOS_SEGUIDOS fallos seguidos y no se insistió. El último: $motivo") }
                 }
             },

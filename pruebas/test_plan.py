@@ -135,6 +135,17 @@ class Plan(ConPlan):
         self.assertEqual(self.servidor.ver("/api/investigaciones").json, {"investigaciones": []})
 
 
+    def test_no_admite_mas_enlaces_que_fuentes_en_un_canal(self):
+        enlaces = [f"https://www.youtube.com/watch?v=aaaaaaaaaa{n}" for n in "0123456789"] + ["https://youtu.be/bbbbbbbbbb1"]
+        # El repetido no cuenta. TikTok tampoco: no se puede usar y no se lleva parte.
+        self.servidor.usar("planificar_investigacion", tema="Sodio", canales=["youtube", "tiktok"], max_fuentes=10, enlaces=[*enlaces[:10], enlaces[0] + "&t=3"])
+        r = self.servidor.herramienta("planificar_investigacion", {"tema": "Sodio", "canales": ["youtube"], "max_fuentes": 10, "enlaces": enlaces})
+        self.assertTrue(r.get("isError"), r)
+        self.assertIn("Hay 11 enlaces de YouTube y le tocan 10 fuentes", r["content"][0]["text"])
+        r = self.servidor.herramienta("planificar_investigacion", {"tema": "Sodio", "canales": ["papers", "youtube"], "max_fuentes": 10, "enlaces": enlaces[:6]})
+        self.assertIn("Hay 6 enlaces de YouTube y le tocan 5 fuentes", r["content"][0]["text"])
+
+
 class Repartir(ConPlan):
     def test_las_busquedas_se_reparten_y_no_repiten_videos(self):
         a, b = claves("a", 30), claves("b", 30)

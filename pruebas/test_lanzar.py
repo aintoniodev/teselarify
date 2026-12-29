@@ -35,7 +35,7 @@ CAMPOS_DE_PLAN = {"tema": "Baterías de sodio", "profundidad": "normal", "max_fu
 def vivo(pid):
     try:
         return pathlib.Path(f"/proc/{pid}/stat").read_text().split(")")[1].split()[0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
 
 
@@ -427,6 +427,70 @@ class LanzarPlan(ConAgentes, Informes):
         self.assertEqual(self.encargar("/planes", accion="redactar", **self.CAMPOS), "/planes/2")
         self.assertIn('value="forzar-redactar"', self.servidor.ver("/planes/2").texto)
         self.assertEqual(self.encargar("/planes/2", accion="forzar-redactar", **self.CAMPOS), "/investigaciones/2")
+
+
+    def respuestas(self):
+        return [x["respuesta"]["result"] for x in self.apuntes("usado")]
+
+    def test_el_agente_no_cambia_lo_que_eligio_el_usuario(self):
+        enlace = "https://www.youtube.com/watch?v=aaaaaaaaaa1"
+        campos = {**self.CAMPOS, "objetivo": "Comprar", "excluidos": "coche", "enlaces": enlace}
+        youtube = {"canal": "youtube", "motivo": "Hay pruebas", "fuentes": 10}
+        papers = {"canal": "papers", "motivo": "Hay estudios", "fuentes": 5}
+        cambios = [
+            {"tema": "Otra cosa"}, {"objetivo": "Vender"}, {"max_fuentes": 1000}, {"profundidad": "profunda"}, {"antiguedad": "todo"},
+            {"videos": 25}, {"enlaces": []}, {"excluidos": []}, {"cuentas": [{"canal": "youtube", "cuenta": "otra"}]}, {"canales": ["youtube", "papers"]},
+        ]
+        malas = [usar("planificar_investigacion", id=1, por_canal=[youtube], **c) for c in cambios]
+        malas += [
+            usar("planificar_investigacion", id=1, por_canal=[{**youtube, "fuentes": 5}, papers]),
+            usar("planificar_investigacion", id=1, por_canal=[{**youtube, "fuentes": 900}]),
+            usar("planificar_investigacion", id=1, por_canal=[]),
+        ]
+        # Repetir lo que ya había no es cambiarlo.
+        buena = usar("planificar_investigacion", id=1, por_canal=[youtube], tema=self.CAMPOS["tema"], profundidad="normal", max_fuentes=10, enlaces=[enlace])
+        self.agente([*malas, buena])
+        self.encargar("/planes", accion="proponer", **campos)
+        self.esperar_pagina("/planes/1", "Hecho por Claude Code")
+        *rechazadas, aceptada = self.respuestas()
+        for mala, r in zip(malas, rechazadas):
+            self.assertTrue(r.get("isError"), mala)
+        for campo, r in zip(["tema", "objetivo", "max_fuentes", "profundidad", "antiguedad", "videos", "enlaces", "excluidos", "cuentas", "canales"], rechazadas):
+            self.assertIn(f"«{campo}»", r["content"][0]["text"])
+        self.assertIn("Papers", rechazadas[10]["content"][0]["text"])
+        self.assertFalse(aceptada.get("isError"), aceptada)
+        plan = self.servidor.usar("estimar_investigacion", id=1)
+        self.assertEqual(plan["tema"], self.CAMPOS["tema"])
+        p = plan["peticion"]
+        self.assertEqual([p[c] for c in ["objetivo", "max_fuentes", "antiguedad", "canales", "excluidos", "enlaces", "videos"]], ["Comprar", 10, "30d", ["youtube"], ["coche"], [enlace], None])
+        self.assertEqual(p["por_canal"][0]["motivo"], "Hay pruebas")
+
+    def test_el_agente_deja_canales_sin_usar_y_sugiere_otros_con_su_motivo(self):
+        youtube = {"canal": "youtube", "motivo": "Hay pruebas", "fuentes": 10}
+        papers = {"canal": "papers", "motivo": "Hay estudios", "fuentes": 4}
+        no_papers = {"canal": "papers", "motivo": "Nadie lo ha estudiado"}
+        reels = {"canal": "instagram", "motivo": "Hay talleres que lo enseñan"}
+        self.agente([
+            usar("planificar_investigacion", id=1, por_canal=[youtube]),
+            usar("planificar_investigacion", id=1, por_canal=[youtube], sin_usar=[{"canal": "papers"}]),
+            usar("planificar_investigacion", id=1, por_canal=[youtube], sin_usar=[no_papers, reels]),
+            # Tras dejarlo, puede volver a usarlo: lo marcó el usuario.
+            usar("planificar_investigacion", id=1, por_canal=[{**youtube, "fuentes": 6}, papers]),
+            usar("planificar_investigacion", id=1, por_canal=[youtube], sin_usar=[no_papers, reels]),
+        ])
+        # X está desactivado: no hace falta que lo explique él.
+        self.encargar("/planes", accion="proponer", **self.CAMPOS, **{"usar-papers": "si", "usar-x": "si"})
+        pagina = self.esperar_pagina("/planes/1", "Hecho por Claude Code")
+        r = self.respuestas()
+        self.assertEqual([bool(x.get("isError")) for x in r], [True, True, False, False, False], r)
+        self.assertIn("Papers", r[0]["content"][0]["text"])
+        self.assertIn("Nadie lo ha estudiado", pagina)
+        self.assertIn("Hay talleres que lo enseñan", pagina)
+        self.assertNotIn('name="usar-instagram" value="si" checked', pagina)
+        self.assertEqual(self.servidor.usar("estimar_investigacion", id=1)["peticion"]["canales"], ["youtube"])
+        # Al guardar el formulario no se pierde el motivo.
+        self.enviar("/planes/1", accion="guardar", **self.CAMPOS, **{"sin-usar-papers": "Nadie lo ha estudiado", "sin-usar-youtube": "sobra"})
+        self.assertEqual([c["canal"] for c in self.servidor.usar("estimar_investigacion", id=1)["peticion"]["sin_usar"]], ["papers"])
 
 
 class LanzarGuia(ConAgentes, Guias):

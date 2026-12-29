@@ -298,6 +298,12 @@ class Fallos(PruebaConServidor):
         self.assertIn("sin red", i["motivo"])
         self.assertEqual(i["canales"][0]["fallidas"], 5)
 
+    def test_unos_enlaces_caidos_no_dejan_sin_fuentes_al_canal(self):
+        self.servidor.programas.youtube(videos(8))
+        caidos = [f"https://www.youtube.com/watch?v=caidocaido{n}" for n in range(6)]
+        i = self.servidor.esperar_estado(self.servidor.investigar(max_fuentes=10, enlaces=caidos), "redactando", "fallida")
+        self.assertEqual((i["estado"], i["fuentes"], i["canales"][0]["fallidas"]), ("redactando", 8, 6))
+
     def test_se_eligen_los_canales_y_se_rechazan_los_que_no_valen(self):
         self.servidor.programas.youtube(videos(1))
         numero = self.servidor.investigar(max_fuentes=10, canales=["youtube"])

@@ -91,20 +91,14 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
     let total: i64 = 0
     let de_youtube: i64 = 0
     let paginas: i64 = 0
-    let quedan: Vec<str> = []
-    for canal in p.canales {
-        if estimacion_sin_uso(p, canal).is_empty() { quedan.push(canal.clone()) }
-    }
-    let faltan = p.max_fuentes
-    for canal in p.canales {
+    let repartidas: i64 = 0
+    for (canal, fuentes) in plan_partes(p) {
         let desactivado = estimacion_sin_uso(p, canal)
         if !desactivado.is_empty() {
             canales.push(EstimacionDeCanal { canal: canal.clone(), fuentes: 0, busquedas: [], segundos: 0, fuentes_medidas: 0, desactivado })
             continue
         }
-        let fuentes = plan_parte(p, quedan, faltan)
-        faltan -= fuentes
-        let _ = try quedan.remove(0)
+        repartidas += fuentes
         let busquedas: Vec<str> = if canal == "tiktok" { [] } else { plan_busquedas(p, canal, tema) }
         let miradas = busquedas.len().to_i64() + elegidas_cuentas(p, canal).len().to_i64()
         let medido = Almacen.tiempo(canal)?
@@ -117,7 +111,7 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
         for aviso in filtros_avisos(p, canal) { avisos.push("${canal_titulo(canal)}: $aviso") }
         canales.push(EstimacionDeCanal { canal: canal.clone(), fuentes, busquedas, segundos, fuentes_medidas: medido.fuentes, desactivado: "" })
     }
-    if faltan == p.max_fuentes { avisos.push("Ninguno de los canales pedidos se puede usar: la investigación terminará sin fuentes.") }
+    if repartidas == 0 { avisos.push("Ninguno de los canales pedidos se puede usar: la investigación terminará sin fuentes.") }
 
     let cuantos = std.num.min(p.videos ?? VIDEOS_EN_AUTOMATICO.to_i64(), de_youtube)
     let videos = EstimacionDeVideos { cuantos, automatico: p.videos is .None, segundos: cuantos * VIDEO_S }
@@ -141,6 +135,8 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
 /// Por qué se sabe ya que un canal no va a dar nada, o nada si se puede usar.
 priv fn estimacion_sin_uso(p: Peticion, canal: str) -> str {
     if canal_desactivado(canal) is .Some(motivo) { return motivo }
+    // Un estudio lee su dirección, que no va en «enlaces».
+    if !p.estudio.is_empty() { return "" }
     if canal == "tiktok" && elegidas_cuentas(p, canal).is_empty() && elegidas_enlaces(p, canal).is_empty() { return TIKTOK_SIN_ELEGIDAS.clone() }
     ""
 }

@@ -1,6 +1,6 @@
 """Ejecuta todas las pruebas, varias a la vez.
 
-Uso: python3 pruebas/ejecutar.py [texto que filtra por nombre]
+Uso: python3 pruebas/ejecutar.py [textos que filtran por nombre...]
 """
 
 import concurrent.futures
@@ -28,9 +28,9 @@ def ejecutar(prueba):
 
 
 def main():
-    filtro = sys.argv[1] if len(sys.argv) > 1 else ""
+    filtros = sys.argv[1:] or [""]
     todas = casos(unittest.defaultTestLoader.discover(str(CARPETA)))
-    elegidas = [p for p in todas if filtro in p.id()]
+    elegidas = [p for p in todas if any(f in p.id() for f in filtros)]
     if not elegidas:
         print("Ninguna prueba coincide.")
         return 2

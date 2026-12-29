@@ -60,7 +60,14 @@ pub fn formulario_leer(campos: Vec<(str, str)>) -> (str, Peticion) fails { Petic
     for canal in CANALES {
         for cuenta in formulario_lineas(campos, "cuentas-$canal") { cuentas.push(Cuenta { canal: canal.clone(), cuenta: cuenta.clone() }) }
     }
+    // Lo que dijo el agente de los que no se usan. No se puede escribir, pero no se pierde al guardar.
+    let sin_usar: Vec<CanalSinUsar> = []
+    for canal in CANALES {
+        let motivo = formulario_valor(campos, "sin-usar-$canal")
+        if !motivo.is_empty() { sin_usar.push(CanalSinUsar { canal: canal.clone(), motivo }) }
+    }
     let p = plan_aplicar(Peticion {}, CambiosDePlan {
+        sin_usar: .Some(sin_usar),
         objetivo: .Some(formulario_valor(campos, "objetivo")),
         profundidad: .Some(formulario_valor(campos, "profundidad")),
         max_fuentes: formulario_numero(campos, "max_fuentes", "El total de fuentes")?,
@@ -104,6 +111,7 @@ priv fn formulario_de(tema: str, p: Peticion) -> Vec<(str, str)> {
         campos.push(("busquedas-$canal", std.text.join(suyo.busquedas, "\n")))
         campos.push(("cuentas-$canal", std.text.join(elegidas_cuentas(p, canal), "\n")))
     }
+    for uno in p.sin_usar { campos.push(("sin-usar-${uno.canal}", uno.motivo.clone())) }
     campos
 }
 
@@ -219,9 +227,16 @@ priv fn panel_plan_canal(campos: Vec<(str, str)>, canal: str) -> html.Html {
         <label>Cuentas, una por línea <textarea name="cuentas-$canal" rows="3">${formulario_valor(campos, "cuentas-$canal")}</textarea></label>
         """
     }
+    let motivo = formulario_valor(campos, "sin-usar-$canal")
+    let dicho = if usado || motivo.is_empty() { html.Html.empty() } else {
+        html"""
+        <p class="aviso">El agente dice: $motivo</p><input type="hidden" name="sin-usar-$canal" value="$motivo">
+        """
+    }
     html"""
         <fieldset>
         <legend><label class="usar">$casilla $titulo</label></legend>
+        $dicho
         <span class="estado">$nota</span>
         <div class="varios">
         <label>Fuentes <input name="fuentes-$canal" inputmode="numeric" placeholder="Su parte" value="${formulario_valor(campos, "fuentes-$canal")}"></label>

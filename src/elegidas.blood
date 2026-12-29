@@ -149,7 +149,9 @@ pub fn elegidas_enlaces(p: Peticion, canal: str) -> Vec<Candidata> {
     let lista: Vec<Candidata> = []
     for enlace in p.enlaces {
         let .Ok((suyo, pieza)) = try elegidas_leer_enlace(enlace) else { continue }
-        if suyo == canal { lista.push(Candidata { clave: pieza.clave.clone(), titulo: pieza.enlace.clone(), enlace: pieza.enlace.clone(), datos: ELEGIDA.clone() }) }
+        let repetido = false
+        for otro in lista { repetido = repetido || otro.clave == pieza.clave }
+        if suyo == canal && !repetido { lista.push(Candidata { clave: pieza.clave.clone(), titulo: pieza.enlace.clone(), enlace: pieza.enlace.clone(), datos: ELEGIDA.clone() }) }
     }
     lista
 }

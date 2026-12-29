@@ -26,8 +26,9 @@ const ENCARGO_PLAN: str = r#"Encargo: preparar el plan de la investigación núm
 4. Mira la estimación que devuelve. Si avisa de algo que puedas arreglar, corrígelo con otra llamada.
 
 Cómo tiene que ser:
-- Respeta lo que ha elegido el usuario: tema, objetivo si lo hay, antigüedad, profundidad, total de fuentes, cuentas, enlaces, excluidos e idioma. No los cambies.
-- Tu trabajo es «por_canal»: solo los canales que dan algo en este tema, con el motivo en una frase, sus búsquedas y sus fuentes. Los números tienen que sumar justo el total.
+- Respeta lo que ha elegido el usuario: tema, objetivo si lo hay, antigüedad, profundidad, total de fuentes, canales, cuentas, enlaces, excluidos, vídeos e idioma. Si los envías cambiados, el plan se rechaza.
+- Tu trabajo es «por_canal»: de los canales que ha marcado el usuario («canales»), los que dan algo en este tema, con el motivo en una frase, sus búsquedas y sus fuentes. Los números tienen que sumar justo el total.
+- Si un canal marcado no da nada, ponlo en «sin_usar» con el motivo. Ahí también puedes sugerir uno que no esté marcado: no se usará si el usuario no lo acepta.
 - Entre 5 y 10 búsquedas distintas en YouTube, en español y en inglés: sinónimos, preguntas, nombres propios, problemas y críticas. En papers, de 2 a 4 palabras en inglés. Una búsqueda que solo cambia el orden de las palabras no aporta.
 - No uses canales desactivados, ni TikTok sin cuentas o enlaces suyos.
 

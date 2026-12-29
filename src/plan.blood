@@ -16,6 +16,15 @@ pub struct PlanDeCanal {
     pub busquedas: Vec<str> = []
 }
 
+/// Un canal que no se va a usar, y por qué lo dice quien hizo el plan.
+@derive(std.Json)
+pub struct CanalSinUsar {
+    pub canal: str
+    pub motivo: str = ""
+    /// Lo había marcado el usuario y el agente lo dejó fuera. Si no, el agente lo sugiere.
+    pub marcado: bool = false
+}
+
 const PROFUNDIDADES: [(str, i64); 3] = [("rapida", 60), ("normal", 180), ("profunda", 300)]
 const ORDENES: [str; 3] = ["relevancia", "interaccion", "recientes"]
 const BUSQUEDAS_MAXIMAS: u64 = 20
@@ -36,6 +45,7 @@ pub struct CambiosDePlan {
     pub antiguedad: Option<str> = .None
     pub canales: Option<Vec<str>> = .None
     pub por_canal: Option<Vec<PlanDeCanal>> = .None
+    pub sin_usar: Option<Vec<CanalSinUsar>> = .None
     pub cuentas: Option<Vec<Cuenta>> = .None
     pub enlaces: Option<Vec<str>> = .None
     pub idioma: Option<str> = .None
@@ -98,6 +108,12 @@ pub fn plan_aplicar(base: Peticion, c: CambiosDePlan) -> Peticion {
     if p.canales.is_empty() {
         for canal in CANALES { p.canales.push(canal.clone()) }
     }
+    // Lo que se dijo de un canal ya no vale si ahora se usa.
+    let fuera: Vec<CanalSinUsar> = []
+    for uno in c.sin_usar ?? p.sin_usar {
+        if !plan_esta(p.canales, uno.canal) { fuera.push(CanalSinUsar { canal: uno.canal.clone(), motivo: texto_en_una_linea(uno.motivo), marcado: uno.marcado }) }
+    }
+    p.sin_usar = fuera
     if c.profundidad is .Some(v) {
         p.profundidad = v.clone()
         p.max_fuentes = plan_fuentes_de(v) ?? p.max_fuentes
@@ -150,11 +166,23 @@ pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
         let fuentes = suyo.fuentes ?? 1
         if fuentes < 1 || fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "Las fuentes de $titulo tienen que estar entre 1 y $FUENTES_MAXIMAS. Para no usarlo, quítalo de los canales." } }
     }
+    for i in 0..p.sin_usar.len() {
+        let uno = p.sin_usar[i]
+        let titulo = canal_titulo(texto_recortar(uno.canal, 40))
+        if !canal_existe(uno.canal) { fail PeticionNoValida { motivo: "No existe el canal «$titulo»." } }
+        if uno.motivo.len() > MOTIVO_MAXIMO { fail PeticionNoValida { motivo: "El motivo de $titulo es demasiado largo: caben $MOTIVO_MAXIMO bytes." } }
+        for j in 0..i {
+            if p.sin_usar[j].canal == uno.canal { fail PeticionNoValida { motivo: "$titulo está repetido en sin_usar." } }
+        }
+    }
     let fijas = plan_fijas(p)
-    if fijas == 0 { return }
     let libres = plan_libres(p, p.canales)
     if fijas > p.max_fuentes || (libres == 0 && fijas != p.max_fuentes) { fail PeticionNoValida { motivo: "El reparto por canal suma $fijas fuentes y el total pedido es ${p.max_fuentes}: tienen que coincidir." } }
-    if libres > p.max_fuentes - fijas { fail PeticionNoValida { motivo: "El reparto por canal no deja fuentes para todos los canales que no tienen un número." } }
+    if fijas > 0 && libres > p.max_fuentes - fijas { fail PeticionNoValida { motivo: "El reparto por canal no deja fuentes para todos los canales que no tienen un número." } }
+    for (canal, fuentes) in plan_partes(p) {
+        let enlaces = elegidas_enlaces(p, canal).len().to_i64()
+        if enlaces > fuentes { fail PeticionNoValida { motivo: "Hay $enlaces enlaces de ${canal_titulo(canal)} y le tocan $fuentes fuentes: los demás no se recogerían. Sube sus fuentes o el total, o quita enlaces." } }
+    }
 }
 
 // --- Reparto ---
@@ -207,6 +235,24 @@ pub fn plan_parte(p: Peticion, canales: Vec<str>, faltan: i64) -> i64 {
     (faltan * primero + suma - 1) / suma
 }
 
+/// Cuántas fuentes le tocan a cada canal si todos dan su parte. Ninguna a los que no se pueden usar.
+pub fn plan_partes(p: Peticion) -> Vec<(str, i64)> {
+    let quedan: Vec<str> = []
+    for canal in p.canales { if estimacion_sin_uso(p, canal).is_empty() { quedan.push(canal.clone()) } }
+    let faltan = p.max_fuentes
+    let partes: Vec<(str, i64)> = []
+    for canal in p.canales {
+        let fuentes: i64 = 0
+        if !quedan.is_empty() && quedan[0] == canal {
+            fuentes = plan_parte(p, quedan, faltan)
+            let _ = try quedan.remove(0)
+        }
+        faltan -= fuentes
+        partes.push((canal.clone(), fuentes))
+    }
+    partes
+}
+
 // --- Guardar e iniciar ---
 
 /// Parte del plan guardado o de cero, pone los cambios y lo comprueba. Da el tema y la petición.
@@ -225,6 +271,68 @@ priv fn plan_preparar(c: CambiosDePlan) -> (str, Peticion) needs { Almacen } fai
 
 priv fn plan_ya_iniciado(id: i64, estado: str) -> PeticionNoValida {
     PeticionNoValida { motivo: "La investigación $id está en «$estado»: su plan ya no se puede cambiar ni iniciar." }
+}
+
+// --- Lo que completa el agente ---
+
+/// Lo único que puede poner un agente en un plan que se le encarga: cómo se usa cada canal que
+/// marcó el usuario. Dejar uno o sugerir otro pide un motivo, y sugerirlo no lo añade.
+pub fn plan_completar(id: i64, c: CambiosDePlan) needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let .Some(g) = Almacen.plan(id)? else { fail PeticionNoValida { motivo: "No existe la investigación $id." } }
+    if g.estado != "planificada" { fail plan_ya_iniciado(id, g.estado) }
+    let cambiado = plan_cambiado(g, c)
+    if !cambiado.is_empty() {
+        fail PeticionNoValida { motivo: "Lo ha elegido el usuario y no se puede cambiar: «${std.text.join(cambiado, "», «")}». Envía solo «id», «por_canal» y «sin_usar»." }
+    }
+    let marcados = g.peticion.canales.clone()
+    for uno in g.peticion.sin_usar { if uno.marcado { marcados.push(uno.canal.clone()) } }
+
+    let usados: Vec<str> = []
+    for suyo in c.por_canal ?? [] {
+        if !plan_esta(marcados, suyo.canal) {
+            fail PeticionNoValida { motivo: "El usuario no ha marcado ${canal_titulo(texto_recortar(suyo.canal, 40))}. Si crees que conviene, quítalo de «por_canal» y ponlo en «sin_usar» con el motivo: lo verá y decidirá." }
+        }
+        usados.push(suyo.canal.clone())
+    }
+    if usados.is_empty() { fail PeticionNoValida { motivo: "«por_canal» tiene que llevar al menos uno de los canales que ha marcado el usuario." } }
+
+    let fuera: Vec<CanalSinUsar> = []
+    for uno in c.sin_usar ?? [] {
+        if plan_esta(usados, uno.canal) { fail PeticionNoValida { motivo: "${canal_titulo(uno.canal)} está a la vez en «por_canal» y en «sin_usar»." } }
+        if uno.motivo.trim().is_empty() { fail PeticionNoValida { motivo: "Falta el motivo de ${canal_titulo(texto_recortar(uno.canal, 40))} en «sin_usar»." } }
+        fuera.push(CanalSinUsar { canal: uno.canal.clone(), motivo: uno.motivo.clone(), marcado: plan_esta(marcados, uno.canal) })
+    }
+    for canal in marcados {
+        let explicado = plan_esta(usados, canal)
+        for uno in fuera { explicado = explicado || uno.canal == canal }
+        if explicado { continue }
+        let motivo = estimacion_sin_uso(g.peticion, canal)
+        if motivo.is_empty() { fail PeticionNoValida { motivo: "El usuario ha marcado ${canal_titulo(canal)}. Ponlo en «por_canal» o, si no da nada en este tema, en «sin_usar» con el motivo." } }
+        fuera.push(CanalSinUsar { canal: canal.clone(), motivo, marcado: true })
+    }
+    let _ = plan_guardar(CambiosDePlan { id: .Some(id), max_fuentes: .Some(g.peticion.max_fuentes), por_canal: c.por_canal.clone(), sin_usar: .Some(fuera) })?
+}
+
+/// Los campos con los que el agente cambiaría lo que eligió el usuario. Repetirlos igual vale.
+priv fn plan_cambiado(g: PlanGuardado, c: CambiosDePlan) -> Vec<str> {
+    let lista: Vec<str> = []
+    if c.tema is .Some(v) && texto_en_una_linea(v) != g.tema { lista.push("tema") }
+    if c.canales is .Some(v) && std.json.encode(v) != std.json.encode(g.peticion.canales) { lista.push("canales") }
+    let suyos = c.clone()
+    suyos.canales = .None
+    suyos.por_canal = .None
+    suyos.sin_usar = .None
+    // Al repetir la profundidad se perdería el total que ya había.
+    if (c.profundidad ?? g.peticion.profundidad) == g.peticion.profundidad { suyos.profundidad = .None }
+    let antes = try std.json.decode<std.json.Value>(std.json.encode(g.peticion))
+    let despues = try std.json.decode<std.json.Value>(std.json.encode(plan_aplicar(g.peticion, suyos)))
+    if antes is .Ok(a) && despues is .Ok(d) && a is .Object { keys: nombres, .. } {
+        for i in 0..nombres.len() {
+            let nombre = nombres.get(i)
+            if std.json.encode(a.get_view(nombre)) != std.json.encode(d.get_view(nombre)) { lista.push(nombre.clone()) }
+        }
+    }
+    lista
 }
 
 /// Crea el plan, o cambia el de `id`, sin iniciarlo. Da su número.
