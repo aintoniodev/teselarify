@@ -90,14 +90,14 @@ pub const MIGRACION_VIDEOS: str = r#"CREATE TABLE pasos_de_video (
 /// La primera que no esté esperando a que se renueve la cuota: una que espera no para a las demás.
 fn almacen_siguiente_con_videos(mut db: bsqlite.Database, ahora: i64) -> Option<Pendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
     let filas = db.query_params(
-        "SELECT i.id, i.tema, i.creada_en, i.peticion FROM investigaciones i LEFT JOIN pasos_de_video p ON p.investigacion = i.id WHERE i.estado = 'viendo vídeos' AND COALESCE(p.espera_hasta, 0) <= ? ORDER BY i.id LIMIT 1",
+        "SELECT i.id, i.tema, i.iniciada_en, i.peticion FROM investigaciones i LEFT JOIN pasos_de_video p ON p.investigacion = i.id WHERE i.estado = 'viendo vídeos' AND COALESCE(p.espera_hasta, 0) <= ? ORDER BY i.id LIMIT 1",
         [.Int(ahora)],
     )?
     if filas.is_empty() { return .None }
     .Some(Pendiente {
         id: almacen_entero(filas, 0, 0),
         tema: almacen_texto(filas, 0, 1),
-        creada_en: almacen_texto(filas, 0, 2),
+        iniciada_en: almacen_texto(filas, 0, 2),
         peticion: almacen_peticion(almacen_texto(filas, 0, 3)),
     })
 }
@@ -106,7 +106,7 @@ fn almacen_sigue_viendo(mut db: bsqlite.Database, id: i64) -> bool needs { std.s
     !db.query_params("SELECT 1 FROM investigaciones WHERE id = ? AND estado = 'viendo vídeos'", [.Int(id)])?.is_empty()
 }
 
-/// Da la elección ya hecha, si la hay. Tras un reinicio no se vuelve a elegir.
+/// Si ya se eligió qué ver, aunque no fuera ninguno. Tras un reinicio no se vuelve a elegir.
 fn almacen_videos_elegidos(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     !db.query_params("SELECT 1 FROM pasos_de_video WHERE investigacion = ?", [.Int(id)])?.is_empty()
 }

@@ -5,7 +5,6 @@
 /// orden de lo que hay que hacer está en la base de datos: tras un reinicio se vuelve a empezar.
 namespace teselarify
 
-const LANZADOR_PASO: std.time.Duration = std.time.Duration { ns: 100_000_000 }
 /// Lo que se espera a que termine por su cuenta un agente que ya ha entregado.
 const LANZADOR_GRACIA_NS: u64 = 30_000_000_000
 const LANZADOR_INTENTOS: u64 = 2
@@ -35,11 +34,9 @@ pub fn lanzador_atender(agentes: Agentes, puerto: u16) needs { Almacen, Credenci
         let vueltas: u64 = 0
         let visto = Almacen.avisos()
         // Que termine una recogida no siempre avisa: se mira también cada segundo.
-        while !hecho && vueltas < 10 && visto == Almacen.avisos() && lanzador_pausa() { vueltas += 1 }
+        while !hecho && vueltas < 10 && visto == Almacen.avisos() && tarea_dormir(TAREA_PASO_MS) { vueltas += 1 }
     }
 }
-
-priv fn lanzador_pausa() -> bool needs { std.tasks.Tasks } { (try std.tasks.sleep(LANZADOR_PASO)).is_ok() }
 
 /// El primero de la cola que ya se puede empezar. Cierra los que ya no tienen sentido.
 priv fn lanzador_siguiente() -> Option<Lanzamiento> needs { Almacen } fails { FalloAlmacen } {
@@ -58,22 +55,21 @@ priv fn lanzador_turno(l: Lanzamiento) -> Turno needs { Almacen } fails { FalloA
     if l.entregado && l.tipo != LANZAR_PLAN { return .Cerrar { estado: "terminado", motivo: "" } }
     let .Some(i) = Almacen.investigacion(l.investigacion)? else { return .Cerrar { estado: "fallido", motivo: "La investigación ya no existe." } }
     if i.estado == "cancelada" && l.tipo != LANZAR_GUIA { return .Cerrar { estado: "cancelado", motivo: "" } }
-    let en_marcha = i.estado == "en cola" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
+    let en_marcha = estado_reuniendo(i.estado)
     if l.tipo == LANZAR_PLAN {
-        return if i.estado == "planificada" { .Ya } else { .Cerrar { estado: "fallido", motivo: "El plan ya se había iniciado." } }
+        return if i.estado == PLANIFICADA { .Ya } else { .Cerrar { estado: "fallido", motivo: "El plan ya se había iniciado." } }
     }
     if l.tipo == LANZAR_GUIA {
-        let lista = Almacen.fuentes(l.investigacion, l.fuente, 1)?.fuentes
-        if lista.is_empty() || lista[0].numero != l.fuente {
+        let .Some(f) = Almacen.fuente(l.investigacion, l.fuente)? else {
             return if en_marcha { .Esperar } else { .Cerrar { estado: "fallido", motivo: "No se pudo recoger la fuente, así que no hay de qué escribir la guía." } }
         }
-        if lista[0].tipo_texto.is_empty() { return .Cerrar { estado: "fallido", motivo: "La fuente no tiene texto. ${lista[0].sin_texto}" } }
+        if f.tipo_texto.is_empty() { return .Cerrar { estado: "fallido", motivo: "La fuente no tiene texto. ${f.sin_texto}" } }
         return if Almacen.guia_pedida(l.investigacion, l.fuente)? { .Ya } else { .Cerrar { estado: "terminado", motivo: "" } }
     }
     if Almacen.informe(l.investigacion)?.is_some() { return .Cerrar { estado: "terminado", motivo: "" } }
-    if i.estado == "planificada" { return lanzador_iniciar_plan(l.investigacion)? }
+    if i.estado == PLANIFICADA { return lanzador_iniciar_plan(l.investigacion)? }
     if en_marcha { return .Esperar }
-    if i.estado == "redactando" || i.estado == "incompleta" { return .Ya }
+    if estado_admite_informe(i.estado) { return .Ya }
     .Cerrar { estado: "fallido", motivo: "La recogida no terminó bien, así que no hay de qué escribir el informe. ${i.motivo}" }
 }
 
@@ -92,7 +88,7 @@ priv fn lanzador_vigilar(l: Lanzamiento, a: Agentes, puerto: u16) needs { Almace
     scope {
         let tarea = fork { lanzador_completo(l, a, puerto) }
         let visto: u64 = 0
-        while !tarea.is_finished() && lanzador_pausa() {
+        while !tarea.is_finished() && tarea_dormir(TAREA_PASO_MS) {
             let ahora = Almacen.avisos()
             if ahora == visto { continue }
             visto = ahora

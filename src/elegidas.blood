@@ -1,7 +1,7 @@
 /// Las cuentas y los enlaces concretos que se piden en una investigación.
 ///
-/// Para que otro canal los admita: una rama en `elegidas_canal`, `elegidas_cuenta_vale` y
-/// `elegidas_pieza`, y usar `elegidas_reunir` al buscar.
+/// Para que otro canal los admita: sus `Rasgos` y `canal_pieza`, en `canales.blood`, y usar
+/// `elegidas_cuentas`, `elegidas_enlaces` y `elegidas_por_turnos` al buscar.
 namespace teselarify
 
 @derive(std.Json)
@@ -17,39 +17,16 @@ const ENLACES_MAXIMOS: u64 = 200
 
 /// El canal de un dominio conocido.
 priv fn elegidas_canal(anfitrion: str) -> Option<str> {
-    match anfitrion {
-        "tiktok.com" => .Some("tiktok"),
-        "www.tiktok.com" => .Some("tiktok"),
-        "m.tiktok.com" => .Some("tiktok"),
-        "youtube.com" => .Some("youtube"),
-        "www.youtube.com" => .Some("youtube"),
-        "m.youtube.com" => .Some("youtube"),
-        "youtu.be" => .Some("youtube"),
-        "instagram.com" => .Some("instagram"),
-        "www.instagram.com" => .Some("instagram"),
-        _ => .None,
-    }
+    for canal in CANALES { if plan_esta(canal_rasgos(canal).dominios, anfitrion) { return .Some(canal.clone()) } }
+    .None
 }
 
 /// Si el nombre puede ser de una cuenta de ese canal. Nada si el canal no admite cuentas.
 priv fn elegidas_cuenta_vale(canal: str, nombre: str) -> Option<bool> {
-    match canal {
-        // Un guion no puede estropear la dirección, y aquí es normal.
-        "youtube" => .Some(elegidas_nombre_vale(nombre.replace("-", "_"), 30)),
-        "tiktok" => .Some(elegidas_nombre_vale(nombre, 24)),
-        "instagram" => .Some(elegidas_nombre_vale(nombre, 30)),
-        _ => .None,
-    }
-}
-
-/// La publicación a la que lleva la ruta de un enlace, ya partida por sus barras.
-priv fn elegidas_pieza(canal: str, ruta: Vec<str>) -> Option<Candidata> {
-    match canal {
-        "youtube" => youtube_pieza(ruta),
-        "tiktok" => tiktok_pieza(ruta),
-        "instagram" => instagram_pieza(ruta),
-        _ => .None,
-    }
+    let r = canal_rasgos(canal)
+    if r.cuenta_maxima == 0 { return .None }
+    // Un guion no puede estropear la dirección.
+    .Some(elegidas_nombre_vale(if r.cuenta_con_guion { nombre.replace("-", "_") } else { nombre.clone() }, r.cuenta_maxima))
 }
 
 /// Letras, números, puntos y guiones bajos, sin punto en los extremos: el nombre acaba dentro de
@@ -126,7 +103,7 @@ priv fn elegidas_leer_enlace(enlace: str) -> (str, Candidata) fails { PeticionNo
             if par.starts_with("v=") { ruta.push(par[2..par.len()].clone()); break }
         }
     }
-    let .Some(pieza) = elegidas_pieza(canal, ruta) else {
+    let .Some(pieza) = canal_pieza(canal, ruta) else {
         fail PeticionNoValida { motivo: "«$corto» no es el enlace completo de una publicación de ${canal_titulo(canal)}." }
     }
     (canal, pieza)

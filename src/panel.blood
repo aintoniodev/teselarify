@@ -4,7 +4,7 @@ namespace teselarify
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
 /// `informe` va vacío mientras no lo haya. `agente` es lo que hace, o puede hacer, Claude Code o Codex.
 pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html, agente: html.Html, con_agente: bool) -> html.Html {
-    let recogiendo = panel_en_marcha(i.estado)
+    let recogiendo = estado_reuniendo(i.estado)
     let en_marcha = recogiendo || con_agente
     let cancelable = recogiendo || i.estado == "redactando"
     let partes: Vec<html.Html> = []

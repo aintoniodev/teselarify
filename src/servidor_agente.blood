@@ -60,7 +60,7 @@ priv fn servidor_agente_informe(id: i64, cuerpo: [u8]) -> http.Response needs { 
 
 priv fn servidor_agente_pedir_informe(id: i64, cuerpo: [u8]) -> Option<str> needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
-    if !i.estudio.is_empty() || Almacen.informe(id)?.is_some() || !servidor_admite_informe(i.estado) {
+    if !i.estudio.is_empty() || Almacen.informe(id)?.is_some() || !servidor_puede_encargar_informe(i.estado) {
         fail PeticionNoValida { motivo: "Esta investigación no está esperando un informe." }
     }
     let (programa, modelo) = servidor_elegir(servidor_campos(cuerpo))?
@@ -68,8 +68,9 @@ priv fn servidor_agente_pedir_informe(id: i64, cuerpo: [u8]) -> Option<str> need
     .Some("/investigaciones/$id")
 }
 
-priv fn servidor_admite_informe(estado: str) -> bool {
-    estado == "en cola" || estado == "recogiendo" || estado == "viendo vídeos" || estado == "redactando" || estado == "incompleta"
+/// Si aún se está recogiendo, el agente espera.
+priv fn servidor_puede_encargar_informe(estado: str) -> bool {
+    estado_reuniendo(estado) || estado_admite_informe(estado)
 }
 
 /// Pide la guía de una fuente, o la de un estudio que todavía se está leyendo.
@@ -82,7 +83,7 @@ priv fn servidor_agente_guia(id: i64, numero: i64, cuerpo: [u8]) -> http.Respons
 
 priv fn servidor_agente_pedir_guia(id: i64, numero: i64, cuerpo: [u8]) -> Option<str> needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
-    let f = servidor_fuente_suelta(id, numero)?
+    let f = Almacen.fuente(id, numero)?
     if f.is_none() && (i.estudio.is_empty() || numero != 1) { return .None }
     if f is .Some(fuente) {
         if fuente.tipo_texto.is_empty() { fail PeticionNoValida { motivo: "No se puede hacer una guía: la fuente no tiene texto." } }
@@ -119,8 +120,8 @@ priv fn servidor_agente_cancelar(id: i64) -> http.Response needs { Almacen } {
 priv fn servidor_agente_de_informe(i: DetalleInvestigacion, hay: bool) -> (html.Html, bool) needs { Almacen } fails { FalloAlmacen } {
     let l = Almacen.lanzamiento(i.id, 0)?
     let activo = if l is .Some(suyo) { suyo.activo() } else { false }
-    let recogiendo = i.estado != "redactando" && i.estado != "incompleta"
-    let ruta = if hay || !servidor_admite_informe(i.estado) { "" } else { "/investigaciones/${i.id}/agente" }
+    let recogiendo = !estado_admite_informe(i.estado)
+    let ruta = if hay || !servidor_puede_encargar_informe(i.estado) { "" } else { "/investigaciones/${i.id}/agente" }
     let que = if recogiendo { "Redactar el informe al terminar" } else { "Redactar el informe" }
     (panel_agente(l, servidor_eleccion()?, ruta, que, !recogiendo), activo)
 }

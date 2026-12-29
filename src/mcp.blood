@@ -37,7 +37,7 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
             mcp_de_lectura_con("explorar_fuentes", MCP_EXPLORAR_DESCRIPCION, MCP_EXPLORAR)?,
             mcp_de_lectura("listar_investigaciones", "Lista todas las investigaciones guardadas, de la más reciente a la más antigua, con su tema y su estado. En las que son el estudio de una sola fuente, «estudio» lleva su dirección."),
             mcp_de_lectura("consultar_cuota", "Dice cuánta cuota gratuita queda hoy de Gemini y de OpenAlex, o que no se conoce."),
-            mcp_de_lectura("comprobar_programas", "Dice qué programas externos puede usar Teselarify (yt-dlp, curl, chromium, claude y codex), con su versión o el motivo por el que no están disponibles."),
+            mcp_de_lectura("comprobar_programas", "Dice qué programas externos puede usar Teselarify (yt-dlp, curl, chromium, claude, codex y, opcional, bwrap), con su versión o el motivo por el que no están disponibles."),
             mcp_de_lectura_con("obtener_guia", MCP_OBTENER_GUIA_DESCRIPCION, MCP_OBTENER_GUIA)?,
             mcp_herramienta_entregar_guia()?,
             mcp_herramienta_estudiar()?,
@@ -97,9 +97,14 @@ priv fn mcp_no_esperar(id: i64) -> DetalleInvestigacion needs { Almacen } fails 
     mcp_consultar(id)?
 }
 
+fn mcp_fuente(id: i64, numero: i64) -> Fuente needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let _ = mcp_consultar(id)?
+    let .Some(f) = Almacen.fuente(id, numero)? else { fail ErrorDeUso { motivo: "La investigación $id no tiene la fuente $numero." } }
+    f
+}
+
 priv fn mcp_leer_fuente(a: ArgumentosLeerFuente) -> ParteDeFuente needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
-    let lista = Almacen.fuentes(a.id, a.numero, 1)?.fuentes
-    if lista.is_empty() || lista[0].numero != a.numero { fail ErrorDeUso { motivo: "La investigación ${a.id} no tiene la fuente ${a.numero}." } }
+    let .Some(fuente) = Almacen.fuente(a.id, a.numero)? else { fail ErrorDeUso { motivo: "La investigación ${a.id} no tiene la fuente ${a.numero}." } }
     let todos = Almacen.texto_de_fuente(a.id, a.numero)?
     let tramos: Vec<Tramo> = []
     let bytes: u64 = 0
@@ -111,7 +116,7 @@ priv fn mcp_leer_fuente(a: ArgumentosLeerFuente) -> ParteDeFuente needs { Almace
     }
     ParteDeFuente {
         aviso: AVISO_DE_TERCEROS.clone(),
-        fuente: lista[0].clone(),
+        fuente,
         tramos,
         total: todos.len(),
         siguiente: if i < todos.len() { .Some(i) } else { .None },
@@ -173,18 +178,20 @@ priv fn mcp_usar(llamada: mcp.Tool.Call, base: str) -> mcp.Tool.Result needs { A
 priv struct MetodoMcp { method: str = "" }
 
 /// Contesta a un mensaje JSON-RPC. `version` es la que declara la cabecera MCP-Protocol-Version, y
-/// `base` es la dirección del panel, como http://127.0.0.1:7373.
-pub fn mcp_contestar(mensaje: [u8], version: mcp.Version, base: str) -> RespuestaMcp needs { Almacen, Programas, std.tasks.Tasks } fails { mcp.Error } {
+/// `base` es la dirección del panel, como http://127.0.0.1:7373. Con `encargo`, una credencial y lo
+/// que permite, solo están las herramientas y los límites de ese encargo.
+pub fn mcp_contestar(mensaje: [u8], version: mcp.Version, base: str, encargo: Option<(str, Permiso)>) -> RespuestaMcp needs { Almacen, Credenciales, Programas, std.tasks.Tasks } fails { mcp.Error } {
     let configuracion = mcp.Session.Config.new("teselarify", "0.1.0")
     configuracion.max_message_bytes = MCP_MENSAJE_MAXIMO
-    configuracion.instructions = .Some(MCP_INSTRUCCIONES.clone())
-    let sesion = mcp.Session.new(move configuracion, mcp_catalogo()?)?
+    if encargo.is_none() { configuracion.instructions = .Some(MCP_INSTRUCCIONES.clone()) }
+    let catalogo = if encargo is .Some((_, p)) { mcp_encargo_catalogo(p.tipo)? } else { mcp_catalogo()? }
+    let sesion = mcp.Session.new(move configuracion, move catalogo)?
     if !mcp_es_initialize(mensaje) { mcp_dar_por_iniciada(mut sesion, version) }
 
     if sesion.feed(mensaje) is .Some(evento) {
         match move evento {
             .CallTool(llamada) => {
-                let resultado = mcp_usar(llamada, base)?
+                let resultado = if encargo is .Some((clave, p)) { mcp_encargo_usar(llamada, clave, p)? } else { mcp_usar(llamada, base)? }
                 let _ = sesion.reply_tool(llamada.id, move resultado)
             }
             _ => ()

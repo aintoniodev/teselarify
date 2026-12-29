@@ -59,29 +59,6 @@ priv fn mcp_encargo_catalogo(tipo: str) -> mcp.Catalog fails { mcp.Error } {
 @derive(std.Json)
 priv struct ArgumentosDeEncargo { id: Option<i64> = .None, numero: Option<i64> = .None }
 
-/// Como `mcp_contestar`, con las herramientas y los límites de un encargo.
-pub fn mcp_encargo_contestar(mensaje: [u8], version: mcp.Version, clave: str, p: Permiso) -> RespuestaMcp needs { Almacen, Credenciales, Programas, std.tasks.Tasks } fails { mcp.Error } {
-    let configuracion = mcp.Session.Config.new("teselarify", "0.1.0")
-    configuracion.max_message_bytes = MCP_MENSAJE_MAXIMO
-    let sesion = mcp.Session.new(move configuracion, mcp_encargo_catalogo(p.tipo)?)?
-    if !mcp_es_initialize(mensaje) { mcp_dar_por_iniciada(mut sesion, version) }
-    if sesion.feed(mensaje) is .Some(evento) {
-        match move evento {
-            .CallTool(llamada) => {
-                let resultado = mcp_encargo_usar(llamada, clave, p)?
-                // El contenido ya lleva los mismos datos como texto.
-                resultado.structured = .None
-                let _ = sesion.reply_tool(llamada.id, move resultado)
-            }
-            _ => ()
-        }
-    }
-    for salida in sesion.take_outbound() {
-        return .Mensaje(std.text.from_utf8_slice(salida.bytes.view_of()) ?? "")
-    }
-    .SinRespuesta
-}
-
 priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.Tool.Result needs { Almacen, Credenciales, Programas, std.tasks.Tasks } fails { mcp.Error } {
     if !plan_esta(mcp_encargo_herramientas(p.tipo), llamada.name) { return mcp.Tool.Result.error("Esa herramienta no forma parte de este encargo.") }
     if !(Almacen.sigue_lanzado(p.lanzamiento) ?? false) { return mcp.Tool.Result.error("El encargo se ha cancelado. Termina ya.") }
@@ -121,6 +98,8 @@ priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.
             Credenciales.entregar(clave)
         }
     }
+    // El contenido ya lleva los mismos datos como texto.
+    resultado.structured = .None
     resultado
 }
 

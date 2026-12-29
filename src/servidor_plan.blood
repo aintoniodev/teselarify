@@ -4,7 +4,7 @@ namespace teselarify
 /// Un plan que aún no se ha iniciado se ve en su formulario.
 priv fn servidor_investigacion_o_plan(id: i64, senalado: Option<Senalado>) -> http.Response needs { Almacen } {
     if (try Almacen.plan(id)) is .Ok(.Some(g)) {
-        if g.estado == "planificada" { return http.Response.empty(303).with_header("Location", "/planes/$id") }
+        if g.estado == PLANIFICADA { return http.Response.empty(303).with_header("Location", "/planes/$id") }
     }
     servidor_pagina(try servidor_investigacion(id, senalado))
 }
@@ -20,7 +20,7 @@ priv fn servidor_plan_nuevo(req: http.Request) -> http.Response needs { Almacen 
 priv fn servidor_plan(id: i64) -> http.Response needs { Almacen } {
     let guardado = try Almacen.plan(id)
     if guardado is .Ok(.Some(g)) {
-        if g.estado != "planificada" { return http.Response.empty(303).with_header("Location", "/investigaciones/$id") }
+        if g.estado != PLANIFICADA { return http.Response.empty(303).with_header("Location", "/investigaciones/$id") }
         let l = Almacen.lanzamiento(id, 0) ?? .None
         if l is .Some(suyo) && suyo.activo() { return http.Response.html(200, panel_plan_en_preparacion(g, suyo)) }
         return match try estimacion_de(g.tema, g.peticion) {

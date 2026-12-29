@@ -49,7 +49,7 @@ priv struct InstagramAutor { username: Option<str> = .None }
 // --- Buscar ---
 
 /// Primero los enlaces, luego las cuentas y después el tema.
-pub fn instagram_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+pub fn instagram_buscar(e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     let cuentas = elegidas_cuentas(e.peticion, "instagram")
     let lista = elegidas_enlaces(e.peticion, "instagram")
     let elegidas = !cuentas.is_empty() || !lista.is_empty()
@@ -91,7 +91,7 @@ priv fn instagram_tema_fallido(busqueda: str, n: u64, motivo: str) -> Candidata 
 }
 
 /// Las publicaciones que enseña la página para incrustar una cuenta.
-priv fn instagram_listar(cuenta: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+priv fn instagram_listar(cuenta: str, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     let pagina = descargar("https://www.instagram.com/$cuenta/embed/", e)?.pagina("Instagram")?
     let contexto = instagram_contexto(pagina, "La cuenta no existe o no es pública.")?
     let .Some(medios) = (contexto.context ?? InstagramCuenta {}).graphql_media else {
@@ -111,7 +111,7 @@ priv fn instagram_listar(cuenta: str, e: Encargo) -> Vec<Candidata> needs { Prog
 }
 
 /// Abre la página pública de un tema. Desactivado si no hay Chromium.
-priv fn instagram_buscar_tema(busqueda: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+priv fn instagram_buscar_tema(busqueda: str, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     descarga_pausa(e)?
     let resultado = try instagram_abrir(instagram_direccion_tema(busqueda), e)
     // Con las cookies que haya dejado Instagram: no se conservan entre una visita y otra.
@@ -140,7 +140,7 @@ priv fn instagram_buscar_tema(busqueda: str, e: Encargo) -> Vec<Candidata> needs
     fail .Fallo { motivo: "Instagram no enseñó ningún reel de este tema." }
 }
 
-priv fn instagram_abrir(direccion: str, e: Encargo) -> std.bytes.Bytes needs { Programas } fails { FalloCanal } {
+priv fn instagram_abrir(direccion: str, e: PedidoDeCanal) -> std.bytes.Bytes needs { Programas } fails { FalloCanal } {
     let orden = Orden {
         programa: "chromium",
         argumentos: [
@@ -168,7 +168,7 @@ priv fn instagram_abrir(direccion: str, e: Encargo) -> std.bytes.Bytes needs { P
 
 /// Si se cortó Chromium, sus procesos pueden tardar un instante en soltar los archivos. Lo que
 /// quede lo borra `recogida.blood` antes de la siguiente llamada.
-priv fn instagram_borrar_perfil(e: Encargo) needs { std.sys.Fs, std.tasks.Tasks } {
+priv fn instagram_borrar_perfil(e: PedidoDeCanal) needs { std.sys.Fs, std.tasks.Tasks } {
     for nombre in ["navegador", "casa"] {
         let ruta = std.path.join(e.carpeta, nombre)
         for _ in 0..10 {
@@ -184,7 +184,7 @@ priv fn instagram_direccion_tema(tema: str) -> str {
     let palabras = ""
     let pendiente = false
     for c in tema.chars() {
-        let letra = instagram_letra(c)
+        let letra = texto_letra_de_direccion(c)
         if letra.is_empty() {
             pendiente = !palabras.is_empty()
             continue
@@ -199,19 +199,6 @@ priv fn instagram_direccion_tema(tema: str) -> str {
     std.enc.push_percent(mut direccion, palabras, .Component)
     direccion.push("/")
     direccion
-}
-
-/// Una letra o cifra para la dirección, o nada si separa palabras.
-priv fn instagram_letra(c: u32) -> str {
-    for (con_marca, sin_marca) in [("áàäâãÁÀÄÂÃ", "a"), ("éèëêÉÈËÊ", "e"), ("íìïîÍÌÏÎ", "i"), ("óòöôõÓÒÖÔÕ", "o"), ("úùüûÚÙÜÛ", "u"), ("ñÑ", "n"), ("çÇ", "c")] {
-        for m in con_marca.chars() {
-            if m == c { return sin_marca.clone() }
-        }
-    }
-    let texto = std.text.from_scalar(c)
-    if c < 128 { return if std.text.is_ascii_alnum(c.to_u8()) { std.text.ascii_lower_str(texto) } else { "" } }
-    // Signos como ¿, ¡, «, — y las comillas tipográficas.
-    if c < 192 || (c >= 0x2000 && c < 0x2070) || (c >= 0x3000 && c < 0x3003) { "" } else { texto }
 }
 
 // --- Códigos ---
@@ -231,7 +218,7 @@ priv fn instagram_fecha(clave: str) -> Option<i64> {
     .Some(((n >> 23) + 1_314_220_021_721) / 1000)
 }
 
-priv fn instagram_interesa(clave: str, e: Encargo) -> bool {
+priv fn instagram_interesa(clave: str, e: PedidoDeCanal) -> bool {
     let .Some(fecha) = instagram_fecha(clave) else { return false }
     if e.desde is .Some(limite) { fecha >= limite } else { true }
 }
@@ -249,7 +236,7 @@ pub fn instagram_pieza(ruta: Vec<str>) -> Option<Candidata> {
 
 // --- Leer una publicación ---
 
-pub fn instagram_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+pub fn instagram_leer(c: Candidata, e: PedidoDeCanal) -> Lectura needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     elegidas_comprobar(c)?
     let pagina = descargar("${c.enlace}embed/captioned/", e)?.pagina("Instagram")?
     let contexto = instagram_contexto(pagina, "La publicación está borrada o no es pública.")?
@@ -274,7 +261,7 @@ pub fn instagram_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, st
             texto: if tramos.is_empty() {
                 .Falta { motivo: if es_video { "La publicación no tiene descripción, y los reels no se transcriben todavía." } else { "La publicación no tiene descripción." } }
             } else {
-                .Hay { tipo: if es_video { "descripción, sin transcripción" } else { "descripción" }, idioma: "sin indicar", tramos }
+                .Hay { tipo: if es_video { TEXTO_DESCRIPCION_DE_VIDEO } else { "descripción" }, idioma: "sin indicar", tramos }
             },
             enlaces: .Some(enlaces_de(descripcion)),
         },

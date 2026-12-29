@@ -32,7 +32,7 @@ pub struct Peticion {
     pub interaccion_minima: i64 = 0
     /// Cuántos vídeos ve Gemini, de 0 a `VIDEOS_MAXIMOS`. Vacío, se decide solo.
     pub videos: Option<i64> = .None
-    /// Qué hacer si se acaba la cuota diaria de Gemini: «esperar» o «terminar».
+    /// Una de `CUOTA_AGOTADA`: qué hacer si se acaba la cuota diaria de Gemini.
     pub cuota_agotada: str = "terminar"
     /// La dirección que se estudia, ya normalizada. Vacía en una investigación. Ver `estudio.blood`.
     pub estudio: str = ""
@@ -42,14 +42,9 @@ pub struct PeticionNoValida {
     pub motivo: str
 }
 
-const ANTIGUEDADES: [(str, i64); 6] = [("24h", 1), ("7d", 7), ("30d", 30), ("90d", 90), ("365d", 365), ("todo", 0)]
-
 /// Días que abarca la antigüedad. Con 0 no hay límite.
 pub fn Peticion.dias(p: Peticion) -> i64 {
-    for (nombre, dias) in ANTIGUEDADES {
-        if nombre == p.antiguedad { return dias }
-    }
-    0
+    if opcion_de(ANTIGUEDADES[..], p.antiguedad) is .Some((_, dias)) { dias } else { 0 }
 }
 
 const FUENTES_MINIMAS: i64 = 10
@@ -63,13 +58,11 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
     if limpio.is_empty() { fail PeticionNoValida { motivo: "Falta el tema." } }
     if limpio.len() > TEMA_MAXIMO { fail PeticionNoValida { motivo: "El tema es demasiado largo: caben $TEMA_MAXIMO bytes." } }
     if p.objetivo.len() > OBJETIVO_MAXIMO { fail PeticionNoValida { motivo: "El objetivo es demasiado largo: caben $OBJETIVO_MAXIMO bytes." } }
-    let conocida = false
-    for (nombre, _) in ANTIGUEDADES { conocida = conocida || nombre == p.antiguedad }
-    if !conocida { fail PeticionNoValida { motivo: "antiguedad tiene que ser 24h, 7d, 30d, 90d, 365d o todo." } }
+    opcion_validar(ANTIGUEDADES[..], "antiguedad", p.antiguedad)?
     if !peticion_idioma_valido(p.idioma) { fail PeticionNoValida { motivo: "idioma tiene que ser un código, como es, en o pt-BR." } }
     let videos = p.videos ?? 0
     if videos < 0 || videos > VIDEOS_MAXIMOS { fail PeticionNoValida { motivo: "videos tiene que estar entre 0 y $VIDEOS_MAXIMOS." } }
-    if !(p.cuota_agotada == "esperar" || p.cuota_agotada == "terminar") { fail PeticionNoValida { motivo: "cuota_agotada tiene que ser esperar o terminar." } }
+    opcion_validar(CUOTA_AGOTADA[..], "cuota_agotada", p.cuota_agotada)?
     for i in 0..p.canales.len() {
         if !canal_existe(p.canales[i]) { fail PeticionNoValida { motivo: "No existe el canal «${p.canales[i]}»." } }
         for j in 0..i {

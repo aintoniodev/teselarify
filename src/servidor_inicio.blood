@@ -1,0 +1,33 @@
+/// Las rutas del inicio y de la lista de todo lo guardado.
+namespace teselarify
+
+const RUTA_LISTA: u32 = 171
+const LISTA_POR_PAGINA: u64 = 50
+
+pub fn servidor_inicio(req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    .Some(panel_inicio(inicio_leer()?, req.header("Host") ?? ""))
+}
+
+/// Solo las que llevan en el tema todas las palabras buscadas.
+pub fn servidor_lista(req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let texto = servidor_consulta(req, "texto")
+    let buscadas: Vec<str> = []
+    for trozo in std.text.split_whitespace(texto) {
+        let palabra = palabras_de(trozo).plano
+        if !palabra.is_empty() { buscadas.push(palabra) }
+    }
+    let todas = Almacen.panorama()?.filas
+    let elegidas: Vec<FilaDePanorama> = []
+    for f in todas {
+        let donde = palabras_de(f.tema).plano
+        let esta = true
+        for b in buscadas { esta = esta && donde.contains(b) }
+        if esta { elegidas.push(f.clone()) }
+    }
+    let paginas = std.num.max((elegidas.len() + LISTA_POR_PAGINA - 1) / LISTA_POR_PAGINA, 1)
+    let pedida = std.num.parse_i64(servidor_consulta(req, "pagina")) ?? 1
+    let pagina = std.num.min(std.num.max(pedida, 1).to_u64(), paginas)
+    let trozo: Vec<FilaDePanorama> = []
+    for n in (pagina - 1) * LISTA_POR_PAGINA..std.num.min(pagina * LISTA_POR_PAGINA, elegidas.len()) { trozo.push(elegidas[n].clone()) }
+    .Some(panel_lista(texto, todas.len(), elegidas.len(), trozo, pagina, paginas))
+}

@@ -5,16 +5,10 @@ const RUTA_GUIA: u32 = 41
 const RUTA_PEDIR_GUIA: u32 = 42
 const RUTA_REHACER_GUIA: u32 = 43
 
-priv fn servidor_fuente_suelta(id: i64, numero: i64) -> Option<Fuente> needs { Almacen } fails { FalloAlmacen } {
-    let lista = Almacen.fuentes(id, numero, 1)?.fuentes
-    if lista.is_empty() || lista[0].numero != numero { return .None }
-    .Some(lista[0].clone())
-}
-
 /// `anfitrion` ya se ha comprobado al aceptar la petición.
 priv fn servidor_guia(id: i64, numero: i64, anfitrion: str, s: Option<Senalado>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
-    let .Some(f) = servidor_fuente_suelta(id, numero)? else { return .None }
+    let .Some(f) = Almacen.fuente(id, numero)? else { return .None }
     let pedida = Almacen.guia_pedida(id, numero)?
     let (agente, con_agente) = servidor_agente_de_guia(id, numero, pedida, true)?
     .Some(panel_guia(id, f, i.idioma, Almacen.guia(id, numero)?, pedida, anfitrion, agente, con_agente, s))
@@ -23,7 +17,7 @@ priv fn servidor_guia(id: i64, numero: i64, anfitrion: str, s: Option<Senalado>)
 /// Deja la guía pedida y vuelve a su página, donde se elige qué agente la escribe.
 priv fn servidor_pedir_guia(id: i64, numero: i64, rehacer: bool) -> http.Response needs { Almacen } {
     let existe = try {
-        let f = servidor_fuente_suelta(id, numero)?
+        let f = Almacen.fuente(id, numero)?
         // Sin texto no se pide: la página explica por qué.
         if f is .Some(fuente) && !fuente.tipo_texto.is_empty() { Almacen.pedir_guia(id, numero, rehacer)? }
         f.is_some()

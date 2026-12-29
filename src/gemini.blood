@@ -15,7 +15,7 @@ const GEMINI_SALIDA_MAXIMA: u64 = 8 * 1024 * 1024
 const GEMINI_NOTAS_MAXIMAS: u64 = 60
 const GEMINI_NOTA_MAXIMA: u64 = 600
 
-pub struct GeminiEncargo {
+pub struct GeminiPedido {
     pub modelo: str
     pub clave: str
     /// El enlace de YouTube.
@@ -58,7 +58,7 @@ pub enum FalloGemini {
     Fallo { motivo: str, pasajero: bool, contado: bool }
 }
 
-pub fn gemini_ver(g: GeminiEncargo) -> GeminiVisto needs { Programas, std.sys.Fs } fails { FalloGemini } {
+pub fn gemini_ver(g: GeminiPedido) -> GeminiVisto needs { Programas, std.sys.Fs } fails { FalloGemini } {
     try {
         std.sys.Fs.write_atomic(std.path.join(g.carpeta, "peticion.json"), std.bytes.of_str(gemini_peticion(g)))?
     } catch {
@@ -137,7 +137,7 @@ priv struct GeminiParteTexto {
     text: str
 }
 
-priv fn gemini_peticion(g: GeminiEncargo) -> str {
+priv fn gemini_peticion(g: GeminiPedido) -> str {
     let objetivo = if g.objetivo.is_empty() { "" } else { " Objetivo de la investigación: ${texto_en_una_linea(g.objetivo)}." }
     let texto = "Tema de la investigación: ${g.tema}.$objetivo\n\nAnota lo que se VE en el vídeo y ayuda con el tema: gráficas y sus cifras, tablas, pantallas de programas, textos, demostraciones, comparaciones y resultados. No repitas lo que solo se dice de viva voz ni describas a quien habla.\n\nCada nota lleva el momento exacto en que se ve, como MM:SS, y una o dos frases concretas que se entiendan sin ver el vídeo. Copia entre comillas, tal como estén, los textos y las cifras importantes que se lean en pantalla. Como mucho 40 notas, de las más útiles. Si no se ve nada útil, da la lista vacía.\n\nEscribe las notas en el idioma «${g.idioma}»."
     std.json.encode(GeminiPeticion {
@@ -235,7 +235,7 @@ priv struct GeminiNotas { notas: Vec<GeminiNota> }
 @derive(std.Json)
 priv struct GeminiNota { inicio: str, nota: str }
 
-priv fn gemini_leer(cuerpo: str, g: GeminiEncargo) -> GeminiVisto fails { FalloGemini } {
+priv fn gemini_leer(cuerpo: str, g: GeminiPedido) -> GeminiVisto fails { FalloGemini } {
     let .Ok(r) = try std.json.decode<GeminiRespuesta>(cuerpo) else {
         fail .Fallo { motivo: "La respuesta de Gemini llegó cortada o con un formato que no se entiende.", pasajero: false, contado: true }
     }

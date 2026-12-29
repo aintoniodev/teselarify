@@ -308,7 +308,7 @@ priv fn exportar_reparto(i: DetalleInvestigacion, plan: Option<PlanGuardado>) ->
 
 priv fn exportar_pedido(i: DetalleInvestigacion, g: PlanGuardado) -> Bloque {
     let p = g.peticion
-    let filtros: Vec<str> = ["hasta ${p.max_fuentes} fuentes", "antigüedad: ${exportar_opcion(OPCIONES_DE_ANTIGUEDAD[..], p.antiguedad)}", "orden: ${exportar_opcion(OPCIONES_DE_ORDEN[..], p.orden)}"]
+    let filtros: Vec<str> = ["hasta ${p.max_fuentes} fuentes", "antigüedad: ${exportar_opcion(ANTIGUEDADES[..], p.antiguedad)}", "orden: ${exportar_opcion(ORDENES[..], p.orden)}"]
     if !p.idioma_fuentes.is_empty() { filtros.push("idioma de las fuentes: ${p.idioma_fuentes}") }
     if p.interaccion_minima > 0 { filtros.push("interacción mínima: ${p.interaccion_minima}") }
     if !p.excluidos.is_empty() { filtros.push("sin ${exportar_entre_comillas(p.excluidos)}") }
@@ -317,8 +317,7 @@ priv fn exportar_pedido(i: DetalleInvestigacion, g: PlanGuardado) -> Bloque {
     for c in i.canales {
         if c.estado == "desactivado" { continue }
         let partes: Vec<str> = []
-        // TikTok no se puede buscar por tema.
-        if c.canal != "tiktok" { partes.push(exportar_entre_comillas(plan_busquedas(p, c.canal, g.tema))) }
+        if canal_se_busca(c.canal) { partes.push(exportar_entre_comillas(plan_busquedas(p, c.canal, g.tema))) }
         let cuentas: Vec<str> = []
         for x in p.cuentas {
             if x.canal == c.canal { cuentas.push(x.cuenta.clone()) }
@@ -341,11 +340,8 @@ priv fn exportar_entre_comillas(textos: Vec<str>) -> str {
 }
 
 /// Cómo llama el panel a ese valor.
-priv fn exportar_opcion(opciones: [(str, str)], valor: str) -> str {
-    for (clave, nombre) in opciones {
-        if clave == valor { return std.text.ascii_lower_str(nombre) }
-    }
-    valor.clone()
+priv fn exportar_opcion(opciones: [(str, str, i64)], valor: str) -> str {
+    if opcion_de(opciones, valor) is .Some((titulo, _)) { std.text.ascii_lower_str(titulo) } else { valor.clone() }
 }
 
 priv fn exportar_guia(g: Guia) -> Vec<Seccion> {
@@ -541,7 +537,7 @@ pub fn exportar_nombre(tema: str, extension: str) -> str {
     let nombre = "teselarify"
     let separar = true
     for c in tema.chars() {
-        let letra = instagram_letra(c)
+        let letra = texto_letra_de_direccion(c)
         if letra.is_empty() || !std.text.is_ascii(letra) { separar = true; continue }
         if nombre.len() > 70 { break }
         if separar { nombre.push("-") }

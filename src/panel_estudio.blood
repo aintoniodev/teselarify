@@ -22,7 +22,7 @@ pub fn panel_estudio_rechazado(motivo: str, url: str) -> html.Html {
 
 /// `hay` es si la guía está escrita, y `pedida`, si alguien la tiene que escribir.
 pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, pedida: bool, agente: html.Html) -> html.Html {
-    let en_marcha = estudio_en_marcha(i.estado)
+    let en_marcha = !estado_final(i.estado)
     let notas = estudio_notas(i)
     let estado = if en_marcha && fuentes.is_empty() { "Leyendo la fuente" }
         else if en_marcha { "Viendo el vídeo" }

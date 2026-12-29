@@ -100,13 +100,11 @@ priv struct ListaDeGuiasPedidas {
 
 /// Una fuente que existe y tiene texto. Sin él no hay guía posible.
 priv fn mcp_fuente_con_texto(id: i64, numero: i64) -> Fuente needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
-    let _ = mcp_consultar(id)?
-    let lista = Almacen.fuentes(id, numero, 1)?.fuentes
-    if lista.is_empty() || lista[0].numero != numero { fail ErrorDeUso { motivo: "La investigación $id no tiene la fuente $numero." } }
-    if lista[0].tipo_texto.is_empty() {
-        fail ErrorDeUso { motivo: "No se puede hacer una guía de la fuente $numero: no tiene texto. ${lista[0].sin_texto}" }
+    let f = mcp_fuente(id, numero)?
+    if f.tipo_texto.is_empty() {
+        fail ErrorDeUso { motivo: "No se puede hacer una guía de la fuente $numero: no tiene texto. ${f.sin_texto}" }
     }
-    lista[0].clone()
+    f
 }
 
 priv fn mcp_obtener_guia(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {

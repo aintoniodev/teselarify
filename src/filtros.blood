@@ -21,12 +21,13 @@ pub struct Revisable {
 pub fn filtros_motivo(p: Peticion, r: Revisable) -> Option<str> {
     if filtros_excluido(p, [r.titulo.clone(), r.autor.clone(), r.texto.clone()]) is .Some(motivo) { return .Some(motivo) }
     let pedido = idioma_corto(p.idioma_fuentes)
-    if !pedido.is_empty() && r.canal != "instagram" {
+    let rasgos = canal_rasgos(r.canal)
+    if !pedido.is_empty() && !(rasgos.idioma is .Nunca) {
         let suyo = idioma_corto(r.idioma)
-        if suyo.is_empty() && r.canal != "tiktok" { return .Some("No se sabe en qué idioma está.") }
+        if suyo.is_empty() && rasgos.idioma is .Siempre { return .Some("No se sabe en qué idioma está.") }
         if !suyo.is_empty() && suyo != pedido { return .Some("Está en otro idioma ($suyo).") }
     }
-    if p.interaccion_minima > 0 && r.canal != "papers" {
+    if p.interaccion_minima > 0 && rasgos.con_interaccion {
         if r.me_gusta is .None && r.comentarios is .None { return .Some("No se sabe cuánta interacción tiene.") }
         if (r.me_gusta ?? 0) + (r.comentarios ?? 0) < p.interaccion_minima { return .Some("Tiene menos interacción que la mínima.") }
     }
@@ -58,28 +59,16 @@ pub fn filtros_excluido(p: Peticion, textos: Vec<str>) -> Option<str> {
 }
 
 /// Las palabras entre espacios, también delante y detrás: así se buscan enteras.
-priv fn filtros_palabras(texto: str) -> str { " ${std.text.join(papers_palabras(papers_sin_acentos(texto)), " ")} " }
+priv fn filtros_palabras(texto: str) -> str { " ${std.text.join(texto_palabras(texto_sin_acentos(texto)), " ")} " }
 
 /// Lo que ese canal no puede cumplir de lo pedido.
 pub fn filtros_avisos(p: Peticion, canal: str) -> Vec<str> {
     let avisos: Vec<str> = []
-    if p.orden == "interaccion" {
-        match canal {
-            "papers" => avisos.push("ordena por citas recibidas, y arXiv no las da: los suyos van detrás."),
-            "tiktok" => avisos.push("ordena por vistas, lo único que enseña la lista de una cuenta."),
-            "instagram" => avisos.push("la búsqueda por tema no dice la interacción: solo se ordenan las cuentas, y los reels del tema van detrás."),
-            _ => (),
-        }
-    }
-    if p.interaccion_minima > 0 && canal == "papers" { avisos.push("la interacción mínima no se aplica, porque un paper no tiene «me gusta» ni comentarios.") }
-    if !p.idioma_fuentes.is_empty() {
-        match canal {
-            "instagram" => avisos.push("el filtro de idioma no se aplica, porque Instagram no lo dice."),
-            "tiktok" => avisos.push("el idioma solo se comprueba en los vídeos con subtítulos; los demás entran sin saberlo."),
-            "papers" => if idioma_corto(p.idioma_fuentes) != "en" { avisos.push("en arXiv no se busca, porque sus resúmenes están en inglés.") },
-            _ => (),
-        }
-    }
+    let r = canal_rasgos(canal)
+    if p.orden == "interaccion" { avisos.push(r.aviso_orden.clone()) }
+    if p.interaccion_minima > 0 { avisos.push(r.aviso_minima.clone()) }
+    if !p.idioma_fuentes.is_empty() && idioma_corto(p.idioma_fuentes) != r.idioma_propio { avisos.push(r.aviso_idioma.clone()) }
+    avisos.retain({ a => !a.is_empty() })
     avisos
 }
 

@@ -38,7 +38,7 @@ priv fn mcp_estudiar(a: ArgumentosEstudiar) -> EstudioDeUrl needs { Almacen } fa
 
     let fuentes = Almacen.fuentes(i.id, 1, 1)?.fuentes
     if fuentes.is_empty() {
-        if estudio_en_marcha(i.estado) {
+        if !estado_final(i.estado) {
             e.estado = "en marcha"
             avisos.push("Se está leyendo, y suele tardar menos de un minuto. Vuelve a llamar a estudiar_url con la misma dirección y sin `rehacer`.")
         } else {

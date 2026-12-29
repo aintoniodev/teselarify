@@ -67,8 +67,7 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call, lanzamiento: i64) -> mcp.To
     if !i.estudio.is_empty() { fail ErrorDeUso { motivo: "La investigación $id es el estudio de una sola fuente y no lleva informe. Entrega su guía con entregar_guia." } }
     let estado = i.estado.clone()
     if Almacen.informe(id)?.is_some() { fail ErrorDeUso { motivo: "La investigación $id ya tiene informe. Puedes leerlo con leer_informe." } }
-    match estado {
-        "redactando" | "incompleta" => (),
+    if !estado_admite_informe(estado) { match estado {
         "planificada" => fail ErrorDeUso { motivo: "La investigación $id solo está planificada. Iníciala con iniciar_investigacion." },
         "en cola" | "recogiendo" => fail ErrorDeUso { motivo: "La investigación $id todavía está recogiendo fuentes. Espera a que esté en «redactando»." },
         "viendo vídeos" => if videos_esperando(i) {
@@ -77,7 +76,7 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call, lanzamiento: i64) -> mcp.To
             fail ErrorDeUso { motivo: "La investigación $id todavía está viendo vídeos. Espera a que esté en «redactando»." }
         },
         _ => fail ErrorDeUso { motivo: "La investigación $id está $estado y ya no admite informe." },
-    }
+    } }
     let i = llamada.decode<Informe>()?
     let entregado = llamada.decode<std.json.Value>()?
     let errores = informe_revisar_secciones(entregado)

@@ -1,0 +1,20 @@
+/// Lo que comparten las tareas de fondo: recoger, ver vídeos e iniciar agentes.
+namespace teselarify
+
+/// Cada cuánto miran si hay algo nuevo o si se ha cancelado lo que hacen.
+const TAREA_PASO_MS: i64 = 100
+
+/// Espera. Da `false` si se ha cancelado la tarea.
+fn tarea_dormir(ms: i64) -> bool needs { std.tasks.Tasks } {
+    (try std.tasks.sleep(std.time.Duration { ns: ms * 1_000_000 })).is_ok()
+}
+
+/// Deja vacía una carpeta de archivos de paso.
+fn tarea_vaciar_carpeta(carpeta: str) needs { std.sys.Fs } fails { FalloAlmacen } {
+    try {
+        if std.sys.Fs.exists(carpeta)? { std.sys.Fs.remove_tree(carpeta)? }
+        std.sys.Fs.make_dir_all(carpeta)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede usar la carpeta de paso ($kind)" }
+    }
+}

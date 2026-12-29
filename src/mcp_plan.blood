@@ -18,20 +18,20 @@ const MCP_PLAN: str = r#"{"type":"object","properties":{
 "id":{"type":"integer","description":"Número de un plan guardado y sin iniciar. Sin él, se crea una investigación y hace falta «tema»."},
 "tema":{"type":"string","description":"Qué se quiere investigar. Es la búsqueda de los canales que no tengan las suyas."},
 "objetivo":{"type":"string","description":"Para qué se investiga."},
-"profundidad":{"type":"string","enum":["rapida","normal","profunda"],"default":"normal","description":"60, 180 o 300 fuentes. Si se indica max_fuentes, manda max_fuentes."},
+"profundidad":{"type":"string","enum":PROFUNDIDADES,"default":"normal","description":"60, 180 o 300 fuentes. Si se indica max_fuentes, manda max_fuentes."},
 "max_fuentes":{"type":"integer","minimum":10,"maximum":1000,"description":"Total de fuentes. Si no se indica, la suma del reparto cuando todos los canales tienen número y, si no, las de la profundidad."},
-"canales":{"type":"array","items":{"type":"string"},"description":"Canales de los que recoger, en orden: youtube, papers, instagram, tiktok, x, reddit. Si no se indica, los de por_canal y, si tampoco, todos."},
+"canales":{"type":"array","items":{"type":"string"},"description":"Canales de los que recoger, en orden: LOS_CANALES. Si no se indica, los de por_canal y, si tampoco, todos."},
 "por_canal":{"type":"array","description":"El plan de cada canal.","items":{"type":"object","properties":{"canal":{"type":"string"},"motivo":{"type":"string","description":"Por qué se usa este canal para este tema."},"fuentes":{"type":"integer","minimum":1,"maximum":1000,"description":"Cuántas se quieren de él. Los canales sin número se reparten lo que quede."},"busquedas":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Lo que se busca en él. Si está vacía, el tema."}},"required":["canal"],"additionalProperties":false}},
 MCP_SIN_USAR,
-"antiguedad":{"type":"string","enum":["24h","7d","30d","90d","365d","todo"],"default":"30d","description":"Lo más antiguo que se admite."},
-"orden":{"type":"string","enum":["relevancia","interaccion","recientes"],"default":"relevancia","description":"Cuáles se leen antes. La interacción son vistas o «me gusta» y, en papers, citas recibidas."},
+"antiguedad":{"type":"string","enum":ANTIGUEDADES,"default":"30d","description":"Lo más antiguo que se admite."},
+"orden":{"type":"string","enum":ORDENES,"default":"relevancia","description":"Cuáles se leen antes. La interacción son vistas o «me gusta» y, en papers, citas recibidas."},
 "idioma_fuentes":{"type":"string","description":"Admite solo fuentes en este idioma, como código: es, en. Vacío, cualquiera."},
-"cuentas":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"canal":{"type":"string","enum":["youtube","tiktok","instagram"],"description":"La red de la cuenta."},"cuenta":{"type":"string","description":"Su nombre, con o sin @."}},"required":["canal","cuenta"],"additionalProperties":false},"description":"Cuentas de las que recoger sus publicaciones recientes, además de lo que se busque."},
+"cuentas":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"canal":{"type":"string","enum":CON_CUENTAS,"description":"La red de la cuenta."},"cuenta":{"type":"string","description":"Su nombre, con o sin @."}},"required":["canal","cuenta"],"additionalProperties":false},"description":"Cuentas de las que recoger sus publicaciones recientes, además de lo que se busque."},
 "enlaces":{"type":"array","maxItems":200,"items":{"type":"string"},"description":"Enlaces completos a vídeos o publicaciones de YouTube, TikTok o Instagram. Se recogen primero y sin pasar por los filtros, aunque sean antiguos."},
 "excluidos":{"type":"array","maxItems":50,"items":{"type":"string"},"description":"Palabras o frases que descartan una fuente si salen enteras en su título, autor, descripción o resumen."},
 "interaccion_minima":{"type":"integer","minimum":0,"default":0,"description":"Suma mínima de «me gusta» y comentarios. No se aplica a papers."},
 "videos":{"type":"integer","minimum":0,"maximum":25,"description":"Cuántos vídeos de YouTube ve Gemini. Si no se indica, se decide solo."},
-"cuota_agotada":{"type":"string","enum":["esperar","terminar"],"default":"terminar","description":"Qué hacer si se acaba la cuota diaria de Gemini."},
+"cuota_agotada":{"type":"string","enum":CUOTA_AGOTADA,"default":"terminar","description":"Qué hacer si se acaba la cuota diaria de Gemini."},
 "idioma":{"type":"string","default":"es","description":"Idioma del informe, como código: es, en, pt-BR. Las citas quedan siempre en el idioma de su fuente."}
 },"additionalProperties":false}"#
 
@@ -48,7 +48,18 @@ priv struct ArgumentosRepetir { reciente_dias: i64 = RECIENTE_DIAS, forzar: bool
 const MCP_PLAN_CLAVES: [str; 18] = ["id", "tema", "objetivo", "profundidad", "max_fuentes", "canales", "por_canal", "sin_usar", "antiguedad", "orden", "idioma_fuentes", "cuentas", "enlaces", "excluidos", "interaccion_minima", "videos", "cuota_agotada", "idioma"]
 const MCP_PLAN_CLAVES_DE_CANAL: [str; 4] = ["canal", "motivo", "fuentes", "busquedas"]
 
-priv fn mcp_plan_esquema() -> str { MCP_PLAN.replace("MCP_SIN_USAR", MCP_SIN_USAR) }
+/// Los valores que admite cada campo salen de donde se comprueban.
+priv fn mcp_plan_esquema() -> str {
+    let con_cuentas: Vec<str> = []
+    for canal in CANALES { if canal_rasgos(canal).cuenta_maxima > 0 { con_cuentas.push(canal.clone()) } }
+    MCP_PLAN.replace("MCP_SIN_USAR", MCP_SIN_USAR)
+        .replace("\"enum\":PROFUNDIDADES", "\"enum\":${opcion_enum(PROFUNDIDADES[..])}")
+        .replace("\"enum\":ANTIGUEDADES", "\"enum\":${opcion_enum(ANTIGUEDADES[..])}")
+        .replace("\"enum\":ORDENES", "\"enum\":${opcion_enum(ORDENES[..])}")
+        .replace("\"enum\":CUOTA_AGOTADA", "\"enum\":${opcion_enum(CUOTA_AGOTADA[..])}")
+        .replace("\"enum\":CON_CUENTAS", "\"enum\":${std.json.encode(con_cuentas)}")
+        .replace("LOS_CANALES", std.text.join(CANALES.to_vec(), ", "))
+}
 
 fn mcp_herramienta_planificar() -> mcp.Tool fails { mcp.Error } {
     mcp.Tool.new("planificar_investigacion", MCP_PLANIFICAR_DESCRIPCION.clone(), mcp.Schema.parse(mcp_plan_esquema())?)

@@ -13,9 +13,9 @@ fn almacen_estudiar(mut db: bsqlite.Database, p: Peticion, rehacer: bool, pedir_
         let estado = almacen_texto(filas, n, 1)
         if ultimo is .None { ultimo = .Some(id) }
         // Uno cancelado mientras veía el vídeo tiene ya su texto.
-        if estudio_en_marcha(estado) || almacen_entero(filas, n, 3) > 0 {
+        if !estado_final(estado) || almacen_entero(filas, n, 3) > 0 {
             util = .Some(id)
-            en_marcha = estudio_en_marcha(estado)
+            en_marcha = !estado_final(estado)
             break
         }
     }

@@ -25,8 +25,6 @@ pub struct CanalSinUsar {
     pub marcado: bool = false
 }
 
-const PROFUNDIDADES: [(str, i64); 3] = [("rapida", 60), ("normal", 180), ("profunda", 300)]
-const ORDENES: [str; 3] = ["relevancia", "interaccion", "recientes"]
 const BUSQUEDAS_MAXIMAS: u64 = 20
 const PLAN_BUSQUEDA_MAXIMA: u64 = 200
 const MOTIVO_MAXIMO: u64 = 1000
@@ -59,9 +57,7 @@ pub struct CambiosDePlan {
 
 /// Las fuentes de una profundidad, si existe.
 pub fn plan_fuentes_de(profundidad: str) -> Option<i64> {
-    for (nombre, fuentes) in PROFUNDIDADES {
-        if nombre == profundidad { return .Some(fuentes) }
-    }
+    if opcion_de(PROFUNDIDADES[..], profundidad) is .Some((_, fuentes)) { return .Some(fuentes) }
     .None
 }
 
@@ -141,13 +137,13 @@ priv fn plan_esta(lista: Vec<str>, buscado: str) -> bool {
 }
 
 pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
-    if plan_fuentes_de(p.profundidad) is .None { fail PeticionNoValida { motivo: "profundidad tiene que ser rapida, normal o profunda." } }
-    if !plan_esta(ORDENES.to_vec(), p.orden) { fail PeticionNoValida { motivo: "orden tiene que ser relevancia, interaccion o recientes." } }
+    opcion_validar(PROFUNDIDADES[..], "profundidad", p.profundidad)?
+    opcion_validar(ORDENES[..], "orden", p.orden)?
     if !p.idioma_fuentes.is_empty() && !peticion_idioma_valido(p.idioma_fuentes) { fail PeticionNoValida { motivo: "idioma_fuentes tiene que ser un código, como es, en o pt-BR." } }
     if p.interaccion_minima < 0 || p.interaccion_minima > 1_000_000_000 { fail PeticionNoValida { motivo: "interaccion_minima tiene que ser un número entre 0 y 1000000000." } }
     if p.excluidos.len() > EXCLUIDOS_MAXIMOS { fail PeticionNoValida { motivo: "Caben $EXCLUIDOS_MAXIMOS términos excluidos como mucho." } }
     for termino in p.excluidos {
-        if termino.len() > EXCLUIDO_MAXIMO || papers_palabras(termino).is_empty() { fail PeticionNoValida { motivo: "«${texto_recortar(termino, 60)}» no vale como término excluido: tiene que llevar alguna letra o cifra y caber en $EXCLUIDO_MAXIMO bytes." } }
+        if termino.len() > EXCLUIDO_MAXIMO || texto_palabras(termino).is_empty() { fail PeticionNoValida { motivo: "«${texto_recortar(termino, 60)}» no vale como término excluido: tiene que llevar alguna letra o cifra y caber en $EXCLUIDO_MAXIMO bytes." } }
     }
     for i in 0..p.por_canal.len() {
         let suyo = p.por_canal[i]
@@ -159,7 +155,7 @@ pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
         }
         if suyo.motivo.len() > MOTIVO_MAXIMO { fail PeticionNoValida { motivo: "El motivo de $titulo es demasiado largo: caben $MOTIVO_MAXIMO bytes." } }
         if suyo.busquedas.len() > BUSQUEDAS_MAXIMAS { fail PeticionNoValida { motivo: "Caben $BUSQUEDAS_MAXIMAS búsquedas por canal como mucho, y $titulo tiene ${suyo.busquedas.len()}." } }
-        if suyo.canal == "tiktok" && !suyo.busquedas.is_empty() { fail PeticionNoValida { motivo: "TikTok no se puede buscar por tema: quita sus búsquedas e indica cuentas o enlaces suyos." } }
+        if !canal_se_busca(suyo.canal) && !suyo.busquedas.is_empty() { fail PeticionNoValida { motivo: "$titulo no se puede buscar por tema: quita sus búsquedas e indica cuentas o enlaces suyos." } }
         for busqueda in suyo.busquedas {
             if busqueda.len() > PLAN_BUSQUEDA_MAXIMA { fail PeticionNoValida { motivo: "La búsqueda «${texto_recortar(busqueda, 60)}» de $titulo es demasiado larga: caben $PLAN_BUSQUEDA_MAXIMA bytes." } }
         }
@@ -261,7 +257,7 @@ priv fn plan_preparar(c: CambiosDePlan) -> (str, Peticion) needs { Almacen } fai
     let base = Peticion {}
     if c.id is .Some(id) {
         let .Some(g) = Almacen.plan(id)? else { fail PeticionNoValida { motivo: "No existe la investigación $id." } }
-        if g.estado != "planificada" { fail plan_ya_iniciado(id, g.estado) }
+        if g.estado != PLANIFICADA { fail plan_ya_iniciado(id)? }
         base = g.peticion.clone()
         if c.tema is .None { tema = g.tema.clone() }
     }
@@ -269,8 +265,9 @@ priv fn plan_preparar(c: CambiosDePlan) -> (str, Peticion) needs { Almacen } fai
     (peticion_validar(tema, p)?, p)
 }
 
-priv fn plan_ya_iniciado(id: i64, estado: str) -> PeticionNoValida {
-    PeticionNoValida { motivo: "La investigación $id está en «$estado»: su plan ya no se puede cambiar ni iniciar." }
+priv fn plan_ya_iniciado(id: i64) -> PeticionNoValida needs { Almacen } fails { FalloAlmacen } {
+    let .Some(g) = Almacen.plan(id)? else { return PeticionNoValida { motivo: "No existe la investigación $id." } }
+    PeticionNoValida { motivo: "La investigación $id está en «${g.estado}»: su plan ya no se puede cambiar ni iniciar." }
 }
 
 // --- Lo que completa el agente ---
@@ -279,7 +276,7 @@ priv fn plan_ya_iniciado(id: i64, estado: str) -> PeticionNoValida {
 /// marcó el usuario. Dejar uno o sugerir otro pide un motivo, y sugerirlo no lo añade.
 pub fn plan_completar(id: i64, c: CambiosDePlan) needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     let .Some(g) = Almacen.plan(id)? else { fail PeticionNoValida { motivo: "No existe la investigación $id." } }
-    if g.estado != "planificada" { fail plan_ya_iniciado(id, g.estado) }
+    if g.estado != PLANIFICADA { fail plan_ya_iniciado(id)? }
     let cambiado = plan_cambiado(g, c)
     if !cambiado.is_empty() {
         fail PeticionNoValida { motivo: "Lo ha elegido el usuario y no se puede cambiar: «${std.text.join(cambiado, "», «")}». Envía solo «id», «por_canal» y «sin_usar»." }
@@ -311,7 +308,7 @@ pub fn plan_completar(id: i64, c: CambiosDePlan) needs { Almacen } fails { Petic
         fuera.push(CanalSinUsar { canal: canal.clone(), motivo, marcado: true })
     }
     let (tema, p) = plan_preparar(CambiosDePlan { id: .Some(id), max_fuentes: .Some(g.peticion.max_fuentes), por_canal: c.por_canal.clone(), sin_usar: .Some(fuera) })?
-    if Almacen.guardar_plan(.Some(id), tema, p, true)? is .None { fail plan_ya_iniciado(id, "marcha") }
+    if Almacen.guardar_plan(.Some(id), tema, p, true)? is .None { fail plan_ya_iniciado(id)? }
 }
 
 /// Los campos con los que el agente cambiaría lo que eligió el usuario. Repetirlos igual vale.
@@ -346,10 +343,10 @@ pub fn plan_guardar(c: CambiosDePlan) -> i64 needs { Almacen } fails { PeticionN
 pub fn plan_poner(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     if Almacen.guardar_plan(id, tema, p, false)? is .Some(suyo) { return suyo }
     let numero = id ?? 0
-    if Almacen.plan(numero)? is .Some(g) && g.estado == "planificada" {
+    if Almacen.plan(numero)? is .Some(g) && g.estado == PLANIFICADA {
         fail PeticionNoValida { motivo: "Un agente está preparando este plan y lo cambiaría a la vez. Espera a que termine o detenlo en /planes/$numero." }
     }
-    fail plan_ya_iniciado(numero, "marcha")
+    fail plan_ya_iniciado(numero)?
 }
 
 /// La investigación reciente del mismo tema, si la hay. Quien pide cuentas o publicaciones concretas
@@ -362,6 +359,6 @@ pub fn plan_ya_investigado(tema: str, p: Peticion, dias: i64) -> Option<Investig
 /// Pone en cola un plan guardado, con la petición entera y ya comprobada, o una nueva. Con
 /// `informe`, lo deja encargado para cuando se recoja. Da su número.
 pub fn plan_empezar(id: Option<i64>, tema: str, p: Peticion, informe: Option<Lanzamiento>) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
-    let .Some(suyo) = Almacen.iniciar(id, tema, p, informe)? else { fail plan_ya_iniciado(id ?? 0, "marcha") }
+    let .Some(suyo) = Almacen.iniciar(id, tema, p, informe)? else { fail plan_ya_iniciado(id ?? 0)? }
     suyo
 }

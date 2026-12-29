@@ -65,7 +65,7 @@ const TIKTOK_RETO: str = "TikTok no enseñó los datos: puede ser un reto o un c
 
 // --- Buscar ---
 
-pub fn tiktok_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+pub fn tiktok_buscar(e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     let cuentas = elegidas_cuentas(e.peticion, "tiktok")
     let lista = elegidas_enlaces(e.peticion, "tiktok")
     if cuentas.is_empty() && lista.is_empty() {
@@ -85,7 +85,7 @@ pub fn tiktok_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.
 
 /// Los vídeos de una cuenta que caben en la antigüedad pedida, del más reciente al más antiguo.
 /// La página pone delante los fijados.
-priv fn tiktok_listar(cuenta: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+priv fn tiktok_listar(cuenta: str, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     let pagina = descargar("https://www.tiktok.com/embed/@$cuenta", e)?.pagina("TikTok")?
     let .Some(bloque) = pagina_bloque(pagina, "__FRONTITY_CONNECT_STATE__") else { fail .Parar { motivo: TIKTOK_RETO.clone() } }
     let .Ok(listado) = try tiktok_leer_listado(bloque) else {
@@ -138,7 +138,7 @@ pub fn tiktok_pieza(ruta: Vec<str>) -> Option<Candidata> {
 
 // --- Leer un vídeo ---
 
-pub fn tiktok_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+pub fn tiktok_leer(c: Candidata, e: PedidoDeCanal) -> Lectura needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     elegidas_comprobar(c)?
     let pagina = descargar(c.enlace, e)?.pagina("TikTok")?
     let .Some(bloque) = pagina_bloque(pagina, "__UNIVERSAL_DATA_FOR_REHYDRATION__") else { fail .Parar { motivo: TIKTOK_RETO.clone() } }
@@ -184,7 +184,7 @@ priv fn tiktok_leer_detalle(bloque: std.bytes.Bytes) -> TiktokDetalle fails { st
 // --- Subtítulos ---
 
 /// La descripción y, detrás, lo que se dice en el vídeo si TikTok lo ha transcrito.
-priv fn tiktok_texto(descripcion: Vec<Tramo>, subtitulos: Vec<TiktokSubtitulo>, e: Encargo) -> (Texto, Option<str>) needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+priv fn tiktok_texto(descripcion: Vec<Tramo>, subtitulos: Vec<TiktokSubtitulo>, e: PedidoDeCanal) -> (Texto, Option<str>) needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     let falta = "el vídeo no tiene subtítulos"
     let parar: Option<str> = .None
     if tiktok_elegir(subtitulos) is .Some((direccion, idioma)) {
@@ -204,7 +204,7 @@ priv fn tiktok_texto(descripcion: Vec<Tramo>, subtitulos: Vec<TiktokSubtitulo>, 
         }
     }
     if descripcion.is_empty() { return (.Falta { motivo: "La publicación no tiene descripción, y $falta." }, parar) }
-    (.Hay { tipo: "descripción, sin transcripción", idioma: "sin indicar", tramos: descripcion.clone() }, parar)
+    (.Hay { tipo: TEXTO_DESCRIPCION_DE_VIDEO, idioma: "sin indicar", tramos: descripcion.clone() }, parar)
 }
 
 /// Los que saca TikTok del audio, en el idioma en que se habla. Los traducidos no se usan nunca.
@@ -221,7 +221,7 @@ priv fn tiktok_elegir(subtitulos: Vec<TiktokSubtitulo>) -> Option<(str, str)> {
     .None
 }
 
-priv fn tiktok_bajar_subtitulos(direccion: str, e: Encargo) -> Vec<Tramo> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+priv fn tiktok_bajar_subtitulos(direccion: str, e: PedidoDeCanal) -> Vec<Tramo> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     let pagina = descargar(direccion, e)?.pagina("TikTok")?
     let texto = std.text.from_utf8_lossy(pagina.view_of())
     if !texto.starts_with("WEBVTT") { fail .Fallo { motivo: "llegaron con un formato que no se entiende." } }

@@ -1,0 +1,41 @@
+/// Las rutas del buscador y de los filtros de fuentes.
+namespace teselarify
+
+/// Lo que dicen `parte` y `trozo` en la dirección.
+fn servidor_senalado(req: http.Request) -> Option<Senalado> {
+    let .Some(cita) = buscador_leer_trozo(servidor_consulta(req, "trozo")) else { return .None }
+    .Some(Senalado { parte: servidor_consulta(req, "parte"), trozo: cita })
+}
+
+pub fn servidor_buscar(req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let b = Buscado {
+        texto: servidor_consulta(req, "q"),
+        investigacion: std.num.parse_i64(servidor_consulta(req, "investigacion")) ?? 0,
+        tipo: servidor_consulta(req, "tipo"),
+        pagina: std.num.parse_i64(servidor_consulta(req, "pagina")) ?? 1,
+    }
+    let tema = ""
+    if b.investigacion != 0 {
+        let .Some(i) = Almacen.investigacion(b.investigacion)? else { return .None }
+        tema = i.tema.clone()
+    }
+    if b.texto.is_empty() { return .Some(panel_buscar(b, tema, html.Html.empty())) }
+    let consulta = buscador_preparar(b) catch { BusquedaNoValida { motivo } => return .Some(panel_buscar(b, tema, html"""
+        <p class="fallo">$motivo</p>
+        """)) }
+    .Some(panel_buscar(b, tema, panel_resultados(b, Almacen.buscar(consulta)?)))
+}
+
+pub fn servidor_explorar(id: i64, req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    let f = Filtro {
+        canal: servidor_consulta(req, "canal"),
+        texto: servidor_consulta(req, "texto"),
+        con_ruido: servidor_consulta(req, "ruido") == "si",
+        pagina: std.num.parse_i64(servidor_consulta(req, "pagina")) ?? 1,
+    }
+    .Some(panel_pagina("Fuentes de «${i.tema}»", html"""
+        <p class="volver"><a href="/investigaciones/$id">Volver a la investigación</a></p>
+        ${panel_explorador(i, f, explorador_explorar(id, f)?)}
+        """))
+}

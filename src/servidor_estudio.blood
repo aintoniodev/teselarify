@@ -14,7 +14,7 @@ priv fn servidor_estudiar(req: http.Request) -> http.Response needs { Almacen } 
         let pedido = Almacen.estudiar(peticion, rehacer, true)?
         // Quien vuelve a pegar una dirección que no se pudo leer quiere intentarlo otra vez.
         if pedido.reutilizado && Almacen.investigacion(pedido.id)? is .Some(i) {
-            if i.fuentes == 0 && !estudio_en_marcha(i.estado) { pedido = Almacen.estudiar(peticion, true, true)? }
+            if i.fuentes == 0 && estado_final(i.estado) { pedido = Almacen.estudiar(peticion, true, true)? }
         }
         http.Response.empty(303).with_header("Location", "/investigaciones/${pedido.id}")
     } catch {
@@ -27,7 +27,7 @@ priv fn servidor_estudio(i: DetalleInvestigacion) -> html.Html needs { Almacen }
     let fuentes = Almacen.fuentes(i.id, 1, 1)?.fuentes
     let hay = Almacen.guia(i.id, 1)?.is_some()
     let pedida = Almacen.guia_pedida(i.id, 1)?
-    let en_marcha = estudio_en_marcha(i.estado)
+    let en_marcha = !estado_final(i.estado)
     // Con la fuente aún por leer también se puede encargar: el agente esperará.
     let se_puede = pedida && if fuentes.is_empty() { en_marcha } else { !fuentes[0].tipo_texto.is_empty() }
     let (agente, _) = servidor_agente_de_guia(i.id, 1, se_puede, !en_marcha)?

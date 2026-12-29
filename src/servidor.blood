@@ -14,6 +14,7 @@ const RUTA_GUION: u32 = 10
 const RUTA_BUSCAR: u32 = 11
 const RUTA_FUENTES: u32 = 12
 const RUTA_TERMINAR: u32 = 13
+const RUTA_TEMA: u32 = 14
 const RUTA_PLAN_NUEVO: u32 = 21
 const RUTA_CREAR_PLAN: u32 = 22
 const RUTA_PLAN: u32 = 23
@@ -148,8 +149,7 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
 /// cita la guía. Si no, `trozo` o, si está en lo que vio Gemini, `en_notas`: vienen del buscador y
 /// son citas sin número.
 priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Option<Cita>, en_notas: Option<Cita>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
-    let lista = Almacen.fuentes(id, numero, 1)?.fuentes
-    if lista.is_empty() || lista[0].numero != numero { return .None }
+    let .Some(f) = Almacen.fuente(id, numero)? else { return .None }
     let citada = if en_notas.is_some() { en_notas.clone() } else { trozo.clone() }
     let visual = en_notas.is_some()
     if cita > 0 && Almacen.informe(id)? is .Some(g) {
@@ -166,8 +166,8 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Op
         citada = .Some(c.clone())
         visual = false
     }
-    let guia = panel_guia_en_fuente(id, lista[0], Almacen.guia(id, numero)?.is_some(), Almacen.guia_pedida(id, numero)?)
-    .Some(panel_fuente(lista[0], Almacen.texto_de_fuente(id, numero)?, Almacen.notas_de_video(id, numero)?, citada, visual, vuelta, guia))
+    let guia = panel_guia_en_fuente(id, f, Almacen.guia(id, numero)?.is_some(), Almacen.guia_pedida(id, numero)?)
+    .Some(panel_fuente(f, Almacen.texto_de_fuente(id, numero)?, Almacen.notas_de_video(id, numero)?, citada, visual, vuelta, guia))
 }
 
 /// El número que sigue a `clave` (`cita` o `guia`) en la dirección, o 0.
@@ -214,11 +214,7 @@ priv fn servidor_mcp(req: http.Request, encargo: Option<(str, Permiso)>) -> http
         }
         version = conocida
     }
-    let respuesta = match encargo {
-        .Some((clave, permiso)) => try mcp_encargo_contestar(req.body_bytes(), version, clave, permiso),
-        .None => try mcp_contestar(req.body_bytes(), version, "http://${req.header("Host") ?? ""}"),
-    }
-    match respuesta {
+    match try mcp_contestar(req.body_bytes(), version, "http://${req.header("Host") ?? ""}", encargo) {
         .Ok(.Mensaje(texto)) => http.Response.text(200, texto.clone()).with_content_type("application/json"),
         .Ok(.SinRespuesta) => http.Response.empty(202),
         .Err(fallo) => http.Response.error_json(500, "mcp", fallo.message),

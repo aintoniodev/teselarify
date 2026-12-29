@@ -35,9 +35,8 @@ pub fn visual_poner_momentos(id: i64, mut i: Informe) needs { Almacen } fails { 
     for n in 0..i.visuales.len() {
         let momentos: Vec<Momento> = []
         for c in i.visuales[n].citas {
-            let fuente = Almacen.fuentes(id, c.fuente, 1)?.fuentes
-            if fuente.is_empty() || fuente[0].numero != c.fuente { continue }
-            momentos.push(Momento { cita: c.numero, fuente: c.fuente, minuto: panel_minuto(.Some(c.inicio_ms ?? 0)), enlace: visual_enlace(fuente[0].enlace, c.inicio_ms ?? 0) })
+            let .Some(f) = Almacen.fuente(id, c.fuente)? else { continue }
+            momentos.push(Momento { cita: c.numero, fuente: c.fuente, minuto: panel_minuto(.Some(c.inicio_ms ?? 0)), enlace: visual_enlace(f.enlace, c.inicio_ms ?? 0) })
         }
         i.visuales[n].momentos = momentos
     }

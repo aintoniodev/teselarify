@@ -5,8 +5,9 @@
 /// - `buscar` da las candidatas del tema, de la mejor a la peor.
 /// - `leer` convierte una candidata en fuente, o dice por qué no sirve.
 ///
-/// y una línea en `CANALES`, `canal_titulo`, `canal_buscar` y `canal_leer`. Guardar, numerar,
-/// continuar tras un reinicio, cancelar y dejar de insistir ya lo hace `recogida.blood`.
+/// Se añade a `CANALES`, `canal_rasgos`, `canal_buscar_sin_ordenar` y `canal_leer`, todo aquí, y a
+/// `canal_pieza` si admite enlaces. Guardar, numerar, continuar tras un reinicio, cancelar y dejar
+/// de insistir ya lo hace `recogida.blood`. Los consejos para el agente están en `mcp_plan.blood`.
 namespace teselarify
 
 /// En el orden en que se recogen. Lo que no da un canal lo cubren los demás. Si los que dan pocas
@@ -20,20 +21,94 @@ pub fn canal_existe(canal: str) -> bool {
     false
 }
 
-pub fn canal_titulo(canal: str) -> str {
+/// En qué se diferencia un canal de los demás, para el plan, los filtros y la estimación.
+pub struct Rasgos {
+    pub titulo: str
+    /// Por qué no se puede buscar un tema en él. Vacío si se puede; si no, solo lee cuentas y enlaces.
+    pub sin_busqueda: str = ""
+    /// Bytes que caben en el nombre de una cuenta. 0 si no admite cuentas ni enlaces.
+    pub cuenta_maxima: u64 = 0
+    pub cuenta_con_guion: bool = false
+    /// De qué sitios admite enlaces. Su publicación la reconoce `canal_pieza`.
+    pub dominios: Vec<str> = []
+    /// Milisegundos por búsqueda o cuenta y por fuente guardada, pausas incluidas, mientras no se
+    /// hayan medido en este ordenador.
+    pub buscar_ms: i64 = 0
+    pub leer_ms: i64 = 0
+    /// Cuántas publicaciones enseña cada búsqueda y cada cuenta. 0 si no tiene un tope conocido.
+    pub por_busqueda: i64 = 0
+    pub por_cuenta: i64 = 0
+    /// Si dice en qué idioma está cada fuente.
+    pub idioma: IdiomaDelCanal = .Siempre
+    /// Si sus fuentes tienen «me gusta» o comentarios.
+    pub con_interaccion: bool = true
+    /// Lo que no puede cumplir al ordenar por interacción, con una interacción mínima o con un
+    /// idioma. Vacío si lo cumple.
+    pub aviso_orden: str = ""
+    pub aviso_minima: str = ""
+    pub aviso_idioma: str = ""
+    /// Con este idioma, `aviso_idioma` no hace falta.
+    pub idioma_propio: str = ""
+}
+
+pub enum IdiomaDelCanal { Siempre, AVeces, Nunca }
+
+pub fn canal_rasgos(canal: str) -> Rasgos {
     match canal {
-        "youtube" => "YouTube",
-        "papers" => "Papers",
-        "tiktok" => "TikTok",
-        "instagram" => "Instagram",
-        "x" => "X",
-        "reddit" => "Reddit",
-        _ => canal.clone(),
+        "youtube" => Rasgos {
+            titulo: "YouTube",
+            cuenta_maxima: 30,
+            cuenta_con_guion: true,
+            dominios: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"],
+            buscar_ms: 5000,
+            leer_ms: 7000,
+        },
+        "papers" => Rasgos {
+            titulo: "Papers",
+            buscar_ms: 5000,
+            con_interaccion: false,
+            aviso_orden: "ordena por citas recibidas, y arXiv no las da: los suyos van detrás.",
+            aviso_minima: "la interacción mínima no se aplica, porque un paper no tiene «me gusta» ni comentarios.",
+            aviso_idioma: "en arXiv no se busca, porque sus resúmenes están en inglés.",
+            idioma_propio: "en",
+        },
+        "tiktok" => Rasgos {
+            titulo: "TikTok",
+            sin_busqueda: TIKTOK_SIN_ELEGIDAS,
+            cuenta_maxima: 24,
+            dominios: ["tiktok.com", "www.tiktok.com", "m.tiktok.com"],
+            buscar_ms: 3000,
+            leer_ms: 5000,
+            por_cuenta: 13,
+            idioma: .AVeces,
+            aviso_orden: "ordena por vistas, lo único que enseña la lista de una cuenta.",
+            aviso_idioma: "el idioma solo se comprueba en los vídeos con subtítulos; los demás entran sin saberlo.",
+        },
+        "instagram" => Rasgos {
+            titulo: "Instagram",
+            cuenta_maxima: 30,
+            dominios: ["instagram.com", "www.instagram.com"],
+            buscar_ms: 8000,
+            leer_ms: 4000,
+            por_busqueda: 12,
+            por_cuenta: 6,
+            idioma: .Nunca,
+            aviso_orden: "la búsqueda por tema no dice la interacción: solo se ordenan las cuentas, y los reels del tema van detrás.",
+            aviso_idioma: "el filtro de idioma no se aplica, porque Instagram no lo dice.",
+        },
+        "x" => Rasgos { titulo: "X" },
+        "reddit" => Rasgos { titulo: "Reddit" },
+        _ => Rasgos { titulo: canal.clone() },
     }
 }
 
+pub fn canal_titulo(canal: str) -> str { canal_rasgos(canal).titulo.clone() }
+
+/// Si se puede buscar un tema en él.
+pub fn canal_se_busca(canal: str) -> bool { canal_rasgos(canal).sin_busqueda.is_empty() }
+
 /// Las candidatas en el orden pedido, y lo que ese canal no puede cumplir de los filtros.
-pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+pub fn canal_buscar(canal: str, e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     if !e.peticion.estudio.is_empty() { return estudio_buscar(e)? }
     let b = canal_buscar_sin_ordenar(canal, e)?
     let avisos: Vec<str> = []
@@ -42,7 +117,7 @@ pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Program
     Busqueda { candidatas: b.candidatas.clone(), aviso: std.text.join(avisos, " ") }
 }
 
-priv fn canal_buscar_sin_ordenar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+priv fn canal_buscar_sin_ordenar(canal: str, e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     if canal == "papers" { return papers_buscar(e)? }
     if canal == "youtube" { return youtube_buscar(e)? }
     let candidatas = match canal {
@@ -53,7 +128,7 @@ priv fn canal_buscar_sin_ordenar(canal: str, e: Encargo) -> Busqueda needs { Alm
     Busqueda { candidatas }
 }
 
-pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+pub fn canal_leer(canal: str, c: Candidata, e: PedidoDeCanal) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     match canal {
         "youtube" => estudio_lectura(e, youtube_leer(c, e)?)?,
         "papers" => papers_leer(c, e)?,
@@ -63,8 +138,19 @@ pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Progr
     }
 }
 
+/// La publicación a la que lleva la ruta de un enlace, ya partida por sus barras. Solo hace falta en
+/// los canales con `dominios`.
+fn canal_pieza(canal: str, ruta: Vec<str>) -> Option<Candidata> {
+    match canal {
+        "youtube" => youtube_pieza(ruta),
+        "tiktok" => tiktok_pieza(ruta),
+        "instagram" => instagram_pieza(ruta),
+        _ => .None,
+    }
+}
+
 /// Lo que un canal necesita saber de la investigación.
-pub struct Encargo {
+pub struct PedidoDeCanal {
     pub tema: str
     /// Lo que hay que buscar: las búsquedas del plan o, si no las hay, el tema.
     pub busquedas: Vec<str>
@@ -144,6 +230,10 @@ pub struct Metricas {
     /// Citas recibidas de otros papers.
     pub citas: Option<i64> = .None
 }
+
+/// Tipos de texto que después se reconocen, para decir qué le falta a la fuente.
+const TEXTO_RESUMEN: str = "resumen"
+const TEXTO_DESCRIPCION_DE_VIDEO: str = "descripción, sin transcripción"
 
 pub enum Texto {
     /// `tipo` se enseña tal cual: «subtítulos», «subtítulos automáticos»...

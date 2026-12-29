@@ -44,7 +44,7 @@ priv struct Paper {
 
 // --- Buscar ---
 
-pub fn papers_buscar(e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+pub fn papers_buscar(e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let cuantos = papers_por_busqueda(e.pedidas, e.busquedas.len().to_i64())
     let avisos: Vec<str> = []
     // Una lista por sitio y búsqueda. Lo que se leyó antes de un fallo queda en ella.
@@ -55,7 +55,7 @@ pub fn papers_buscar(e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys
     let sigue_arxiv = en_ingles
     let alguna = false
     for busqueda in e.busquedas {
-        let palabras = papers_palabras(busqueda)
+        let palabras = texto_palabras(busqueda)
         if palabras.is_empty() { continue }
         alguna = true
         // A un sitio que ha fallado no se le insiste con las demás búsquedas.
@@ -121,22 +121,6 @@ priv fn papers_anotar(sitio: str, resultado: Result<(), FalloCanal>, mut avisos:
     false
 }
 
-/// Las palabras del tema en minúsculas y sin signos: así ninguna es un operador de búsqueda.
-fn papers_palabras(tema: str) -> Vec<str> {
-    let palabras: Vec<str> = []
-    let actual = ""
-    for c in std.text.lower(tema).chars() {
-        if std.text.is_alphanumeric(c) {
-            actual.push(std.text.from_scalar(c))
-        } else if !actual.is_empty() {
-            palabras.push(actual.clone())
-            actual = ""
-        }
-    }
-    if !actual.is_empty() { palabras.push(actual) }
-    palabras
-}
-
 priv fn papers_parametro(mut direccion: str, nombre: str, valor: str) {
     // `push_query` no pone el separador.
     direccion.push(if direccion.contains("?") { "&" } else { "?" })
@@ -144,7 +128,7 @@ priv fn papers_parametro(mut direccion: str, nombre: str, valor: str) {
 }
 
 /// Pide una dirección y da su contenido solo si la respuesta es buena.
-priv fn papers_pedir(sitio: str, direccion: str, e: Encargo) -> std.bytes.Bytes needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+priv fn papers_pedir(sitio: str, direccion: str, e: PedidoDeCanal) -> std.bytes.Bytes needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let r = descargar(direccion, e)?
     if sitio == "OpenAlex" { openalex_anotar_cuota(r) }
     if r.estado == 200 { return r.cuerpo.clone() }
@@ -201,13 +185,13 @@ priv struct OpenAlexAutor { display_name: Option<str> = .None }
 @derive(std.Json)
 priv struct OpenAlexLugar { landing_page_url: Option<str> = .None }
 
-priv fn openalex_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+priv fn openalex_buscar(palabras: Vec<str>, cuantos: i64, e: PedidoDeCanal, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let filtro = "is_retracted:false,has_abstract:true,type:$PAPERS_TIPOS"
     if e.desde is .Some(desde) { filtro.push(",from_publication_date:${papers_dia(desde)}") }
     let idioma = idioma_corto(e.peticion.idioma_fuentes)
     if !idioma.is_empty() { filtro.push(",language:$idioma") }
     let texto = std.text.join(palabras, " ")
-    for termino in e.peticion.excluidos { texto.push(" NOT \"${std.text.join(papers_palabras(termino), " ")}\"") }
+    for termino in e.peticion.excluidos { texto.push(" NOT \"${std.text.join(texto_palabras(termino), " ")}\"") }
     let direccion = "https://api.openalex.org/works"
     papers_parametro(mut direccion, "search.title_and_abstract", texto)
     papers_parametro(mut direccion, "filter", filtro)
@@ -287,10 +271,10 @@ priv fn openalex_resumen(indice: Option<std.Map<str, Vec<i64>>>) -> str {
 
 // --- arXiv ---
 
-priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: PedidoDeCanal, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let busqueda = "all:${std.text.join(palabras, " AND all:")}"
     if e.desde is .Some(desde) { busqueda.push(" AND submittedDate:[${papers_dia(desde).replace("-", "")}0000 TO 299912312359]") }
-    for termino in e.peticion.excluidos { busqueda.push(" ANDNOT all:\"${std.text.join(papers_palabras(termino), " ")}\"") }
+    for termino in e.peticion.excluidos { busqueda.push(" ANDNOT all:\"${std.text.join(texto_palabras(termino), " ")}\"") }
     let direccion = "https://export.arxiv.org/api/query"
     papers_parametro(mut direccion, "search_query", busqueda)
     papers_parametro(mut direccion, "sortBy", if e.peticion.orden == "recientes" { "submittedDate" } else { "relevance" })
@@ -299,7 +283,7 @@ priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: V
 }
 
 /// Espera el turno, pide una dirección de la API y añade los papers que dé.
-priv fn arxiv_pedir(direccion: str, e: Encargo, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+priv fn arxiv_pedir(direccion: str, e: PedidoDeCanal, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     arxiv_esperar_turno(e)?
     let respuesta = try papers_pedir("arXiv", direccion, e)
     // Otra vez al acabar: con el equipo cargado, curl puede tardar en salir desde que se lanza.
@@ -316,7 +300,7 @@ priv fn arxiv_pedir(direccion: str, e: Encargo, mut papers: Vec<Paper>) -> () ne
 
 /// La hora de la última petición se guarda en disco, junto a la carpeta de paso: el límite vale
 /// también entre dos investigaciones y tras un reinicio.
-priv fn arxiv_esperar_turno(e: Encargo) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+priv fn arxiv_esperar_turno(e: PedidoDeCanal) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let marca = "${e.carpeta}-arxiv"
     let ultima = std.num.parse_i64(std.sys.Fs.read_text(marca) ?? "") ?? 0
     let pasado = std.sys.Clock.wall().ns.checked_sub(ultima) ?? 0
@@ -328,7 +312,7 @@ priv fn arxiv_esperar_turno(e: Encargo) needs { std.sys.Fs, std.sys.Clock, std.t
     arxiv_anotar_turno(e)?
 }
 
-priv fn arxiv_anotar_turno(e: Encargo) needs { std.sys.Fs, std.sys.Clock } fails { FalloCanal } {
+priv fn arxiv_anotar_turno(e: PedidoDeCanal) needs { std.sys.Fs, std.sys.Clock } fails { FalloCanal } {
     let marca = "${e.carpeta}-arxiv"
     let ahora = "${std.sys.Clock.wall().ns}"
     if (try std.sys.Fs.write_atomic(marca, std.bytes.of_str(ahora))).is_err() {
@@ -510,30 +494,16 @@ priv fn papers_anadir_arxiv(mut ids: Vec<str>, texto: str) {
 }
 
 /// Letras sin acentos y cifras, sin espacios ni signos.
-priv fn papers_llano(texto: str) -> str { std.text.join(papers_palabras(papers_sin_acentos(texto)), "") }
+priv fn papers_llano(texto: str) -> str { std.text.join(texto_palabras(texto_sin_acentos(texto)), "") }
 
 /// Las palabras del nombre del primer autor, sin iniciales.
 priv fn papers_primer_autor(autores: Vec<str>) -> Vec<str> {
     let palabras: Vec<str> = []
     if autores.is_empty() { return palabras }
-    for p in papers_palabras(papers_sin_acentos(autores[0])) {
+    for p in texto_palabras(texto_sin_acentos(autores[0])) {
         if p.char_count() > 1 { palabras.push(p.clone()) }
     }
     palabras
-}
-
-const PAPERS_ACENTOS: [(str, str); 8] = [
-    ("a", "áàâäãåā"), ("e", "éèêëēě"), ("i", "íìîïī"), ("o", "óòôöõøō"),
-    ("u", "úùûüū"), ("n", "ñńň"), ("c", "çćč"), ("s", "šś"),
-]
-
-fn papers_sin_acentos(texto: str) -> str {
-    let limpio = std.text.lower(texto)
-    if limpio.is_ascii() { return limpio }
-    for (sin, con) in PAPERS_ACENTOS {
-        for c in con.chars() { limpio = limpio.replace(std.text.from_scalar(c), sin) }
-    }
-    limpio
 }
 
 // --- Texto ---
@@ -582,7 +552,7 @@ priv fn papers_dia(segundos: i64) -> str {
 
 // --- Leer ---
 
-pub fn papers_leer(c: Candidata, e: Encargo) -> Lectura fails { FalloCanal } {
+pub fn papers_leer(c: Candidata, e: PedidoDeCanal) -> Lectura fails { FalloCanal } {
     let .Ok(p) = try std.json.decode<PaperGuardado>(c.datos) else { fail .Fallo { motivo: "Lo guardado de este paper no se entiende." } }
     let segundos = papers_ultimo_segundo(p.publicada_en ?? "")
     if e.desde is .Some(limite) {
@@ -599,7 +569,7 @@ pub fn papers_leer(c: Candidata, e: Encargo) -> Lectura fails { FalloCanal } {
             texto: if p.resumen.is_empty() {
                 .Falta { motivo: "No se publica su resumen." }
             } else {
-                .Hay { tipo: "resumen", idioma: p.idioma.clone(), tramos: [Tramo { texto: p.resumen.clone() }] }
+                .Hay { tipo: TEXTO_RESUMEN, idioma: p.idioma.clone(), tramos: [Tramo { texto: p.resumen.clone() }] }
             },
             idioma: p.idioma.clone(),
         },

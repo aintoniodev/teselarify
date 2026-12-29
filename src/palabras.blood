@@ -83,3 +83,50 @@ priv fn palabras_letra(c: u32) -> u32 {
         _ => c,
     }
 }
+
+// --- Otras formas de comparar texto. No dan lo mismo que `palabras_de`: no se pueden mezclar. ---
+
+/// Las palabras en minúsculas y sin signos: así ninguna es un operador de búsqueda. Conserva las tildes.
+fn texto_palabras(texto: str) -> Vec<str> {
+    let palabras: Vec<str> = []
+    let actual = ""
+    for c in std.text.lower(texto).chars() {
+        if std.text.is_alphanumeric(c) {
+            actual.push(std.text.from_scalar(c))
+        } else if !actual.is_empty() {
+            palabras.push(actual.clone())
+            actual = ""
+        }
+    }
+    if !actual.is_empty() { palabras.push(actual) }
+    palabras
+}
+
+const TEXTO_ACENTOS: [(str, str); 8] = [
+    ("a", "áàâäãåā"), ("e", "éèêëēě"), ("i", "íìîïī"), ("o", "óòôöõøō"),
+    ("u", "úùûüū"), ("n", "ñńň"), ("c", "çćč"), ("s", "šś"),
+]
+
+/// En minúsculas y sin las tildes más comunes. Más corto que `palabras_letra`, y basta para comparar
+/// títulos, nombres y términos.
+fn texto_sin_acentos(texto: str) -> str {
+    let limpio = std.text.lower(texto)
+    if limpio.is_ascii() { return limpio }
+    for (sin, con) in TEXTO_ACENTOS {
+        for c in con.chars() { limpio = limpio.replace(std.text.from_scalar(c), sin) }
+    }
+    limpio
+}
+
+/// Una letra o cifra para una dirección web o un nombre de archivo, o nada si separa palabras.
+fn texto_letra_de_direccion(c: u32) -> str {
+    for (con_marca, sin_marca) in [("áàäâãÁÀÄÂÃ", "a"), ("éèëêÉÈËÊ", "e"), ("íìïîÍÌÏÎ", "i"), ("óòöôõÓÒÖÔÕ", "o"), ("úùüûÚÙÜÛ", "u"), ("ñÑ", "n"), ("çÇ", "c")] {
+        for m in con_marca.chars() {
+            if m == c { return sin_marca.clone() }
+        }
+    }
+    let texto = std.text.from_scalar(c)
+    if c < 128 { return if std.text.is_ascii_alnum(c.to_u8()) { std.text.ascii_lower_str(texto) } else { "" } }
+    // Signos como ¿, ¡, «, — y las comillas tipográficas.
+    if c < 192 || (c >= 0x2000 && c < 0x2070) || (c >= 0x3000 && c < 0x3003) { "" } else { texto }
+}

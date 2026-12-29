@@ -31,6 +31,7 @@ class Programas(PruebaConServidor):
                 {"nombre": "chromium", "disponible": True, "detalle": "Chromium 99.0-falso"},
                 {"nombre": "claude", "disponible": True, "detalle": "99.1-falso (Claude Code)"},
                 {"nombre": "codex", "disponible": False, "detalle": "no está instalado"},
+                {"nombre": "bwrap", "disponible": False, "detalle": "no está instalado. Es opcional: solo hace falta para Codex, si tienes instrucciones globales en AGENTS.md"},
             ]
         }
         self.assertEqual(self.servidor.ver("/api/programas").json, esperado)
@@ -83,13 +84,12 @@ class Programas(PruebaConServidor):
         lenta.start()
         try:
             self.assertTrue(esperar_a(marca.exists))
-            antes = time.monotonic()
             self.assertEqual(self.servidor.ver("/").estado, 200)
             self.assertEqual(
                 self.servidor.herramienta("listar_investigaciones")["structuredContent"],
                 {"investigaciones": []},
             )
-            self.assertLess(time.monotonic() - antes, 2)
+            self.assertTrue(lenta.is_alive(), "ha esperado al programa")
         finally:
             lenta.join()
 

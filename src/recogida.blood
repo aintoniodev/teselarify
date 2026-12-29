@@ -6,7 +6,6 @@ namespace teselarify
 
 /// Con tantos fallos seguidos se da el canal por caído, para no esperar a cada candidata.
 const FALLOS_SEGUIDOS: u64 = 5
-const RECOGIDA_PASO: std.time.Duration = std.time.Duration { ns: 100_000_000 }
 
 pub struct Recogida {
     /// Carpeta para archivos de paso.
@@ -21,20 +20,15 @@ pub fn recogida_atender(r: Recogida) needs { Almacen, Programas, std.sys.Fs, std
         let visto = Almacen.avisos()
         match try Almacen.siguiente() {
             .Ok(.Some(p)) => recogida_vigilar(p, r),
-            .Ok(.None) => while visto == Almacen.avisos() && recogida_pausa() {},
+            .Ok(.None) => while visto == Almacen.avisos() && tarea_dormir(TAREA_PASO_MS) {},
             .Err(fallo) => {
                 std.sys.Stdio.eprintln("teselarify: no se puede recoger: ${fallo.motivo}")
                 // Sin disco no hay prisa: se prueba otra vez a los cinco segundos.
                 let vueltas: u64 = 0
-                while vueltas < 50 && recogida_pausa() { vueltas += 1 }
+                while vueltas < 50 && tarea_dormir(TAREA_PASO_MS) { vueltas += 1 }
             }
         }
     }
-}
-
-/// Espera un poco. Da `false` si se ha cancelado la tarea.
-priv fn recogida_pausa() -> bool needs { std.tasks.Tasks } {
-    (try std.tasks.sleep(RECOGIDA_PASO)).is_ok()
 }
 
 /// Recoge una investigación y la corta en cuanto alguien la cancela.
@@ -42,7 +36,7 @@ priv fn recogida_vigilar(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
     scope {
         let tarea = fork { recogida_completa(p, r) }
         let visto: u64 = 0
-        while !tarea.is_finished() && recogida_pausa() {
+        while !tarea.is_finished() && tarea_dormir(TAREA_PASO_MS) {
             let ahora = Almacen.avisos()
             if ahora == visto { continue }
             visto = ahora
@@ -106,7 +100,7 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
 
 /// Si se cancela, sale sin cerrar el canal: al continuar, sigue por donde iba.
 priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64, mut tiempo: TiempoDeCanal) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
-    let e = Encargo {
+    let e = PedidoDeCanal {
         tema: p.tema.clone(),
         busquedas: plan_busquedas(p.peticion, canal.canal, p.tema),
         peticion: p.peticion.clone(),
@@ -117,7 +111,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
         pausa_ms: r.pausa_ms,
     }
     if !canal.buscado {
-        recogida_preparar_carpeta(r.carpeta)?
+        tarea_vaciar_carpeta(r.carpeta)?
         let antes = std.sys.Clock.now()
         let resultado = try canal_buscar(canal.canal, e)
         // Un fallo o un canal sin nada que mirar no dicen lo que se tarda.
@@ -148,7 +142,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
             return
         }
         let .Some(c) = Almacen.siguiente_candidata(p.id, canal.canal)? else {
-            recogida_cerrar_corto(p.id, hechas, pedidas, "No hay más resultados.")?
+            recogida_cerrar_corto(p.id, hechas, pedidas, .None)?
             return
         }
         // Si ya se sabe por el título, no hace falta leerla.
@@ -159,7 +153,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
                 continue
             }
         }
-        recogida_preparar_carpeta(r.carpeta)?
+        tarea_vaciar_carpeta(r.carpeta)?
         let parar: Option<str> = .None
         let antes = std.sys.Clock.now()
         let leida = try recogida_leer(canal.canal, c, e)
@@ -191,14 +185,14 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
             },
         }
         if parar is .Some(motivo) {
-            recogida_cerrar_corto(p.id, hechas, pedidas, motivo)?
+            recogida_cerrar_corto(p.id, hechas, pedidas, .Some(motivo.clone()))?
             return
         }
     }
 }
 
 /// Lee una candidata y le pasa los filtros. Lo que se pidió con su enlace entra siempre.
-priv fn recogida_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+priv fn recogida_leer(canal: str, c: Candidata, e: PedidoDeCanal) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     let leida = canal_leer(canal, c, e)?
     if elegidas_es(c) { return leida }
     if leida is .Fuente { fuente, parar } {
@@ -210,15 +204,23 @@ priv fn recogida_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { P
 
 priv fn recogida_ms_desde(antes: u64) -> i64 needs { std.sys.Clock } { ((std.sys.Clock.now() - antes) / 1_000_000).to_i64() }
 
-/// Cierra un canal que no llegó a lo pedido. Sin ninguna fuente y con algún fallo, es fallido.
-priv fn recogida_cerrar_corto(id: i64, c: CanalDeInvestigacion, pedidas: i64, motivo: str) needs { Almacen } fails { FalloAlmacen } {
+const RECOGIDA_FIN_DE_CUENTAS: str = " con fallo). "
+
+/// Cierra un canal que no llegó a lo pedido. `parado` es por qué no se insistió, o nada si se
+/// acabaron sus candidatas. Sin ninguna fuente y con algún fallo, es fallido.
+priv fn recogida_cerrar_corto(id: i64, c: CanalDeInvestigacion, pedidas: i64, parado: Option<str>) needs { Almacen } fails { FalloAlmacen } {
     if c.recogidas >= pedidas {
-        Almacen.terminar_canal(id, c.canal, "activo", motivo)?
+        Almacen.terminar_canal(id, c.canal, "activo", parado ?? "No hay más resultados.")?
         return
     }
-    let sin_mas = motivo == "No hay más resultados."
-    let estado = if c.recogidas == 0 && (!sin_mas || c.fallidas > 0) { "fallido" } else { "corto" }
-    Almacen.terminar_canal(id, c.canal, estado, "Se recogieron ${c.recogidas} de $pedidas (${c.descartadas} descartadas, ${c.fallidas} con fallo). $motivo")?
+    let estado = if c.recogidas == 0 && (parado.is_some() || c.fallidas > 0) { "fallido" } else { "corto" }
+    Almacen.terminar_canal(id, c.canal, estado, "Se recogieron ${c.recogidas} de $pedidas (${c.descartadas} descartadas, ${c.fallidas}$RECOGIDA_FIN_DE_CUENTAS${parado ?? "No hay más resultados."}")?
+}
+
+/// Lo mismo que se guardó en un canal, sin sus cuentas.
+fn recogida_sin_cuentas(motivo: str) -> str {
+    if (try motivo.split_once(RECOGIDA_FIN_DE_CUENTAS)) is .Ok(partes) { return partes.after.clone() }
+    motivo.clone()
 }
 
 priv fn recogida_cuentas(id: i64, canal: str) -> CanalDeInvestigacion needs { Almacen } fails { FalloAlmacen } {
@@ -234,15 +236,6 @@ priv fn recogida_cuentas(id: i64, canal: str) -> CanalDeInvestigacion needs { Al
 priv fn recogida_desde(p: Pendiente) -> Option<i64> {
     let dias = p.peticion.dias()
     if dias == 0 { return .None }
-    let .Ok(creada) = try std.time.parse_rfc3339(p.creada_en) else { return .None }
-    .Some(creada.ns / 1_000_000_000 - dias * 86400)
-}
-
-priv fn recogida_preparar_carpeta(carpeta: str) needs { std.sys.Fs } fails { FalloAlmacen } {
-    try {
-        if std.sys.Fs.exists(carpeta)? { std.sys.Fs.remove_tree(carpeta)? }
-        std.sys.Fs.make_dir_all(carpeta)?
-    } catch {
-        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede usar la carpeta $carpeta ($kind)" }
-    }
+    let .Ok(iniciada) = try std.time.parse_rfc3339(p.iniciada_en) else { return .None }
+    .Some(iniciada.ns / 1_000_000_000 - dias * 86400)
 }

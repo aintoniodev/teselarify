@@ -32,7 +32,7 @@ pub struct Aprovechable {
 /// Cómo está, para seguir una frase: «trata el mismo tema y...».
 pub fn InvestigacionExistente.situacion(e: InvestigacionExistente) -> str {
     if e.informe_creado_en is .Some(fecha) { return "su informe es del $fecha${if e.estado == "incompleta" { ", aunque quedó incompleta" } else { "" }}" }
-    if e.estado == "redactando" || e.estado == "incompleta" { "ya tiene las fuentes: solo le falta el informe" } else { "está en marcha («${e.estado}»)" }
+    if estado_admite_informe(e.estado) { "ya tiene las fuentes: solo le falta el informe" } else { "está en marcha («${e.estado}»)" }
 }
 
 /// Los que vale un informe si no se dice otra cosa.

@@ -212,14 +212,14 @@ priv fn informe_localizar(id: i64, mut citas: Vec<Cita>, de_notas: Vec<bool>) ->
         let repetida = false
         for antes in 0..n { repetida = repetida || (citas[antes].fuente == numero && de_notas[antes] == de_notas[n]) }
         if repetida { continue }
-        let fuente = Almacen.fuentes(id, numero, 1)?.fuentes
+        let fuente = Almacen.fuente(id, numero)?
         let tramos = if de_notas[n] { Almacen.notas_de_video(id, numero)?.notas.clone() } else { Almacen.texto_de_fuente(id, numero)? }
-        let sin_fuente: Option<str> = if fuente.is_empty() || fuente[0].numero != numero {
+        let sin_fuente: Option<str> = if fuente.is_none() {
             .Some("No existe la fuente $numero en esta investigación.")
         } else if tramos.is_empty() && de_notas[n] {
             .Some("La fuente $numero no tiene notas de vídeo que citar: Gemini no la ha visto.")
         } else if tramos.is_empty() {
-            .Some("La fuente $numero no tiene texto que citar. ${fuente[0].sin_texto}")
+            .Some("La fuente $numero no tiene texto que citar. ${if fuente is .Some(f) { f.sin_texto.clone() } else { "" }}")
         } else {
             .None
         }

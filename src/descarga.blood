@@ -20,7 +20,7 @@ pub struct Descarga {
 }
 
 /// Espera la pausa del encargo y pide una dirección, una sola vez.
-pub fn descargar(direccion: str, e: Encargo) -> Descarga needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+pub fn descargar(direccion: str, e: PedidoDeCanal) -> Descarga needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     if descarga_anfitrion(direccion) is .None { fail .Fallo { motivo: "La dirección no es válida." } }
     descarga_pausa(e)?
     let orden = Orden {
@@ -63,7 +63,7 @@ pub fn descargar(direccion: str, e: Encargo) -> Descarga needs { Programas, std.
 }
 
 /// Lo que se espera antes de cada petición, para no agobiar a nadie.
-pub fn descarga_pausa(e: Encargo) needs { std.tasks.Tasks } fails { FalloCanal } {
+pub fn descarga_pausa(e: PedidoDeCanal) needs { std.tasks.Tasks } fails { FalloCanal } {
     if (try std.tasks.sleep(std.time.Duration { ns: (e.pausa_ms * 1_000_000).to_i64() })).is_err() { fail .Cancelado }
 }
 

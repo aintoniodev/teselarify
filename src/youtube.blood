@@ -56,7 +56,7 @@ priv struct YoutubeTrozo { utf8: Option<str> = .None }
 // --- Buscar ---
 
 /// Primero los enlaces. Después, por turnos, las cuentas y las búsquedas.
-pub fn youtube_buscar(e: Encargo) -> Busqueda needs { Programas } fails { FalloCanal } {
+pub fn youtube_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas } fails { FalloCanal } {
     let cuentas = elegidas_cuentas(e.peticion, "youtube")
     let lista = elegidas_enlaces(e.peticion, "youtube")
     let listas: Vec<Vec<Candidata>> = []
@@ -87,7 +87,7 @@ pub fn youtube_buscar(e: Encargo) -> Busqueda needs { Programas } fails { FalloC
 }
 
 /// Los vídeos de una página de resultados o de una cuenta, sin leerlos uno a uno.
-priv fn youtube_listar(direccion: str, cuantas: i64, e: Encargo) -> Vec<Candidata> needs { Programas } fails { FalloCanal } {
+priv fn youtube_listar(direccion: str, cuantas: i64, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas } fails { FalloCanal } {
     let salida = youtube_llamar([
         "--flat-playlist", "--extractor-args", "youtubetab:approximate_date",
         "--playlist-items", "1:$cuantas", "-J", "--", direccion.clone(),
@@ -109,7 +109,7 @@ priv fn youtube_listar(direccion: str, cuantas: i64, e: Encargo) -> Vec<Candidat
 /// Los términos excluidos van con un menos delante, que YouTube entiende.
 priv fn youtube_direccion(busqueda: str, p: Peticion) -> str {
     let texto = busqueda.clone()
-    for termino in p.excluidos { texto.push(" -\"${std.text.join(papers_palabras(termino), " ")}\"") }
+    for termino in p.excluidos { texto.push(" -\"${std.text.join(texto_palabras(termino), " ")}\"") }
     let direccion = "https://www.youtube.com/results?search_query="
     std.url.encode_form(mut direccion, texto)
     direccion.push("&sp=${youtube_filtro(p.dias(), p.orden == "interaccion")}")
@@ -154,7 +154,7 @@ priv fn youtube_enlace(clave: str) -> str { "https://www.youtube.com/watch?v=$cl
 
 // --- Leer un vídeo ---
 
-pub fn youtube_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs } fails { FalloCanal } {
+pub fn youtube_leer(c: Candidata, e: PedidoDeCanal) -> Lectura needs { Programas, std.sys.Fs } fails { FalloCanal } {
     elegidas_comprobar(c)?
     let salida = youtube_llamar(["--no-playlist", "-J", "--", youtube_enlace(c.clave)], e, 1)?
     let .Ok(v) = try std.json.decode_bytes<YoutubeVideo>(salida.salida.view_of()) else {
@@ -315,7 +315,7 @@ priv fn youtube_idioma_base(clave: str) -> str {
 
 /// Baja solo los subtítulos elegidos, con los datos que yt-dlp ya había dado: así no vuelve a
 /// leer el vídeo. Si no se puede, la fuente se guarda sin texto y con el motivo.
-priv fn youtube_texto(v: YoutubeVideo, datos: std.bytes.Bytes, e: Encargo) -> (Texto, Option<str>) needs { Programas, std.sys.Fs } fails { FalloCanal } {
+priv fn youtube_texto(v: YoutubeVideo, datos: std.bytes.Bytes, e: PedidoDeCanal) -> (Texto, Option<str>) needs { Programas, std.sys.Fs } fails { FalloCanal } {
     let .Some(eleccion) = youtube_elegir(v) else {
         let motivo = if youtube_idiomas(v.automatic_captions).is_empty() {
             "El vídeo no tiene subtítulos."
@@ -335,7 +335,7 @@ priv fn youtube_texto(v: YoutubeVideo, datos: std.bytes.Bytes, e: Encargo) -> (T
     }
 }
 
-priv fn youtube_bajar_texto(eleccion: YoutubeEleccion, datos: std.bytes.Bytes, e: Encargo) -> Texto needs { Programas, std.sys.Fs } fails { FalloCanal } {
+priv fn youtube_bajar_texto(eleccion: YoutubeEleccion, datos: std.bytes.Bytes, e: PedidoDeCanal) -> Texto needs { Programas, std.sys.Fs } fails { FalloCanal } {
     let clave = eleccion.clave.clone()
     try {
         std.sys.Fs.write_atomic(std.path.join(e.carpeta, "video.json"), datos.view_of())?
@@ -388,7 +388,7 @@ priv fn youtube_tramos(s: YoutubeSubtitulos) -> Vec<Tramo> {
 // --- Lanzar yt-dlp ---
 
 /// Lanza yt-dlp dentro de la carpeta de paso. `veces` alarga el tiempo límite.
-priv fn youtube_llamar(argumentos: Vec<str>, e: Encargo, veces: u64) -> Salida needs { Programas } fails { FalloCanal } {
+priv fn youtube_llamar(argumentos: Vec<str>, e: PedidoDeCanal, veces: u64) -> Salida needs { Programas } fails { FalloCanal } {
     let todos: Vec<str> = ["--ignore-config", "--no-plugin-dirs", "--no-update", "--color", "never"]
     for a in argumentos { todos.push(a.clone()) }
     let orden = Orden {

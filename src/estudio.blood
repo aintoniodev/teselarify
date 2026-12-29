@@ -106,7 +106,7 @@ priv fn estudio_cifras(texto: str) -> bool {
 // --- Recoger ---
 
 /// En un estudio no se busca: la única candidata es la pedida. arXiv da aquí mismo su ficha.
-pub fn estudio_buscar(e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+pub fn estudio_buscar(e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let (canal, pieza) = estudio_leer_enlace(e.peticion.estudio) catch { PeticionNoValida { motivo } => fail .Fallo { motivo } }
     if canal != "papers" { return Busqueda { candidatas: [pieza] } }
     let direccion = "https://export.arxiv.org/api/query"
@@ -125,7 +125,7 @@ pub fn estudio_buscar(e: Encargo) -> Busqueda needs { Almacen, Programas, std.sy
 }
 
 /// Lo que no encaja en una investigación, en un estudio es un fallo: no hay otra fuente.
-pub fn estudio_lectura(e: Encargo, leida: Lectura) -> Lectura fails { FalloCanal } {
+pub fn estudio_lectura(e: PedidoDeCanal, leida: Lectura) -> Lectura fails { FalloCanal } {
     if !e.peticion.estudio.is_empty() && leida is .Descartada { motivo } { fail .Fallo { motivo: motivo.clone() } }
     leida.clone()
 }
@@ -134,16 +134,10 @@ pub fn estudio_lectura(e: Encargo, leida: Lectura) -> Lectura fails { FalloCanal
 pub fn estudio_fallo(i: DetalleInvestigacion) -> str {
     if !i.faltan.is_empty() { return "No se pudo leer: ${i.faltan[0].motivo}" }
     if i.canales.is_empty() { return "No se pudo leer." }
-    let motivo = i.canales[0].motivo.clone()
-    if (try motivo.split_once(" con fallo). ")) is .Ok(partes) { motivo = partes.after.clone() }
-    "No se pudo leer: $motivo"
+    "No se pudo leer: ${recogida_sin_cuentas(i.canales[0].motivo)}"
 }
 
 // --- Contar lo que hay y lo que falta ---
-
-pub fn estudio_en_marcha(estado: str) -> bool {
-    !(estado == "completa" || estado == "incompleta" || estado == "fallida" || estado == "cancelada")
-}
 
 @derive(std.Json)
 pub struct NotasDeEstudio {
@@ -160,7 +154,7 @@ pub fn estudio_notas(i: DetalleInvestigacion) -> NotasDeEstudio {
         let de_youtube = !i.canales.is_empty() && i.canales[0].canal == "youtube"
         return NotasDeEstudio { estado: "no hay", cuantas: 0, aviso: if de_youtube { "Se pidió no ver el vídeo." } else { "Gemini solo ve vídeos de YouTube." } }
     }
-    if estudio_en_marcha(i.estado) { return NotasDeEstudio { estado: "en marcha", cuantas: 0, aviso: v.aviso.clone() } }
+    if !estado_final(i.estado) { return NotasDeEstudio { estado: "en marcha", cuantas: 0, aviso: v.aviso.clone() } }
     let aviso = v.aviso.clone()
     if !v.elegidos.is_empty() {
         let e = v.elegidos[0]
@@ -179,10 +173,10 @@ pub fn estudio_falta(f: Fuente, notas: NotasDeEstudio) -> str {
         if f.canal == "youtube" { return "$motivo Su descripción se puede leer en el original, pero no sustituye a lo que se dice en el vídeo." }
         return "$motivo Solo se han guardado su autor, su fecha y sus cifras: lo demás está en el original."
     }
-    if f.tipo_texto.contains("sin transcripción") {
+    if f.tipo_texto == TEXTO_DESCRIPCION_DE_VIDEO {
         return "Falta la transcripción: solo hay descripción. La guía puede recoger lo que dice esa descripción, no lo que se dice o se ve en el vídeo. Si es corta, dará para pocas lecciones."
     }
-    if f.tipo_texto == "resumen" { return "Solo está el resumen del paper, no su texto completo. La guía puede enseñar lo que dice el resumen; los métodos y los detalles están en el original." }
+    if f.tipo_texto == TEXTO_RESUMEN { return "Solo está el resumen del paper, no su texto completo. La guía puede enseñar lo que dice el resumen; los métodos y los detalles están en el original." }
     ""
 }
 

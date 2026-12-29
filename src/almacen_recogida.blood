@@ -1,0 +1,126 @@
+/// La recogida en el almacén: la cola, las candidatas y las fuentes. Nada de esto cambia una
+/// investigación que ya no esté recogiendo.
+namespace teselarify
+
+priv fn almacen_siguiente(mut db: bsqlite.Database) -> Option<Pendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query("SELECT id, tema, iniciada_en, peticion FROM investigaciones WHERE estado IN ('recogiendo', 'en cola') ORDER BY estado = 'en cola', iniciada_en, id LIMIT 1")?
+    if filas.is_empty() { return .None }
+    let id = almacen_entero(filas, 0, 0)
+    let _ = db.exec_params("UPDATE investigaciones SET estado = 'recogiendo' WHERE id = ?", [.Int(id)])?
+    .Some(Pendiente {
+        id,
+        tema: almacen_texto(filas, 0, 1),
+        iniciada_en: almacen_texto(filas, 0, 2),
+        peticion: almacen_peticion(almacen_texto(filas, 0, 3)),
+    })
+}
+
+priv fn almacen_sigue_recogiendo(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query_params("SELECT 1 FROM investigaciones WHERE id = ? AND estado = 'recogiendo'", [.Int(id)])?.is_empty()
+}
+
+priv fn almacen_terminar_recogida(mut db: bsqlite.Database, id: i64, estado: str, motivo: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ? AND estado = 'recogiendo'", [.text(estado), .text(motivo), .Int(id)])?
+}
+
+priv fn almacen_canales_pendientes(mut db: bsqlite.Database, id: i64) -> Vec<CanalPendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT canal, pedidas, buscado FROM canales WHERE investigacion = ? AND terminado = 0 ORDER BY orden", [.Int(id)])?
+    let lista: Vec<CanalPendiente> = []
+    for i in 0..filas.len() {
+        lista.push(CanalPendiente {
+            canal: almacen_texto(filas, i, 0),
+            pedidas: almacen_entero(filas, i, 1),
+            buscado: almacen_entero(filas, i, 2) != 0,
+        })
+    }
+    lista
+}
+
+priv fn almacen_guardar_candidatas(mut db: bsqlite.Database, id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>, aviso: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        for c in lista {
+            let _ = t.exec_params(
+                "INSERT OR IGNORE INTO candidatas (investigacion, canal, clave, titulo, enlace, datos) VALUES (?, ?, ?, ?, ?, ?)",
+                [.Int(id), .text(canal), .text(c.clave), .text(c.titulo), .text(c.enlace), .text(c.datos)],
+            )?
+        }
+        let _ = t.exec_params("UPDATE canales SET pedidas = ?, buscado = 1, motivo = ? WHERE investigacion = ? AND canal = ?", [.Int(pedidas), .text(aviso), .Int(id), .text(canal)])?
+    }?
+}
+
+priv fn almacen_terminar_canal(mut db: bsqlite.Database, id: i64, canal: str, estado: str, motivo: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return }
+    db.transaction_immediate { mut t =>
+        let _ = t.exec_params(
+            "UPDATE canales SET estado = ?, motivo = TRIM(motivo || ' ' || ?), terminado = 1 WHERE investigacion = ? AND canal = ?",
+            [.text(estado), .text(motivo), .Int(id), .text(canal)],
+        )?
+        if !motivo.is_empty() {
+            let _ = t.exec_params("UPDATE candidatas SET estado = 'olvidada' WHERE investigacion = ? AND canal = ? AND estado = 'pendiente'", [.Int(id), .text(canal)])?
+        }
+    }?
+}
+
+priv fn almacen_repartir_lo_que_falta(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return false }
+    let .Some(i) = almacen_investigacion(mut db, id)? else { return false }
+    let filas = db.query_params("SELECT canal FROM candidatas WHERE investigacion = ? AND estado = 'pendiente' GROUP BY canal ORDER BY MIN(id)", [.Int(id)])?
+    let faltan = i.max_fuentes - i.fuentes
+    if faltan <= 0 || filas.is_empty() { return false }
+    db.transaction_immediate { mut t =>
+        for n in 0..filas.len() {
+            let quedan = (filas.len() - n).to_i64()
+            let parte = (faltan + quedan - 1) / quedan
+            faltan -= parte
+            let _ = t.exec_params("UPDATE canales SET pedidas = pedidas + ?, terminado = 0 WHERE investigacion = ? AND canal = ?", [.Int(parte), .Int(id), .text(almacen_texto(filas, n, 0))])?
+        }
+    }?
+    true
+}
+
+priv fn almacen_siguiente_candidata(mut db: bsqlite.Database, id: i64, canal: str) -> Option<Candidata> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT clave, titulo, enlace, datos FROM candidatas WHERE investigacion = ? AND canal = ? AND estado = 'pendiente' ORDER BY id LIMIT 1", [.Int(id), .text(canal)])?
+    if filas.is_empty() { return .None }
+    .Some(Candidata {
+        clave: almacen_texto(filas, 0, 0),
+        titulo: almacen_texto(filas, 0, 1),
+        enlace: almacen_texto(filas, 0, 2),
+        datos: almacen_texto(filas, 0, 3),
+    })
+}
+
+priv fn almacen_cerrar_candidata(mut db: bsqlite.Database, id: i64, canal: str, clave: str, estado: str, motivo: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return }
+    let _ = db.exec_params(
+        "UPDATE candidatas SET estado = ?, motivo = ? WHERE investigacion = ? AND canal = ? AND clave = ?",
+        [.text(estado), .text(motivo), .Int(id), .text(canal), .text(clave)],
+    )?
+}
+
+priv fn almacen_guardar_fuente(mut db: bsqlite.Database, id: i64, canal: str, c: Candidata, f: FuenteNueva) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return }
+    let (tipo, idioma, falta, tramos) = match f.texto {
+        .Hay { tipo, idioma, tramos } => (tipo.clone(), idioma.clone(), "", std.json.encode(tramos)),
+        .Falta(motivo) => ("", "", motivo.clone(), "[]"),
+    }
+    let huella = huella_a_bytes(match f.texto { .Hay { tramos, .. } => huella_de(tramos), .Falta(_) => [] })
+    db.transaction_immediate { mut t =>
+        let ultima = t.query_params("SELECT MAX(numero) FROM fuentes WHERE investigacion = ?", [.Int(id)])?
+        let numero = almacen_entero(ultima, 0, 0) + 1
+        let _ = t.exec_params(
+            "INSERT INTO fuentes (investigacion, numero, canal, titulo, autor, enlace, publicada_en, metricas, duracion_s, tipo_texto, idioma_texto, sin_texto, tramos, enlaces, huella) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                .Int(id), .Int(numero), .text(canal), .text(f.titulo), .text(f.autor), .text(c.enlace),
+                match f.publicada_en { .Some(fecha) => .text(fecha), .None => .Null },
+                .text(std.json.encode(f.metricas)),
+                match f.duracion_s { .Some(s) => .Int(s), .None => .Null },
+                .text(tipo), .text(idioma), .text(falta), .text(tramos),
+                match f.enlaces { .Some(lista) => .text(std.json.encode(lista)), .None => .Null },
+                .blob(huella.view_of()),
+            ],
+        )?
+        let _ = t.exec_params("UPDATE candidatas SET estado = 'recogida', datos = '' WHERE investigacion = ? AND canal = ? AND clave = ?", [.Int(id), .text(canal), .text(c.clave)])?
+        almacen_estudio_leido(mut t, id, f.titulo, !tipo.is_empty())?
+        buscador_indexar(mut t, "fuente", id, numero)?
+    }?
+}

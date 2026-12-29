@@ -48,12 +48,7 @@ pub fn videos_atender(v: Videos) needs { Almacen, Programas, std.sys.Fs, std.sys
 /// Hasta que cambie algo o pasen cinco segundos: puede haber acabado una espera de cuota.
 priv fn videos_descansar(visto: u64) needs { Almacen, std.tasks.Tasks } {
     let vueltas: u64 = 0
-    while vueltas < 50 && visto == Almacen.avisos() && videos_dormir(100) { vueltas += 1 }
-}
-
-/// Da `false` si se ha cancelado la tarea.
-priv fn videos_dormir(ms: i64) -> bool needs { std.tasks.Tasks } {
-    (try std.tasks.sleep(std.time.Duration { ns: ms * 1_000_000 })).is_ok()
+    while vueltas < 50 && visto == Almacen.avisos() && tarea_dormir(TAREA_PASO_MS) { vueltas += 1 }
 }
 
 priv fn videos_ahora() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
@@ -63,7 +58,7 @@ priv fn videos_vigilar(p: Pendiente, v: Videos) needs { Almacen, Programas, std.
     scope {
         let tarea = fork { videos_completo(p, v) }
         let visto: u64 = 0
-        while !tarea.is_finished() && videos_dormir(100) {
+        while !tarea.is_finished() && tarea_dormir(TAREA_PASO_MS) {
             let ahora = Almacen.avisos()
             if ahora == visto { continue }
             visto = ahora
@@ -80,7 +75,7 @@ priv fn videos_completo(p: Pendiente, v: Videos) needs { Almacen, Programas, std
         FalloAlmacen { motivo } => {
             std.sys.Stdio.eprintln("teselarify: no se pudieron ver los vídeos de la investigación ${p.id}: $motivo")
             let _ = try Almacen.terminar_videos(p.id, "redactando", "", "No se pudo guardar lo visto: $motivo")
-            let _ = videos_dormir(1000)
+            let _ = tarea_dormir(1000)
         }
     }
 }
@@ -151,7 +146,7 @@ priv enum FalloVideo {
 
 /// Ve un vídeo. Ante un límite por minuto o un fallo pasajero, espera y repite unas pocas veces.
 priv fn videos_ver_uno(p: Pendiente, v: Videos, clave: str, f: Fuente) -> GeminiVisto needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloVideo } {
-    let g = GeminiEncargo {
+    let g = GeminiPedido {
         modelo: v.modelo.clone(),
         clave: clave.clone(),
         video: f.enlace.clone(),
@@ -165,7 +160,7 @@ priv fn videos_ver_uno(p: Pendiente, v: Videos, clave: str, f: Fuente) -> Gemini
     let por_minuto: u64 = 0
     let pasajeros: u64 = 0
     loop {
-        videos_guardado(try videos_preparar_carpeta(v.carpeta))?
+        videos_guardado(try tarea_vaciar_carpeta(v.carpeta))?
         // Se apunta entero antes de pedirlo: si Teselarify se cierra a medias, ya puede estar gastado.
         let uso = UsoDeGemini { momento: videos_ahora(), modelo: v.modelo.clone(), investigacion: p.id, fuente: f.numero, segundos: g.duracion_s, gasto: GeminiGasto {}, resultado: "en curso" }
         uso.id = videos_apuntar(uso)?
@@ -206,7 +201,7 @@ priv fn videos_ver_uno(p: Pendiente, v: Videos, clave: str, f: Fuente) -> Gemini
         if fallo is .PorMinuto(_) {
             videos_guardado(try Almacen.avisar_videos(p.id, "Gemini limita las peticiones por minuto: se sigue en ${espera_ms / 1000} segundos.", 0))?
         }
-        if !videos_dormir(espera_ms) { fail .Gemini { fallo: .Cancelado } }
+        if !tarea_dormir(espera_ms) { fail .Gemini { fallo: .Cancelado } }
         videos_guardado(try Almacen.avisar_videos(p.id, "", 0))?
     }
 }
@@ -274,15 +269,6 @@ priv fn videos_aviso_final(p: Pendiente) -> str needs { Almacen } fails { FalloA
     let pedidos = p.peticion.videos ?? 0
     if elegidos < pedidos { return "Se pidieron $pedidos vídeos y solo $elegidos se podían ver." }
     ""
-}
-
-priv fn videos_preparar_carpeta(carpeta: str) needs { std.sys.Fs } fails { FalloAlmacen } {
-    try {
-        if std.sys.Fs.exists(carpeta)? { std.sys.Fs.remove_tree(carpeta)? }
-        std.sys.Fs.make_dir_all(carpeta)?
-    } catch {
-        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede usar la carpeta de paso ($kind)" }
-    }
 }
 
 // --- Elegir ---

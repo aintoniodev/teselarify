@@ -1,0 +1,35 @@
+/// Los campos de un plan que solo admiten unos valores. De aquí salen su comprobación, el
+/// formulario del panel y lo que se le dice a un agente.
+namespace teselarify
+
+/// Valor, cómo lo llama el panel y el número que le toca: fuentes o días.
+const PROFUNDIDADES: [(str, str, i64); 3] = [("rapida", "Rápida: 60 fuentes", 60), ("normal", "Normal: 180 fuentes", 180), ("profunda", "Profunda: 300 fuentes", 300)]
+/// Con 0 días no hay límite.
+const ANTIGUEDADES: [(str, str, i64); 6] = [("24h", "24 horas", 1), ("7d", "7 días", 7), ("30d", "30 días", 30), ("90d", "90 días", 90), ("365d", "Un año", 365), ("todo", "Sin límite", 0)]
+const ORDENES: [(str, str, i64); 3] = [("relevancia", "Relevancia", 0), ("interaccion", "Más interacción", 0), ("recientes", "Más recientes", 0)]
+const CUOTA_AGOTADA: [(str, str, i64); 2] = [("terminar", "Terminar con lo que haya", 0), ("esperar", "Esperar a que se renueve", 0)]
+
+/// El título y el número de un valor, si es de la lista.
+pub fn opcion_de(lista: [(str, str, i64)], valor: str) -> Option<(str, i64)> {
+    for (suyo, titulo, numero) in lista {
+        if suyo == valor { return .Some((titulo.clone(), numero)) }
+    }
+    .None
+}
+
+pub fn opcion_validar(lista: [(str, str, i64)], campo: str, valor: str) fails { PeticionNoValida } {
+    if opcion_de(lista, valor).is_some() { return }
+    let texto = "$campo tiene que ser "
+    for i in 0..lista.len() {
+        if i > 0 { texto.push(if i + 1 == lista.len() { " o " } else { ", " }) }
+        texto.push(lista[i].0)
+    }
+    fail PeticionNoValida { motivo: "$texto." }
+}
+
+/// Para un `enum` de JSON Schema: `["a","b"]`.
+pub fn opcion_enum(lista: [(str, str, i64)]) -> str {
+    let valores: Vec<str> = []
+    for (valor, _, _) in lista { valores.push(valor.clone()) }
+    std.json.encode(valores)
+}

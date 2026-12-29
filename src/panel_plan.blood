@@ -7,11 +7,6 @@
 /// Los botones que se lo encargan a un agente están en `panel_agente.blood`.
 namespace teselarify
 
-const OPCIONES_DE_PROFUNDIDAD: [(str, str); 3] = [("rapida", "Rápida: 60 fuentes"), ("normal", "Normal: 180 fuentes"), ("profunda", "Profunda: 300 fuentes")]
-const OPCIONES_DE_ANTIGUEDAD: [(str, str); 6] = [("24h", "24 horas"), ("7d", "7 días"), ("30d", "30 días"), ("90d", "90 días"), ("365d", "Un año"), ("todo", "Sin límite")]
-const OPCIONES_DE_ORDEN: [(str, str); 3] = [("relevancia", "Relevancia"), ("interaccion", "Más interacción"), ("recientes", "Más recientes")]
-const OPCIONES_DE_CUOTA: [(str, str); 2] = [("terminar", "Terminar con lo que haya"), ("esperar", "Esperar a que se renueve")]
-
 // --- Leer lo escrito ---
 
 /// El valor de un campo, o nada si no está.
@@ -186,10 +181,10 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>, repetido: bool
         <form class="plan" method="post" action="$ruta">
         <label>Tema <input name="tema" required value="${formulario_valor(campos, "tema")}"></label>
         <label>Objetivo <textarea name="objetivo" rows="2">${formulario_valor(campos, "objetivo")}</textarea></label>
-        ${panel_opciones(campos, "profundidad", "Profundidad", OPCIONES_DE_PROFUNDIDAD)}
-        ${panel_opciones(campos, "antiguedad", "Antigüedad máxima", OPCIONES_DE_ANTIGUEDAD)}
-        ${panel_opciones(campos, "orden", "Leer antes", OPCIONES_DE_ORDEN)}
-        ${panel_opciones(campos, "cuota_agotada", "Si se acaba la cuota de Gemini", OPCIONES_DE_CUOTA)}
+        ${panel_opciones(campos, "profundidad", "Profundidad", PROFUNDIDADES[..])}
+        ${panel_opciones(campos, "antiguedad", "Antigüedad máxima", ANTIGUEDADES[..])}
+        ${panel_opciones(campos, "orden", "Leer antes", ORDENES[..])}
+        ${panel_opciones(campos, "cuota_agotada", "Si se acaba la cuota de Gemini", CUOTA_AGOTADA[..])}
         <div class="varios">
         <label>Total de fuentes, de 10 a 1000 <input name="max_fuentes" inputmode="numeric" placeholder="Las de la profundidad o el reparto" value="${formulario_valor(campos, "max_fuentes")}"></label>
         <label>Idioma de las fuentes <input name="idioma_fuentes" placeholder="Cualquiera (o es, en…)" value="${formulario_valor(campos, "idioma_fuentes")}"></label>
@@ -216,13 +211,14 @@ priv fn panel_plan_canal(campos: Vec<(str, str)>, canal: str) -> html.Html {
     } else {
         html"<input type=\"checkbox\" name=\"usar-$canal\" value=\"si\">"
     }
-    let nota = if canal == "tiktok" { "No se puede buscar por tema: necesita cuentas o enlaces." } else { canal_desactivado(canal) ?? "" }
-    let busquedas = if canal == "tiktok" { html.Html.empty() } else {
+    let se_busca = canal_se_busca(canal)
+    let nota = if se_busca { canal_desactivado(canal) ?? "" } else { "No se puede buscar por tema: necesita cuentas o enlaces." }
+    let busquedas = if !se_busca { html.Html.empty() } else {
         html"""
         <label>Búsquedas, una por línea <textarea name="busquedas-$canal" rows="3" placeholder="El tema tal cual">${formulario_valor(campos, "busquedas-$canal")}</textarea></label>
         """
     }
-    let cuentas = if elegidas_cuenta_vale(canal, "a") is .None { html.Html.empty() } else {
+    let cuentas = if canal_rasgos(canal).cuenta_maxima == 0 { html.Html.empty() } else {
         html"""
         <label>Cuentas, una por línea <textarea name="cuentas-$canal" rows="3">${formulario_valor(campos, "cuentas-$canal")}</textarea></label>
         """
@@ -253,10 +249,10 @@ priv fn panel_plan_canal(campos: Vec<(str, str)>, canal: str) -> html.Html {
 }
 
 /// Botones y no un desplegable: `html` no deja insertar opciones dentro de `<select>`.
-priv fn panel_opciones(campos: Vec<(str, str)>, nombre: str, titulo: str, opciones: [(str, str)]) -> html.Html {
+priv fn panel_opciones(campos: Vec<(str, str)>, nombre: str, titulo: str, opciones: [(str, str, i64)]) -> html.Html {
     let elegida = formulario_valor(campos, nombre)
     let filas: Vec<html.Html> = []
-    for (valor, texto) in opciones {
+    for (valor, texto, _) in opciones {
         filas.push(if valor == elegida {
             html"<label><input type=\"radio\" name=\"$nombre\" value=\"$valor\" checked> $texto</label>"
         } else {
