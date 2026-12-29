@@ -195,6 +195,15 @@ class PorMcp(ConYoutube):
         self.assertIn("Estudio de una fuente", inicio)
         self.assertEqual(inicio.count("Estudio de una fuente"), 1)
 
+    def test_un_estudio_no_cuenta_como_tema_ya_investigado(self):
+        estudio = self.terminado(YOUTUBE)["id"]
+        self.servidor.usar("entregar_guia", id=estudio, numero=1, **guia())
+        # El título del vídeo, que es el tema del estudio, pedido como investigación.
+        nueva = self.servidor.usar("iniciar_investigacion", tema="Sodio frente a litio", canales=["youtube"], max_fuentes=1)
+        self.assertNotIn("iniciada", nueva)
+        self.assertNotEqual(nueva["id"], estudio)
+        self.assertEqual((nueva["tema"], nueva["estudio"]), ("Sodio frente a litio", ""))
+
     def test_cancelado_no_vuelve_a_empezar_solo(self):
         self.servidor.programas.retener(UNO)
         numero = self.estudiar(YOUTUBE)["id"]
