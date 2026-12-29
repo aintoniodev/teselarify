@@ -1,0 +1,177 @@
+/// La guía de una fuente en el panel.
+namespace teselarify
+
+/// Lo que se enseña en la página de la fuente: cómo pedir su guía o dónde está.
+pub fn panel_guia_en_fuente(id: i64, f: Fuente, hay: bool, pedida: bool) -> html.Html {
+    let ruta = "/investigaciones/$id/fuentes/${f.numero}/guia"
+    if f.tipo_texto.is_empty() { return panel_guia_imposible(f) }
+    if hay {
+        return html"""
+        <p><a href="$ruta"><strong>Ver la guía de lecciones</strong></a></p>
+        """
+    }
+    if pedida {
+        return html"""
+        <p><strong>Guía pedida.</strong> <a href="$ruta">Qué hacer mientras tanto</a></p>
+        """
+    }
+    panel_guia_pedir(ruta)
+}
+
+priv fn panel_guia_pedir(ruta: str) -> html.Html {
+    html"""
+        <form method="post" action="$ruta"><button>Pedir una guía de lecciones</button></form>
+        """
+}
+
+priv fn panel_guia_imposible(f: Fuente) -> html.Html {
+    html"""
+        <p class="vacio">No se puede hacer una guía: esta fuente no tiene texto. ${f.sin_texto}</p>
+        """
+}
+
+/// `idioma` es el de la guía; `anfitrion`, dónde escucha Teselarify, y `s`, lo que hay que señalar.
+pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada>, pedida: bool, anfitrion: str, s: Option<Senalado>) -> html.Html {
+    let fuente = "/investigaciones/$id/fuentes/${f.numero}"
+    let partes: Vec<html.Html> = [html"""
+        <p><a href="$fuente">Volver a la fuente</a></p>
+        <p>${panel_ficha(f)}</p>
+        """]
+    if f.tipo_texto.is_empty() {
+        partes.push(panel_guia_imposible(f))
+    } else if pedida {
+        partes.push(panel_guia_espera(anfitrion, guardada.is_some()))
+    } else if guardada.is_none() {
+        partes.push(html"""
+        <p>Esta fuente todavía no tiene guía.</p>
+        """)
+        partes.push(panel_guia_pedir("$fuente/guia"))
+    }
+    if guardada is .Some(g) {
+        partes.push(panel_guia_contenido(fuente, f, idioma, g, s))
+        if !pedida {
+            partes.push(html"""
+        <form method="post" action="$fuente/guia/rehacer"><button>Rehacer la guía</button> <span class="estado">Esta se conserva hasta que haya otra.</span></form>
+        """)
+        }
+    }
+    panel_pagina("Guía: ${f.titulo}", html"""
+        $partes
+        """)
+}
+
+/// El panel todavía no inicia agentes, así que explica cómo pedírselo al que ya se tiene.
+priv fn panel_guia_espera(anfitrion: str, hay_otra: bool) -> html.Html {
+    let mientras = if hay_otra { "Mientras tanto, abajo sigue la anterior." } else { "Aparecerá aquí en cuanto la entregue." }
+    html"""
+        <div data-en-marcha="si">
+        <p><strong>Guía pedida.</strong> La escribe tu agente, y Teselarify comprueba sus citas. $mientras</p>
+        <ol>
+        <li>Conecta tu agente, si no lo has hecho antes:<br><code>claude mcp add --transport http teselarify http://$anfitrion/mcp</code><br><code>codex mcp add teselarify --url http://$anfitrion/mcp</code></li>
+        <li>Dile: <code>Escribe las guías pedidas en Teselarify: míralas con listar_guias_pedidas, lee cada fuente con obtener_guia y entrégalas con entregar_guia.</code></li>
+        </ol>
+        </div>
+        """
+}
+
+priv fn panel_guia_contenido(fuente: str, f: Fuente, idioma: str, guardada: GuiaGuardada, s: Option<Senalado>) -> html.Html {
+    let g = guardada.guia
+    let lecciones: Vec<html.Html> = []
+    if g.lecciones.len() < LECCIONES_MINIMAS {
+        lecciones.push(html"""
+        <p><span class="estado">Por qué hay menos de $LECCIONES_MINIMAS:</span> ${g.por_que_menos}</p>
+        """)
+    }
+    for n in 0..g.lecciones.len() {
+        let l = g.lecciones[n]
+        let parte = "lecciones-${n + 1}"
+        lecciones.push(html"""
+        <h3>${n + 1}. ${panel_senalado(s, parte, 0, l.titulo)}</h3>
+        <p>${panel_senalado(s, parte, 1, l.explicacion)}</p>
+        <p><span class="estado">Cómo aplicarlo:</span> ${panel_senalado(s, parte, 2, l.aplicacion)}</p>
+        ${panel_guia_citas(fuente, f, l.citas)}
+        """)
+    }
+    let cifras: Vec<html.Html> = []
+    for n in 0..g.cifras.len() {
+        let c = g.cifras[n]
+        let parte = "cifras-${n + 1}"
+        let aviso = if c.aviso.is_empty() { html.Html.empty() } else { html"""
+        <p class="fallo"><strong>Sin comprobar.</strong> ${c.aviso}</p>
+        """ }
+        cifras.push(html"""
+        <h3>${panel_senalado(s, parte, 0, c.valor)}</h3>
+        <p>${panel_senalado(s, parte, 1, c.significado)}</p>
+        $aviso
+        ${panel_guia_citas(fuente, f, c.citas)}
+        """)
+    }
+    let trampas: Vec<html.Html> = []
+    for n in 0..g.trampas.len() {
+        let t = g.trampas[n]
+        let parte = "trampas-${n + 1}"
+        trampas.push(html"""
+        <h3>${panel_senalado(s, parte, 0, t.trampa)}</h3>
+        <p><span class="estado">Cómo evitarla:</span> ${panel_senalado(s, parte, 1, t.como_evitarla)}</p>
+        ${panel_guia_citas(fuente, f, t.citas)}
+        """)
+    }
+    let pasos: Vec<html.Html> = []
+    for n in 0..g.pasos.len() {
+        pasos.push(html"""
+        <li>${panel_senalado(s, "pasos-${n + 1}", 0, g.pasos[n])}</li>
+        """)
+    }
+    html"""
+        <section class="informe" lang="$idioma">
+        <h2>Idea central</h2>
+        <p>${panel_senalado(s, "idea_central", 0, g.idea_central.texto)}</p>
+        ${panel_guia_citas(fuente, f, g.idea_central.citas)}
+        <h2>Lecciones</h2>
+        $lecciones
+        <h2>Cifras</h2>
+        ${panel_guia_o_nada(cifras)}
+        <h2>Trampas</h2>
+        ${panel_guia_o_nada(trampas)}
+        <h2>Lista de pasos</h2>
+        <ol>$pasos</ol>
+        </section>
+        <p class="estado">Guardada el <time datetime="${guardada.creada_en}">${guardada.creada_en}</time></p>
+        """
+}
+
+priv fn panel_guia_o_nada(partes: Vec<html.Html>) -> html.Html {
+    if partes.is_empty() {
+        return html"""
+        <p class="vacio">La fuente no da ninguna.</p>
+        """
+    }
+    html"""
+        $partes
+        """
+}
+
+/// Cada cita con un enlace a su fragmento y, si se puede, otro al minuto del vídeo.
+priv fn panel_guia_citas(fuente: str, f: Fuente, citas: Vec<Cita>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for c in citas {
+        filas.push(html"""
+        <li id="cita-${c.numero}"><q dir="auto" lang="${f.idioma_texto}">${c.texto}</q> <a href="$fuente?guia=${c.numero}#cita">Ver en el texto</a>${panel_guia_minuto(f, c.inicio_ms)}</li>
+        """)
+    }
+    html"""
+        <ul class="citas">$filas</ul>
+        """
+}
+
+/// Solo YouTube admite el minuto en la dirección. En los demás se enseña sin enlace.
+priv fn panel_guia_minuto(f: Fuente, inicio_ms: Option<i64>) -> html.Html {
+    let .Some(ms) = inicio_ms else { return html.Html.empty() }
+    let minuto = panel_minuto(inicio_ms)
+    if f.canal != "youtube" { return html" · $minuto" }
+    let union = if f.enlace.contains("?") { "&" } else { "?" }
+    let enlace = "${f.enlace}${union}t=${ms / 1000}s"
+    html"""
+ · <a href="$enlace" rel="noreferrer">Vídeo en $minuto</a>
+"""
+}

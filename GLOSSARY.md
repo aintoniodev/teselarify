@@ -32,6 +32,10 @@ _Avoid_: Tendencia, afirmación viral
 El resultado de una investigación, con afirmaciones que citan sus fuentes.
 _Avoid_: Dossier, reporte
 
+**Guía**:
+Lo que enseña una sola fuente, en lecciones, cifras, trampas y pasos que citan su texto.
+_Avoid_: Resumen, lesson guide
+
 **Addon**:
 Una mejora opcional que se compara con la réplica base antes de adoptarse.
 _Avoid_: Plugin, modo

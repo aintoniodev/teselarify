@@ -26,6 +26,9 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes", RUTA_FUENTES, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}", RUTA_FUENTE, .Worker {})?
         b.add_with_plan(.Get, "/buscar", RUTA_BUSCAR, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}/guia", RUTA_GUIA, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/fuentes/{numero}/guia", RUTA_PEDIR_GUIA, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/fuentes/{numero}/guia/rehacer", RUTA_REHACER_GUIA, .Worker {})?
         b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
         b.add_with_plan(.Get, "/programas", RUTA_PROGRAMAS, .Worker {})?
         b.add_with_plan(.Get, "/api/programas", RUTA_API_PROGRAMAS, .Worker {})?
@@ -56,11 +59,14 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.t
             RUTA_INICIO => servidor_inicio(),
             RUTA_ESTILO => http.Response.text(200, PANEL_ESTILO.clone()).with_content_type("text/css; charset=utf-8"),
             RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
-            RUTA_INVESTIGACION => servidor_pagina(try servidor_investigacion(servidor_numero(req, 0), senalado_leer(servidor_consulta(req, "parte"), servidor_consulta(req, "trozo")))),
+            RUTA_INVESTIGACION => servidor_pagina(try servidor_investigacion(servidor_numero(req, 0), servidor_senalado(req))),
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
-            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req), buscador_leer_trozo(servidor_consulta(req, "trozo")))),
+            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")))),
             RUTA_FUENTES => servidor_pagina(try servidor_explorar(servidor_numero(req, 0), req)),
             RUTA_BUSCAR => servidor_pagina(try servidor_buscar(req)),
+            RUTA_GUIA => servidor_pagina(try servidor_guia(servidor_numero(req, 0), servidor_numero(req, 1), req.header("Host") ?? "", servidor_senalado(req))),
+            RUTA_PEDIR_GUIA => servidor_pedir_guia(servidor_numero(req, 0), servidor_numero(req, 1), false),
+            RUTA_REHACER_GUIA => servidor_pedir_guia(servidor_numero(req, 0), servidor_numero(req, 1), true),
             RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
             RUTA_PROGRAMAS => http.Response.html(200, panel_programas(programas_comprobar())),
             RUTA_API_PROGRAMAS => http.Response.json(200, programas_comprobar()),
@@ -100,8 +106,9 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
     .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe))
 }
 
-/// Con `cita`, señala en el texto lo que cita el informe con ese número. Si no, señala `trozo`.
-priv fn servidor_fuente(id: i64, numero: i64, cita: i64, trozo: Option<Cita>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+/// Con `cita`, señala en el texto lo que cita el informe con ese número. Con `de_guia`, lo que
+/// cita la guía. Si no, `trozo`, que viene del buscador y es una cita sin número.
+priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Option<Cita>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let lista = Almacen.fuentes(id, numero, 1)?.fuentes
     if lista.is_empty() || lista[0].numero != numero { return .None }
     let citada = trozo.clone()
@@ -113,11 +120,17 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64, trozo: Option<Cita>) ->
             }
         })
     }
-    .Some(panel_fuente(id, lista[0], Almacen.texto_de_fuente(id, numero)?, citada))
+    let vuelta = if citada is .Some(c) && c.numero > 0 { "/investigaciones/$id#cita-${c.numero}" } else { "/investigaciones/$id" }
+    if servidor_cita_de_guia(id, numero, de_guia)? is .Some(c) {
+        vuelta = "/investigaciones/$id/fuentes/$numero/guia#cita-${c.numero}"
+        citada = .Some(c.clone())
+    }
+    let guia = panel_guia_en_fuente(id, lista[0], Almacen.guia(id, numero)?.is_some(), Almacen.guia_pedida(id, numero)?)
+    .Some(panel_fuente(lista[0], Almacen.texto_de_fuente(id, numero)?, citada, vuelta, guia))
 }
 
-/// El número de `?cita=`, o 0.
-priv fn servidor_cita(req: http.Request) -> i64 { std.num.parse_i64(servidor_consulta(req, "cita")) ?? 0 }
+/// El número que sigue a `clave` (`cita` o `guia`) en la dirección, o 0.
+priv fn servidor_cita(req: http.Request, clave: str) -> i64 { std.num.parse_i64(servidor_consulta(req, clave)) ?? 0 }
 
 /// Un valor de los que van tras el `?`. Vacío si no está o está mal escrito.
 fn servidor_consulta(req: http.Request, clave: str) -> str {

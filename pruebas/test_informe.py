@@ -457,7 +457,7 @@ class Instrucciones(PruebaConServidor):
         [entregar] = [h for h in catalogo if h["name"] == "entregar_informe"]
         esquema = entregar["inputSchema"]
         self.assertEqual(set(esquema["required"]), {"id", *informe()})
-        self.assertEqual(set(esquema["properties"]), {"id", *informe()})
+        self.assertEqual(set(esquema["properties"]), {"id", *informe(), "origenes_comunes"})
         for seccion, contenido in informe().items():
             forma = esquema["properties"][seccion]
             if forma["type"] == "array":

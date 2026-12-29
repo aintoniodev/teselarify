@@ -2,6 +2,7 @@
 
 import contextlib
 import html
+import json
 import re
 import sqlite3
 import unittest
@@ -283,23 +284,91 @@ class Muchos(ConBiblioteca):
         self.assertEqual([r["titulo"] for r in self.buscar("sodio barato")["resultados"]], ["Seguidas", "Sueltas"])
 
 
+class EnGuias(ConBiblioteca):
+    CITA = {"texto": "el sodio es mucho más barato"}
+
+    def guia(self, **cambios):
+        lecciones = [{"titulo": f"Lección {n}", "explicacion": "Sale a cuenta.", "aplicacion": "Compara.", "citas": [self.CITA]} for n in range(8)]
+        lecciones[2]["aplicacion"] = "Pregunta a tres proveedores."
+        return {
+            "idea_central": {"texto": "Conviene por coste.", "citas": [self.CITA]},
+            "lecciones": lecciones,
+            "cifras": [],
+            "trampas": [{"trampa": "Olvidar la báscula", "como_evitarla": "Pésala antes", "citas": [self.CITA]}],
+            "pasos": ["Llama por teléfono"],
+            **cambios,
+        }
+
+    def test_encuentra_cualquier_parte_de_una_guia_y_la_senala(self):
+        numero = self.recogida()
+        self.servidor.usar("entregar_guia", id=numero, numero=1, **self.guia())
+        for texto, titulo in [
+            ("conviene por coste", "Idea central"),
+            ("pregunta a tres", "Lección: Lección 2"),
+            ("bascula pesala", "Trampa: Olvidar la báscula"),
+            ("telefono", "Paso 1"),
+        ]:
+            with self.subTest(texto):
+                [r] = self.buscar(texto, tipo="guia")["resultados"]
+                self.assertEqual((r["tipo"], r["investigacion"], r["numero"], r["titulo"]), ("guia", numero, 1, titulo))
+                self.assertEqual(marcado(self.abrir(r)), r["fragmento"])
+
+    def test_al_rehacer_una_guia_solo_se_encuentra_la_nueva(self):
+        numero = self.recogida()
+        self.servidor.usar("entregar_guia", id=numero, numero=1, **self.guia())
+        self.servidor.usar("entregar_guia", id=numero, numero=1, rehacer=True, **self.guia(pasos=["Escribe una carta"]))
+        self.assertEqual(self.buscar("telefono")["total"], 0)
+        self.assertEqual(self.buscar("escribe una carta")["total"], 1)
+        self.assertEqual(self.buscar("pregunta a tres")["total"], 1)
+        # Lo demás sigue en su sitio.
+        self.assertEqual(self.buscar("mucho mas barato", tipo="fuente")["total"], 1)
+
+
+# Las tablas de la versión que ya tenía informes y todavía no tenía buscador.
+ESQUEMA_ANTERIOR = """
+CREATE TABLE investigaciones (id INTEGER PRIMARY KEY, tema TEXT NOT NULL, estado TEXT NOT NULL, creada_en TEXT NOT NULL,
+    peticion TEXT NOT NULL DEFAULT '{}', motivo TEXT NOT NULL DEFAULT '');
+CREATE TABLE canales (investigacion INTEGER NOT NULL, orden INTEGER NOT NULL, canal TEXT NOT NULL, estado TEXT NOT NULL DEFAULT 'activo',
+    motivo TEXT NOT NULL DEFAULT '', pedidas INTEGER NOT NULL DEFAULT 0, buscado INTEGER NOT NULL DEFAULT 0, terminado INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (investigacion, canal));
+CREATE TABLE candidatas (id INTEGER PRIMARY KEY, investigacion INTEGER NOT NULL, canal TEXT NOT NULL, clave TEXT NOT NULL, titulo TEXT NOT NULL,
+    enlace TEXT NOT NULL, datos TEXT NOT NULL, estado TEXT NOT NULL DEFAULT 'pendiente', motivo TEXT NOT NULL DEFAULT '',
+    UNIQUE (investigacion, canal, clave));
+CREATE TABLE fuentes (id INTEGER PRIMARY KEY, investigacion INTEGER NOT NULL, numero INTEGER NOT NULL, canal TEXT NOT NULL, titulo TEXT NOT NULL,
+    autor TEXT NOT NULL, enlace TEXT NOT NULL, publicada_en TEXT, metricas TEXT NOT NULL, duracion_s INTEGER, tipo_texto TEXT NOT NULL,
+    idioma_texto TEXT NOT NULL, sin_texto TEXT NOT NULL, tramos TEXT NOT NULL, UNIQUE (investigacion, numero));
+CREATE TABLE informes (investigacion INTEGER PRIMARY KEY, creado_en TEXT NOT NULL, contenido TEXT NOT NULL);
+PRAGMA user_version = 3;
+"""
+
+
 class BaseAnterior(ConBiblioteca):
-    def test_lo_guardado_antes_de_que_hubiera_buscador_se_indexa_al_actualizar(self):
-        numero = self.completa()
-        self.servidor.parar()
-        # Deja la base como estaba en la versión anterior al buscador.
+    def preparar(self):
+        super().preparar()
+        self.servidor.datos.mkdir()
+        tramos = [{"texto": "Aquí se dice que el Sodio es"}, {"texto": "mucho más barato"}]
+        informe = {"veredicto": {"texto": "El sodio compensa.", "citas": [{"numero": 1, "fuente": 1, "texto": "el Sodio es"}]}}
         with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
-            for tabla in ["indice", "trozos", "indexados", "por_indexar"]:
-                base.execute(f"DROP TABLE {tabla}")
-            base.execute("PRAGMA user_version = 3")
+            base.executescript(ESQUEMA_ANTERIOR)
+            base.execute("INSERT INTO investigaciones (tema, estado, creada_en) VALUES ('Antigua', 'completa', '2026-01-01T00:00:00Z')")
+            base.execute("INSERT INTO informes VALUES (1, '2026-01-01T00:00:00Z', ?)", (json.dumps(informe),))
+            for n in range(1, 31):
+                base.execute(
+                    "INSERT INTO fuentes VALUES (NULL, 1, ?, 'youtube', ?, 'Ana', 'https://www.youtube.com/', NULL, '{}', NULL, 'subtítulos', 'es', '', ?)",
+                    (n, f"Fuente {n}", json.dumps(tramos)),
+                )
             base.commit()
-        self.servidor.arrancar()
+
+    def test_lo_guardado_antes_de_que_hubiera_buscador_se_indexa_al_actualizar(self):
         self.assertTrue(esperar_a(lambda: self.buscar("sodio")["sin_indexar"] == 0))
-        self.assertEqual({r["tipo"] for r in self.buscar("sodio", investigacion=numero)["resultados"]}, {"fuente", "informe"})
-        # Y lo nuevo se sigue añadiendo detrás.
-        otra = self.completa("Coches eléctricos")
+        self.assertEqual(self.buscar("sodio es mucho mas barato", investigacion=1)["total"], 30)
+        self.assertEqual(self.buscar("sodio compensa")["resultados"][0]["tipo"], "informe")
+        # No se indexa dos veces, y lo nuevo se añade sin mezclarse con lo anterior.
+        self.servidor.parar()
+        self.servidor.arrancar()
+        otra = self.completa()
         self.assertEqual(self.buscar("mucho mas barato", investigacion=otra)["total"], 1)
-        self.assertEqual(self.buscar("mucho mas barato")["total"], 2)
+        self.assertEqual(self.buscar("mucho mas barato")["total"], 31)
 
 
 if __name__ == "__main__":

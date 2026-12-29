@@ -2,7 +2,7 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe que redacta un agente. Falta ver los vídeos. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Falta ver los vídeos. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
 Es una herramienta local para una sola persona. Para TikTok e Instagram usa vías no oficiales, que incumplen las condiciones de esas redes. [Qué se puede leer de cada una](docs/redes.md).
 
@@ -62,6 +62,9 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
 | `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
+| `obtener_guia` | Guía de lecciones de una fuente, o el encargo de escribirla con el texto por partes |
+| `entregar_guia` | Comprueba la guía y la guarda si todo está en la fuente; si no, da todos los errores |
+| `listar_guias_pedidas` | Guías pedidas desde el panel que faltan por escribir |
 | `listar_investigaciones` | Todas las guardadas |
 | `comprobar_programas` | Qué programas externos hay |
 
@@ -105,13 +108,56 @@ Lo redacta el agente y lo comprueba Teselarify. Tiene veredicto, acciones, playb
 - Todo menos las siguientes investigaciones lleva una o más citas: el número de una fuente y un trozo literal de su texto, en su idioma original.
 - Solo se perdonan diferencias de espacios, mayúsculas y tipo de comillas. Una cita puede cruzar varios subtítulos.
 - Se rechaza la que cambia una palabra, parte una palabra o una cifra, tiene menos de 3 palabras o 12 letras, o pasa de 1.000 caracteres.
-- Un consenso cita al menos dos fuentes distintas. Todavía no se comprueba si son independientes.
+- Un consenso necesita al menos dos [orígenes](#menciones-y-orígenes), no solo dos fuentes.
 - Se guarda entero o no se guarda. Si algo falla, el agente recibe todos los errores, con su sección, elemento, cita y motivo.
 - En el panel, cada cita abre la página de su fuente con el trozo señalado.
 - Va en español si no se pide otro idioma al iniciar la investigación (`idioma`).
 - Caben 2.000 citas y 4 MiB.
 
 Que una cita exista prueba de dónde sale la afirmación, no que la fuente tenga razón ni que el agente la haya entendido bien.
+
+### Menciones y orígenes
+
+Diez vídeos que repiten el mismo hilo son diez menciones y un solo origen. Cada elemento de consenso enseña las dos cifras. Las calcula Teselarify comparando entre sí las fuentes que cita ese elemento, y une las que:
+
+- son la misma publicación, aunque su dirección esté escrita de otra forma;
+- llevan en su descripción un enlace a la misma pieza concreta: un vídeo, un hilo, un paper o un artículo. No cuentan portadas, perfiles, listas, tiendas, repositorios ni enlaces acortados;
+- tienen un texto casi idéntico: comparten al menos la mitad de sus grupos de tres palabras seguidas. Eso aguanta una palabra distinta de cada ocho. Dos textos propios sobre lo mismo comparten muchos menos;
+- el agente propone juntar en `origenes_comunes`, con un motivo. El informe enseña que es una propuesta suya. No puede separar lo que ha unido Teselarify.
+
+Si A comparte origen con B y B con C, los tres cuentan como uno. Una fuente que no se cita en ese elemento no hace de puente.
+
+El número es un tope, «hasta 4 orígenes», porque no encontrar relación entre dos fuentes no demuestra que sean independientes. Además dice cuántos no ha podido confirmar. Son los que no se pueden comparar bien, porque:
+
+- su texto es demasiado corto;
+- están en un idioma distinto del más común, o desconocido, y una traducción no se detecta;
+- su canal no dice qué enlaces llevan;
+- no se conoce su autor, o es el mismo que el de otro origen.
+
+Que no haya ninguno sin confirmar solo significa que se han comparado todos y no ha salido nada.
+
+Si queda un solo origen, el informe se rechaza y el agente recibe el motivo: por definición, un consenso tiene varios. Puede añadir otra fuente o llevar la afirmación a la síntesis, diciendo de dónde sale.
+
+No se detecta una copia parcial, una traducción ni un hilo contado con otras palabras y sin enlazarlo. Para eso están las propuestas del agente.
+
+## Guías de lecciones
+
+Una guía enseña lo que dice una sola fuente sin tener que verla entera: idea central, lecciones, cifras, trampas y lista de pasos. Sirve cualquier fuente con texto, de cualquier canal. Sin texto, se explica por qué no se puede.
+
+Hay dos formas de pedirla:
+
+- **Al agente**: «hazme la guía de la fuente 3 de la investigación 1».
+- **Desde el panel**: en la página de la fuente, «Pedir una guía de lecciones». Queda pedida hasta que un agente conectado la escribe; dile que mire `listar_guias_pedidas`. El panel todavía no inicia agentes por sí solo.
+
+La escribe el agente y la comprueba Teselarify, con las mismas reglas de citas que el informe y también entera o nada:
+
+- Tiene de 8 a 12 lecciones. Con menos, el agente tiene que explicar por qué la fuente no da para más, y el panel lo enseña.
+- La idea central y cada lección, cifra y trampa llevan citas. Cada cita enlaza a su fragmento y, en YouTube, a su minuto del vídeo. Los pasos son propuestas del agente y no llevan.
+- Una cifra que no aparece en su cita se rechaza. Se compara el valor: «1.500», «1500» y «1,5 mil» son lo mismo, y en español e inglés también se leen los números escritos con palabras.
+- Si no se puede decidir, como con «la mitad», «1,500» en español o un número en palabras en otro idioma, se guarda con el aviso «Sin comprobar».
+- Solo se comprueban las cifras de su apartado, no los números que aparezcan dentro de una lección.
+
+Una guía guardada se devuelve sin escribir otra. Si pides rehacerla, la anterior se conserva hasta que haya una nueva válida.
 
 ## Seguridad
 
@@ -152,13 +198,24 @@ Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con
 | `src/desactivados.blood` | Canales desactivados y su motivo |
 | `src/citas.blood` | Busca una cita en el texto de su fuente |
 | `src/informe.blood` | Secciones del informe y cuándo se acepta |
+| `src/origenes.blood` | Une las fuentes que comparten origen y las cuenta |
+| `src/enlaces.blood` | Qué enlaces llevan a la misma pieza |
+| `src/huella.blood` | Reconoce textos casi idénticos |
+| `src/guia.blood` | Partes de una guía y cuándo se acepta |
+| `src/cifras.blood` | Comprueba que una cifra está en su cita |
 | `src/mcp.blood` | Herramientas para agentes |
 | `src/mcp_informe.blood` | Entregar y leer el informe |
+| `src/mcp_guia.blood` | Pedir y entregar guías |
 | `src/panel.blood` | Páginas del panel |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
+| `src/panel_origenes.blood` | Menciones y orígenes en el panel |
+| `src/panel_guia.blood` | La guía en el panel |
+| `src/servidor_guia.blood` | Rutas de la guía, y dónde se iniciará un agente (#12) |
 | `src/almacen.blood` | Datos guardados, en SQLite |
+| `src/almacen_guia.blood` | Guías guardadas y pedidas |
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
+| `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
 | `pruebas/papers_falso.py` | El `curl` de las pruebas de papers |
 | `pruebas/redes_falsas.py` | Páginas inventadas de TikTok e Instagram |

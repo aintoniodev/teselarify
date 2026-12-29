@@ -1,15 +1,16 @@
 /// Los tipos de contenido en los que se busca.
 ///
-/// Un tipo nuevo, como una guía, necesita:
+/// Un tipo nuevo necesita:
 ///
 /// - una línea en `BUSCABLES`, y su rama en `buscable_partes` y en `buscable_ruta`;
-/// - llamar a `buscador_indexar` en la misma transacción que lo guarda;
+/// - su nombre en el `enum` de `tipo` de `MCP_BUSCAR`;
+/// - llamar a `buscador_indexar` en la misma transacción que lo guarda, también si cambia;
 /// - una migración que ponga en `por_indexar` lo que ya hubiera guardado, si lo hay;
-/// - que su página señale el trozo de la dirección, con `panel_buscado` o `panel_tramo`.
+/// - que su página señale el trozo de la dirección: `servidor_senalado` y `panel_senalado`.
 namespace teselarify
 
 /// Cada tipo con el nombre que se enseña.
-pub const BUSCABLES: [(str, str); 2] = [("informe", "Informes"), ("fuente", "Fuentes")]
+pub const BUSCABLES: [(str, str); 3] = [("informe", "Informes"), ("fuente", "Fuentes"), ("guia", "Guías")]
 
 /// Un texto en el que se busca seguido. Un resultado puede cruzar sus tramos, pero no dos partes.
 pub struct ParteBuscable {
@@ -39,6 +40,17 @@ pub fn buscable_partes(mut db: bsqlite.Database, tipo: str, investigacion: i64, 
             }
             partes
         }
+        "guia" => {
+            let partes: Vec<ParteBuscable> = []
+            if almacen_guia(mut db, investigacion, numero)? is .Some((_, contenido)) {
+                for (parte, titulo, textos) in guia_partes(std.json.decode<Guia>(contenido) ?? Guia {}) {
+                    let tramos: Vec<Tramo> = []
+                    for texto in textos { tramos.push(Tramo { texto: texto.clone() }) }
+                    partes.push(ParteBuscable { parte: parte.clone(), titulo: titulo.clone(), tramos })
+                }
+            }
+            partes
+        }
         _ => [],
     }
 }
@@ -46,6 +58,7 @@ pub fn buscable_partes(mut db: bsqlite.Database, tipo: str, investigacion: i64, 
 /// La página donde se lee, con el trozo que tiene que señalar.
 pub fn buscable_ruta(tipo: str, investigacion: i64, numero: i64, parte: str, trozo: str) -> str {
     match tipo {
+        "guia" => "/investigaciones/$investigacion/fuentes/$numero/guia?parte=$parte&trozo=$trozo#cita",
         "informe" => "/investigaciones/$investigacion?parte=$parte&trozo=$trozo#cita",
         _ => "/investigaciones/$investigacion/fuentes/$numero?trozo=$trozo#cita",
     }
@@ -94,5 +107,18 @@ pub fn informe_partes(i: Informe) -> Vec<ParteDeInforme> {
         let s = i.siguientes[n]
         partes.push(ParteDeInforme { parte: "siguientes-${n + 1}", titulo: "Siguiente investigación: ${s.tema}", textos: [s.tema.clone(), s.motivo.clone()], citas: [] })
     }
+    partes
+}
+
+/// Lo que enseña una guía: el nombre de cada parte, su título y sus textos.
+priv fn guia_partes(g: Guia) -> Vec<(str, str, Vec<str>)> {
+    let partes: Vec<(str, str, Vec<str>)> = [("idea_central", "Idea central", [g.idea_central.texto.clone()])]
+    for n in 0..g.lecciones.len() {
+        let l = g.lecciones[n]
+        partes.push(("lecciones-${n + 1}", "Lección: ${l.titulo}", [l.titulo.clone(), l.explicacion.clone(), l.aplicacion.clone()]))
+    }
+    for n in 0..g.cifras.len() { partes.push(("cifras-${n + 1}", "Cifra: ${g.cifras[n].valor}", [g.cifras[n].valor.clone(), g.cifras[n].significado.clone()])) }
+    for n in 0..g.trampas.len() { partes.push(("trampas-${n + 1}", "Trampa: ${g.trampas[n].trampa}", [g.trampas[n].trampa.clone(), g.trampas[n].como_evitarla.clone()])) }
+    for n in 0..g.pasos.len() { partes.push(("pasos-${n + 1}", "Paso ${n + 1}", [g.pasos[n].clone()])) }
     partes
 }

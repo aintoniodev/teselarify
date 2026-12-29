@@ -14,6 +14,7 @@ pub struct Informe {
     pub contrarias: Vec<OpinionContraria> = []
     pub sintesis: Vec<Apartado> = []
     pub siguientes: Vec<Siguiente> = []
+    pub origenes_comunes: Vec<OrigenComun> = []
 }
 
 /// Un texto con las citas que lo prueban.
@@ -46,6 +47,8 @@ pub struct Consenso {
     pub afirmacion: str = ""
     pub explicacion: str = ""
     pub citas: Vec<Cita> = []
+    /// Vacío en los informes anteriores al recuento.
+    pub recuento: Option<Recuento> = .None
 }
 
 @derive(std.Json)
@@ -136,7 +139,7 @@ pub struct ErrorDeInforme {
     pub motivo: str
 }
 
-const SECCIONES: [str; 7] = ["veredicto", "acciones", "playbook", "consenso", "contrarias", "sintesis", "siguientes"]
+const SECCIONES: [str; 8] = ["veredicto", "acciones", "playbook", "consenso", "contrarias", "sintesis", "siguientes", "origenes_comunes"]
 
 /// Más citas no se comprueban: tener que buscarlas todas pararía a los demás.
 const CITAS_MAXIMAS: u64 = 2000
@@ -187,6 +190,7 @@ pub fn informe_revisar(id: i64, mut i: Informe) -> Vec<ErrorDeInforme> needs { A
             siguiente += 1
         }
     })
+    for e in origenes_revisar(id, mut i)? { errores.push(e.clone()) }
     errores
 }
 

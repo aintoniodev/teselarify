@@ -1,19 +1,20 @@
 /// La página del buscador, y cómo se señala en un informe lo encontrado.
 namespace teselarify
 
-/// Lo que hay que señalar en un informe: en qué parte y qué trozo de sus textos.
+/// Lo que hay que señalar en un informe o en una guía: en qué parte y qué trozo de sus textos.
 pub struct Senalado {
-    /// Como en `informe_partes`.
+    /// Como en `informe_partes` y `guia_partes`.
     pub parte: str
     pub trozo: Cita
 }
 
-pub fn senalado_leer(parte: str, trozo: str) -> Option<Senalado> {
-    let .Some(cita) = buscador_leer_trozo(trozo) else { return .None }
-    .Some(Senalado { parte: parte.clone(), trozo: cita })
+/// Lo que dicen `parte` y `trozo` en la dirección.
+fn servidor_senalado(req: http.Request) -> Option<Senalado> {
+    let .Some(cita) = buscador_leer_trozo(servidor_consulta(req, "trozo")) else { return .None }
+    .Some(Senalado { parte: servidor_consulta(req, "parte"), trozo: cita })
 }
 
-/// Un texto del informe. `n` es su orden dentro de la parte, desde 0.
+/// Un texto del informe o de la guía. `n` es su orden dentro de la parte, desde 0.
 pub fn panel_senalado(s: Option<Senalado>, parte: str, n: u64, texto: str) -> html.Html {
     if s is .Some(esto) && esto.parte == parte { return panel_tramo(texto, n, .Some(esto.trozo.clone())) }
     html"$texto"
@@ -40,7 +41,7 @@ pub fn servidor_buscar(req: http.Request) -> Option<html.Html> needs { Almacen }
 
 /// `tema` es el de la investigación en la que se busca, si es solo una.
 priv fn panel_buscar(b: Buscado, tema: str, resultados: html.Html) -> html.Html {
-    let tipos: Vec<html.Html> = [panel_opcion("", "Informes y fuentes", b.tipo)]
+    let tipos: Vec<html.Html> = [panel_opcion("", "Todo", b.tipo)]
     for (tipo, nombre) in BUSCABLES { tipos.push(panel_opcion(tipo, "Solo ${std.text.ascii_lower_str(nombre)}", b.tipo)) }
     let donde = if b.investigacion == 0 { html.Html.empty() } else { html"""
         <label><input type="checkbox" name="investigacion" value="${b.investigacion}" checked> Solo en «$tema»</label>
@@ -94,7 +95,11 @@ priv fn panel_resultados(b: Buscado, r: ResultadosDeBusqueda) -> html.Html {
         """)
     let filas: Vec<html.Html> = []
     for h in r.resultados {
-        let sitio = if h.tipo == "fuente" { "Fuente ${h.numero}: ${h.titulo} ${panel_minuto(h.inicio_ms)}" } else { h.titulo.clone() }
+        let sitio = match h.tipo {
+            "fuente" => "Fuente ${h.numero}: ${h.titulo} ${panel_minuto(h.inicio_ms)}",
+            "guia" => "Guía de la fuente ${h.numero}. ${h.titulo}",
+            _ => h.titulo.clone(),
+        }
         filas.push(html"""
         <li><a href="${h.enlace}"><strong>$sitio</strong></a> <span class="estado">${h.tema}</span><br><span dir="auto">${h.antes}<mark>${h.fragmento}</mark>${h.despues}</span></li>
         """)

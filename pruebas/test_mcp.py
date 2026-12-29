@@ -51,6 +51,9 @@ class Mcp(PruebaConServidor):
                     "explorar_fuentes",
                     "listar_investigaciones",
                         "comprobar_programas",
+                        "obtener_guia",
+                        "entregar_guia",
+                        "listar_guias_pedidas",
                     ],
                 )
 
