@@ -44,6 +44,10 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/api/programas", RUTA_API_PROGRAMAS, .Worker {})?
         // El tope general, de 1 MiB, se queda corto para un informe.
         b.add(.Post, "/mcp", RUTA_MCP, http.RoutePolicy { body_plan: .Worker {}, max_body: .Some(MCP_MENSAJE_MAXIMO) })?
+        b.add(.Post, "/mcp/encargo", RUTA_MCP_ENCARGO, http.RoutePolicy { body_plan: .Worker {}, max_body: .Some(MCP_MENSAJE_MAXIMO) })?
+        b.add_with_plan(.Post, "/investigaciones/{id}/agente", RUTA_AGENTE_INFORME, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/fuentes/{numero}/guia/agente", RUTA_AGENTE_GUIA, .Worker {})?
+        b.add_with_plan(.Post, "/agentes/{id}/cancelar", RUTA_AGENTE_CANCELAR, .Worker {})?
     }
 
     /// Se mira antes de leer el cuerpo y también en lo que no tiene ruta.
@@ -63,7 +67,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
 }
 
 /// Contesta cada petición en un hilo de trabajo.
-pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, Imprenta, std.tasks.Tasks } {
+pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Programas, Imprenta, std.tasks.Tasks } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         .Reply(match meta.route_id {
             RUTA_INICIO => servidor_inicio(),
@@ -86,7 +90,14 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, Impre
             RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
             RUTA_PROGRAMAS => http.Response.html(200, panel_programas(programas_comprobar())),
             RUTA_API_PROGRAMAS => http.Response.json(200, programas_comprobar()),
-            RUTA_MCP => servidor_mcp(req),
+            RUTA_MCP => servidor_mcp(req, .None),
+            RUTA_MCP_ENCARGO => match servidor_permiso(req) {
+                .Some(p) => servidor_mcp(req, .Some(p)),
+                .None => http.Response.error_json(403, "encargo", "Esta credencial no vale o ha caducado."),
+            },
+            RUTA_AGENTE_INFORME => servidor_agente_informe(servidor_numero(req, 0), req.body_bytes()),
+            RUTA_AGENTE_GUIA => servidor_agente_guia(servidor_numero(req, 0), servidor_numero(req, 1), req.body_bytes()),
+            RUTA_AGENTE_CANCELAR => servidor_agente_cancelar(servidor_numero(req, 0)),
             _ => http.Response.status(404),
         })
     }
@@ -116,11 +127,13 @@ priv fn servidor_pagina(pagina: Result<Option<html.Html>, FalloAlmacen>) -> http
 priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
     if !i.estudio.is_empty() { return .Some(servidor_estudio(i)?) }
-    let informe = match Almacen.informe(id)? {
+    let guardado = Almacen.informe(id)?
+    let (agente, con_agente) = servidor_agente_de_informe(i, guardado.is_some())?
+    let informe = match guardado {
         .Some(g) => html.Html.concat([panel_exportar(id), panel_informe(i, g, Almacen.fuentes(id, 1, 1000)?.fuentes, senalado)]),
         .None => html.Html.empty(),
     }
-    .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe))
+    .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe, agente, con_agente))
 }
 
 /// Con `cita`, señala en el texto lo que cita el informe con ese número. Con `de_guia`, lo que
@@ -172,7 +185,8 @@ priv fn servidor_api_investigaciones() -> http.Response needs { Almacen } {
     }
 }
 
-priv fn servidor_mcp(req: http.Request) -> http.Response needs { Almacen, Programas, std.tasks.Tasks } {
+/// Con `encargo`, solo lo que permite esa credencial.
+priv fn servidor_mcp(req: http.Request, encargo: Option<(str, Permiso)>) -> http.Response needs { Almacen, Credenciales, Programas, std.tasks.Tasks } {
     let tipo = std.text.ascii_lower_str(req.header("Content-Type") ?? "")
     if !(tipo == "application/json" || tipo.starts_with("application/json;")) {
         return http.Response.error_json(415, "tipo", "El mensaje tiene que ser application/json.")
@@ -184,7 +198,11 @@ priv fn servidor_mcp(req: http.Request) -> http.Response needs { Almacen, Progra
         }
         version = conocida
     }
-    match try mcp_contestar(req.body_bytes(), version, "http://${req.header("Host") ?? ""}") {
+    let respuesta = match encargo {
+        .Some((clave, permiso)) => try mcp_encargo_contestar(req.body_bytes(), version, clave, permiso),
+        .None => try mcp_contestar(req.body_bytes(), version, "http://${req.header("Host") ?? ""}"),
+    }
+    match respuesta {
         .Ok(.Mensaje(texto)) => http.Response.text(200, texto.clone()).with_content_type("application/json"),
         .Ok(.SinRespuesta) => http.Response.empty(202),
         .Err(fallo) => http.Response.error_json(500, "mcp", fallo.message),

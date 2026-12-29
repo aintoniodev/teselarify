@@ -4,8 +4,7 @@
 /// que acaban de llegar. Así, si algo no vale, vuelve tal como estaba escrito. Los de cada canal
 /// llevan su nombre detrás: `usar-youtube`, `fuentes-youtube`.
 ///
-/// Aquí se engancha el ticket #12: un botón que inicie un agente con el número del plan. Él lo
-/// completa con `planificar_investigacion` y se ve en esta misma página al volver a cargarla.
+/// Los botones que se lo encargan a un agente están en `panel_agente.blood`.
 namespace teselarify
 
 const OPCIONES_DE_PROFUNDIDAD: [(str, str); 3] = [("rapida", "Rápida: 60 fuentes"), ("normal", "Normal: 180 fuentes"), ("profunda", "Profunda: 300 fuentes")]
@@ -108,35 +107,43 @@ priv fn formulario_de(tema: str, p: Peticion) -> Vec<(str, str)> {
     campos
 }
 
+priv fn formulario_con_agente(tema: str, p: Peticion, eleccion: Eleccion) -> Vec<(str, str)> {
+    let campos = formulario_de(tema, p)
+    for (nombre, valor) in eleccion.campos() { campos.push((nombre.clone(), valor.clone())) }
+    campos
+}
+
 priv fn formulario_cifra(n: Option<i64>) -> str {
     match n { .Some(v) => "$v", .None => "" }
 }
 
 // --- Páginas ---
 
-pub fn panel_plan_nuevo(cuotas: Vec<Cuota>) -> html.Html {
+pub fn panel_plan_nuevo(cuotas: Vec<Cuota>, eleccion: Eleccion) -> html.Html {
     let p = Peticion {}
     // Los que se pueden usar sin indicar nada más.
     for canal in CANALES {
         if estimacion_sin_uso(p, canal).is_empty() { p.canales.push(canal.clone()) }
     }
     panel_pagina("Nueva investigación", html"""
-        ${panel_plan_formulario("/planes", formulario_de("", p), false)}
+        ${panel_plan_formulario("/planes", formulario_con_agente("", p, eleccion), false)}
         ${panel_cuotas(cuotas)}
         """)
 }
 
-pub fn panel_plan(g: PlanGuardado, e: Estimacion) -> html.Html {
+pub fn panel_plan(g: PlanGuardado, e: Estimacion, eleccion: Eleccion, agente: Option<Lanzamiento>) -> html.Html {
     let hecha = match e.ya_investigada {
         .Some(id) => html"<p><a href=\"/investigaciones/$id\">Ver el informe que ya hay de este tema</a></p>",
         .None => html.Html.empty(),
     }
+    let anterior = match agente { .Some(l) => panel_agente_estado(l), .None => html.Html.empty() }
     panel_pagina(g.tema, html"""
+        $anterior
         <p><strong>Plan guardado, sin iniciar.</strong> Un agente puede completarlo por MCP: es el plan número ${g.id}.</p>
         $hecha
         ${panel_estimacion(e)}
         <h2>Plan</h2>
-        ${panel_plan_formulario("/planes/${g.id}", formulario_de(g.tema, g.peticion), e.ya_investigada.is_some())}
+        ${panel_plan_formulario("/planes/${g.id}", formulario_con_agente(g.tema, g.peticion, eleccion), e.ya_investigada.is_some())}
         <form method="post" action="/investigaciones/${g.id}/cancelar"><button>Descartar el plan</button></form>
         """)
 }
@@ -186,6 +193,7 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>, repetido: bool
         <h3>Canales</h3>
         $canales
         <p class="botones"><button name="accion" value="guardar">Guardar y estimar</button> $iniciar</p>
+        ${panel_agente_en_plan(campos, repetido)}
         </form>
         """
 }

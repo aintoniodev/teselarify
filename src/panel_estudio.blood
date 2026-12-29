@@ -21,7 +21,7 @@ pub fn panel_estudio_rechazado(motivo: str, url: str) -> html.Html {
 }
 
 /// `hay` es si la guía está escrita, y `pedida`, si alguien la tiene que escribir.
-pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, pedida: bool) -> html.Html {
+pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, pedida: bool, agente: html.Html) -> html.Html {
     let en_marcha = estudio_en_marcha(i.estado)
     let notas = estudio_notas(i)
     let estado = if en_marcha && fuentes.is_empty() { "Leyendo la fuente" }
@@ -38,6 +38,7 @@ pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, p
         <p class="fallo">${i.motivo}</p>
         """)
     }
+    partes.push(agente.clone())
     if !fuentes.is_empty() {
         let f = fuentes[0]
         let ruta = "/investigaciones/${i.id}/fuentes/${f.numero}"

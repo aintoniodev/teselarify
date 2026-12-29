@@ -119,7 +119,7 @@ pub struct FalloAlmacen {
 
 /// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
 /// una entrada que ya se ha usado no se cambia.
-const MIGRACIONES: [str; 8] = [
+const MIGRACIONES: [str; 9] = [
     r#"CREATE TABLE investigaciones (
         id INTEGER PRIMARY KEY,
         tema TEXT NOT NULL,
@@ -193,6 +193,7 @@ const MIGRACIONES: [str; 8] = [
     MIGRACION_VIDEOS,
     BUSCADOR_MIGRACION,
     MIGRACION_PLAN,
+    MIGRACION_LANZAMIENTOS,
 ]
 
 /// Con uno de estos estados ya no cambia.
@@ -294,6 +295,21 @@ pub shareable service Almacen {
     fn apuntar_uso(u: UsoDeGemini) -> () fails { FalloAlmacen };
     /// Segundos de vídeo gastados en Gemini desde ese momento.
     fn segundos_vistos(desde: i64) -> i64 fails { FalloAlmacen };
+
+    // Lo que usan los agentes que se inician desde el panel. Ver `almacen_lanzamiento.blood`.
+
+    fn lanzar(l: Lanzamiento) -> () fails { FalloAlmacen };
+    fn lanzamiento(investigacion: i64, fuente: i64) -> Option<Lanzamiento> fails { FalloAlmacen };
+    fn lanzamientos_en_cola() -> Vec<Lanzamiento> fails { FalloAlmacen };
+    fn empezar_lanzamiento(id: i64) -> bool fails { FalloAlmacen };
+    fn sigue_lanzado(id: i64) -> bool fails { FalloAlmacen };
+    fn anotar_lanzamiento(id: i64, p: Progreso) -> () fails { FalloAlmacen };
+    fn lanzamiento_entregado(id: i64) -> () fails { FalloAlmacen };
+    fn terminar_lanzamiento(l: Lanzamiento, estado: str, motivo: str, arreglo: str) -> () fails { FalloAlmacen };
+    fn cancelar_lanzamiento(id: i64) -> Option<(i64, i64)> fails { FalloAlmacen };
+    fn recuperar_lanzamientos() -> () fails { FalloAlmacen };
+    fn ajuste(nombre: str) -> str fails { FalloAlmacen };
+    fn poner_ajuste(nombre: str, valor: str) -> () fails { FalloAlmacen };
 }
 
 /// Guarda en `carpeta`. Una sola conexión, protegida con un cerrojo, sirve a todos los hilos.
@@ -527,6 +543,62 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
     fn segundos_vistos(desde: i64) -> i64 fails { FalloAlmacen } {
         try { base.with { mut db => almacen_segundos_vistos(mut db, desde)? } } catch { e => fail almacen_fallo(e) }
     }
+
+    fn lanzar(l: Lanzamiento) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_lanzar(mut db, l)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+    }
+
+    fn lanzamiento(investigacion: i64, fuente: i64) -> Option<Lanzamiento> fails { FalloAlmacen } {
+        let ahora = std.sys.Clock.wall().ns / 1_000_000_000
+        try { base.with { mut db => almacen_lanzamiento(mut db, investigacion, fuente, ahora)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn lanzamientos_en_cola() -> Vec<Lanzamiento> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_lanzamientos_en_cola(mut db)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn empezar_lanzamiento(id: i64) -> bool fails { FalloAlmacen } {
+        let ahora = std.sys.Clock.wall().ns / 1_000_000_000
+        try { base.with { mut db => almacen_empezar_lanzamiento(mut db, id, ahora)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn sigue_lanzado(id: i64) -> bool fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_sigue_lanzado(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn anotar_lanzamiento(id: i64, p: Progreso) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_anotar_lanzamiento(mut db, id, p)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn lanzamiento_entregado(id: i64) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_lanzamiento_entregado(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn terminar_lanzamiento(l: Lanzamiento, estado: str, motivo: str, arreglo: str) -> () fails { FalloAlmacen } {
+        let ahora = std.sys.Clock.wall().ns / 1_000_000_000
+        try { base.with { mut db => almacen_terminar_lanzamiento(mut db, l, estado, motivo, arreglo, ahora)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+    }
+
+    fn cancelar_lanzamiento(id: i64) -> Option<(i64, i64)> fails { FalloAlmacen } {
+        let ahora = std.sys.Clock.wall().ns / 1_000_000_000
+        let hecho = try { base.with { mut db => almacen_cancelar_lanzamiento(mut db, id, ahora)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+        hecho
+    }
+
+    fn recuperar_lanzamientos() -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_recuperar_lanzamientos(mut db)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn ajuste(nombre: str) -> str fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_ajuste(mut db, nombre)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn poner_ajuste(nombre: str, valor: str) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_poner_ajuste(mut db, nombre, valor)? } } catch { e => fail almacen_fallo(e) }
+    }
 }
 
 priv fn almacen_fallo(e: bsqlite.Error) -> FalloAlmacen { FalloAlmacen { motivo: bsqlite.error_text(e) } }
@@ -739,6 +811,7 @@ priv fn almacen_comparables(mut db: bsqlite.Database, id: i64) -> Vec<Comparable
 }
 
 priv fn almacen_cancelar(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    almacen_cancelar_lanzamientos_de(mut db, id)?
     db.exec_params("UPDATE investigaciones SET estado = 'cancelada' WHERE id = ? AND estado NOT IN $ESTADOS_FINALES", [.Int(id)])? > 0
 }
 

@@ -1,0 +1,147 @@
+/// En el panel: elegir Claude Code o Codex para un encargo, y ver cómo va.
+namespace teselarify
+
+/// Lo que se eligió la última vez.
+pub struct Eleccion {
+    pub programa: str = "claude"
+    /// El modelo de cada programa. Vacío, el que use él.
+    pub claude: str = ""
+    pub codex: str = ""
+}
+
+/// Los campos con los que se elige, como los de un formulario enviado.
+pub fn Eleccion.campos(e: Eleccion) -> Vec<(str, str)> {
+    [("programa", e.programa.clone()), ("modelo-claude", e.claude.clone()), ("modelo-codex", e.codex.clone())]
+}
+
+/// Cómo va el encargo o por qué falló, y los botones para pedirlo si no hay otro en marcha.
+///
+/// `que` es lo que se pide, como «Redactar el informe». Con `ruta` vacía no se ofrece. Sin
+/// `modelos` tampoco se enseñan sus campos: la página se está cambiando sola y los borraría.
+pub fn panel_agente(l: Option<Lanzamiento>, e: Eleccion, ruta: str, que: str, modelos: bool) -> html.Html {
+    let partes: Vec<html.Html> = []
+    if l is .Some(suyo) {
+        partes.push(panel_agente_estado(suyo))
+        if suyo.activo() { return html.Html.concat(partes) }
+    }
+    if ruta.is_empty() { return html.Html.concat(partes) }
+    let botones: Vec<html.Html> = []
+    // Primero, el de la última vez.
+    for primero in [true, false] {
+        for (nombre, titulo) in AGENTES {
+            if (nombre == e.programa) == primero { botones.push(html"<button name=\"programa\" value=\"$nombre\">Con $titulo</button> ") }
+        }
+    }
+    let campos = if modelos {
+        html"""
+        <details><summary>Elegir el modelo</summary>${panel_agente_modelos(e.campos())}</details>
+        """
+    } else { html.Html.empty() }
+    partes.push(html"""
+        <form class="plan agente" method="post" action="$ruta">
+        <p class="botones"><strong>$que:</strong> $botones</p>
+        <p class="estado">Usa tu suscripción. El agente solo puede leer lo recogido y entregar esto: no tiene terminal, archivos ni web.</p>
+        $campos
+        </form>
+        """)
+    html.Html.concat(partes)
+}
+
+priv fn panel_agente_modelos(campos: Vec<(str, str)>) -> html.Html {
+    html"""
+        <div class="varios">
+        <label>Modelo de Claude Code <input name="modelo-claude" placeholder="El predeterminado (o sonnet, opus…)" value="${formulario_valor(campos, "modelo-claude")}"></label>
+        <label>Modelo de Codex <input name="modelo-codex" placeholder="El predeterminado" value="${formulario_valor(campos, "modelo-codex")}"></label>
+        </div>
+        """
+}
+
+/// La parte del formulario del plan en la que se encarga a un agente. Con `repetido`, los botones
+/// que investigan siguen adelante aunque ya haya un informe del tema.
+pub fn panel_agente_en_plan(campos: Vec<(str, str)>, repetido: bool) -> html.Html {
+    let elegido = formulario_valor(campos, "programa")
+    let filas: Vec<html.Html> = []
+    for (nombre, titulo) in AGENTES {
+        let este = nombre == elegido || (elegido.is_empty() && nombre == "claude")
+        filas.push(if este {
+            html"<label><input type=\"radio\" name=\"programa\" value=\"$nombre\" checked> $titulo</label>"
+        } else {
+            html"<label><input type=\"radio\" name=\"programa\" value=\"$nombre\"> $titulo</label>"
+        })
+    }
+    let antes = if repetido { "forzar-" } else { "" }
+    html"""
+        <fieldset class="opciones agente"><legend>Encargárselo a un agente</legend>
+        $filas
+        ${panel_agente_modelos(campos)}
+        <p class="botones"><button name="accion" value="proponer">Proponer el plan</button> <button name="accion" value="${antes}todo">Hacerlo todo: plan, recogida e informe</button> <button name="accion" value="${antes}redactar">Usar este plan y redactar el informe</button></p>
+        <p class="estado">Usa tu suscripción. El agente no tiene terminal, archivos ni web, y solo se inicia cuando le toca trabajar.</p>
+        </fieldset>
+        """
+}
+
+pub fn panel_agente_estado(l: Lanzamiento) -> html.Html {
+    let titulo = agente_titulo(l.programa)
+    let con = if l.modelo.is_empty() { titulo.clone() } else { "$titulo (${l.modelo})" }
+    let p = l.progreso
+    let usos: Vec<str> = []
+    for u in p.usos { usos.push("${u.nombre} ×${u.veces}") }
+    let detalle = if usos.is_empty() { "" } else { "Herramientas: ${std.text.join(usos, ", ")}." }
+    if p.rechazos > 0 { detalle = "$detalle Entregas con errores: ${p.rechazos}." }
+    if p.tokens_escritos > 0 { detalle = "$detalle Tokens: ${p.tokens_leidos} leídos y ${p.tokens_escritos} escritos." }
+    match l.estado {
+        "en cola" | "en marcha" => {
+            let ahora = if l.estado == "en cola" { panel_agente_espera(l.tipo) } else if p.hace.is_empty() { "Empezando" } else { p.hace.clone() }
+            let tiempo = if l.estado == "en cola" { "" } else { " · ${panel_minuto(.Some(l.segundos * 1000))} min" }
+            html"""
+        <div class="agente"><p role="status"><strong>${panel_agente_hace(l)} $con</strong>$tiempo · $ahora</p>
+        <p class="estado">$detalle</p>
+        <form method="post" action="/agentes/${l.id}/cancelar"><button>Detener al agente</button></form></div>
+        """
+        }
+        "fallido" => {
+            let arreglo = if l.arreglo.is_empty() { html.Html.empty() }
+                else if l.arreglo.starts_with("https://") { html"<br><a href=\"${l.arreglo}\" rel=\"noreferrer\">${l.arreglo}</a>" }
+                else { html"<br><code>${l.arreglo}</code>" }
+            html"""
+        <p class="fallo" role="alert">${l.motivo}$arreglo</p>
+        <p class="estado">$detalle</p>
+        """
+        }
+        "cancelado" => html"""
+        <p class="estado">Se detuvo a $con antes de que entregara. $detalle</p>
+        """,
+        _ => if l.empezado == 0 { html.Html.empty() } else {
+            html"""
+        <p class="estado">Hecho por $con en ${panel_minuto(.Some(l.segundos * 1000))} min. $detalle</p>
+        """
+        },
+    }
+}
+
+priv fn panel_agente_hace(l: Lanzamiento) -> str {
+    match l.tipo {
+        "plan" => "Prepara el plan",
+        "guia" => "Escribe la guía",
+        _ => "Redacta el informe",
+    }
+}
+
+priv fn panel_agente_espera(tipo: str) -> str {
+    match tipo {
+        "plan" => "Espera su turno",
+        "guia" => "Empezará en cuanto esté el texto de la fuente",
+        _ => "Empezará cuando termine la recogida",
+    }
+}
+
+/// La página del plan mientras lo prepara un agente. Sin formulario: se escribiría encima.
+pub fn panel_plan_en_preparacion(g: PlanGuardado, l: Lanzamiento) -> html.Html {
+    let despues = if l.seguir { "Después se recogerán las fuentes y redactará el informe, sin que tengas que hacer nada." } else { "Cuando termine podrás corregirlo aquí antes de iniciarlo." }
+    panel_pagina(g.tema, html"""
+        <div data-en-marcha="si">
+        ${panel_agente_estado(l)}
+        <p>$despues</p>
+        </div>
+        """)
+}

@@ -11,7 +11,7 @@ priv fn servidor_investigacion_o_plan(id: i64, senalado: Option<Senalado>) -> ht
 
 priv fn servidor_plan_nuevo() -> http.Response needs { Almacen } {
     match try estimacion_cuotas() {
-        .Ok(cuotas) => http.Response.html(200, panel_plan_nuevo(cuotas)),
+        .Ok(cuotas) => http.Response.html(200, panel_plan_nuevo(cuotas, servidor_eleccion() ?? Eleccion {})),
         .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
     }
 }
@@ -20,8 +20,10 @@ priv fn servidor_plan(id: i64) -> http.Response needs { Almacen } {
     let guardado = try Almacen.plan(id)
     if guardado is .Ok(.Some(g)) {
         if g.estado != "planificada" { return http.Response.empty(303).with_header("Location", "/investigaciones/$id") }
+        let l = Almacen.lanzamiento(id, 0) ?? .None
+        if l is .Some(suyo) && suyo.activo() { return http.Response.html(200, panel_plan_en_preparacion(g, suyo)) }
         return match try estimacion_de(g.tema, g.peticion) {
-            .Ok(e) => http.Response.html(200, panel_plan(g, e)),
+            .Ok(e) => http.Response.html(200, panel_plan(g, e, servidor_eleccion() ?? Eleccion {}, l)),
             .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
         }
     }
@@ -41,6 +43,7 @@ priv fn servidor_guardar_plan(id: Option<i64>, cuerpo: [u8]) -> http.Response ne
     let destino = try {
         let (tema, p) = formulario_leer(campos)?
         let accion = formulario_valor(campos, "accion")
+        if servidor_es_de_agente(accion) { return http.Response.empty(303).with_header("Location", servidor_plan_con_agente(id, tema, p, accion, campos)?) }
         // Si el tema ya está investigado, se guarda y su página lo avisa y deja iniciarlo igual.
         let empieza = accion == "forzar" || (accion == "iniciar" && plan_ya_investigado(tema, p, RECIENTE_DIAS)?.is_none())
         if empieza { "/investigaciones/${plan_empezar(id, tema, p)?}" } else { "/planes/${plan_poner(id, tema, p)?}" }

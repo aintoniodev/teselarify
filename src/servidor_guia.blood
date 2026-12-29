@@ -15,13 +15,12 @@ priv fn servidor_fuente_suelta(id: i64, numero: i64) -> Option<Fuente> needs { A
 priv fn servidor_guia(id: i64, numero: i64, anfitrion: str, s: Option<Senalado>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
     let .Some(f) = servidor_fuente_suelta(id, numero)? else { return .None }
-    .Some(panel_guia(id, f, i.idioma, Almacen.guia(id, numero)?, Almacen.guia_pedida(id, numero)?, anfitrion, s))
+    let pedida = Almacen.guia_pedida(id, numero)?
+    let (agente, con_agente) = servidor_agente_de_guia(id, numero, pedida, true)?
+    .Some(panel_guia(id, f, i.idioma, Almacen.guia(id, numero)?, pedida, anfitrion, agente, con_agente, s))
 }
 
-/// Deja la guía pedida y vuelve a su página, que explica qué hacer.
-///
-/// Aquí se engancha el ticket #12: justo después de `pedir_guia`, iniciar Claude Code o Codex con
-/// este encargo. No hay que cambiar nada más: ese agente la entregará por MCP como cualquier otro.
+/// Deja la guía pedida y vuelve a su página, donde se elige qué agente la escribe.
 priv fn servidor_pedir_guia(id: i64, numero: i64, rehacer: bool) -> http.Response needs { Almacen } {
     let existe = try {
         let f = servidor_fuente_suelta(id, numero)?

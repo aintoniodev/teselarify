@@ -21,6 +21,8 @@ pub struct Configuracion {
     pub modelo_gemini: str
     /// Segundos hasta volver a probar con la cuota diaria agotada. Vacío, hasta que se renueve.
     pub espera_gemini_s: Option<i64>
+    /// Tiempo límite de cada encargo a un agente. Vacío, el de su tipo.
+    pub limite_agente_ms: Option<u64>
 }
 
 pub struct ConfiguracionNoValida {
@@ -64,7 +66,16 @@ pub fn Configuracion.leer() -> Configuracion needs { std.sys.Env } fails { Confi
         }
         espera_gemini = .Some(segundos)
     }
+    let limite_agente: Option<u64> = .None
+    if std.sys.Env.var_non_empty("TESELARIFY_AGENTE_LIMITE") is .Some(texto) {
+        let segundos = std.num.parse_u64(texto) ?? 0
+        if segundos < 1 || segundos > 86_400 {
+            fail ConfiguracionNoValida { motivo: "TESELARIFY_AGENTE_LIMITE tiene que ser un número de segundos, de 1 a 86400" }
+        }
+        limite_agente = .Some(segundos * 1000)
+    }
     Configuracion {
+        limite_agente_ms: limite_agente,
         clave_gemini: OrigenClave { archivo: archivo_de_la_clave(), entorno: std.sys.Env.var_non_empty(CLAVE_VARIABLE) ?? "" },
         modelo_gemini: modelo,
         espera_gemini_s: espera_gemini,

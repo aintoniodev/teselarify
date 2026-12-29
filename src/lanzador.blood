@@ -1,0 +1,254 @@
+/// Inicia los agentes que se piden desde el panel, de uno en uno y en su propia tarea.
+///
+/// Espera a que haya algo que redactar antes de iniciar ninguno, para no gastar la suscripción
+/// esperando. Si acaba bien o mal lo decide lo que ha entregado, no lo que diga el agente. El
+/// orden de lo que hay que hacer está en la base de datos: tras un reinicio se vuelve a empezar.
+namespace teselarify
+
+const LANZADOR_PASO: std.time.Duration = std.time.Duration { ns: 100_000_000 }
+/// Lo que se espera a que termine por su cuenta un agente que ya ha entregado.
+const LANZADOR_GRACIA_NS: u64 = 30_000_000_000
+const LANZADOR_GRACIA_DE_PLAN_NS: u64 = 120_000_000_000
+const LANZADOR_INTENTOS: u64 = 2
+const LANZADOR_LINEA_MAXIMA: u64 = 16_777_216
+
+/// Qué hacer con un encargo de la cola.
+enum Turno {
+    Esperar
+    Ya
+    Cerrar { estado: str, motivo: str }
+}
+
+/// Atiende encargos hasta que se cancela la tarea.
+pub fn lanzador_atender(a: Agentes, puerto: u16) needs { Almacen, Credenciales, Programas, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    // Si Teselarify se cerró de golpe, su agente puede seguir ahí, ya sin credencial.
+    lanzador_barrer(a.datos)
+    Almacen.recuperar_lanzamientos() ?? ()
+    while !std.tasks.scope_cancelled() {
+        let hecho = match try lanzador_siguiente() {
+            .Ok(.Some(l)) => { lanzador_vigilar(l, a, puerto); true }
+            .Ok(.None) => false,
+            .Err(fallo) => { std.sys.Stdio.eprintln("teselarify: no se pueden iniciar agentes: ${fallo.motivo}"); false }
+        }
+        let vueltas: u64 = 0
+        let visto = Almacen.avisos()
+        // Que termine una recogida no siempre avisa: se mira también cada segundo.
+        while !hecho && vueltas < 10 && visto == Almacen.avisos() && lanzador_pausa() { vueltas += 1 }
+    }
+}
+
+priv fn lanzador_pausa() -> bool needs { std.tasks.Tasks } { (try std.tasks.sleep(LANZADOR_PASO)).is_ok() }
+
+/// El primero de la cola que ya se puede empezar. Cierra los que ya no tienen sentido.
+priv fn lanzador_siguiente() -> Option<Lanzamiento> needs { Almacen } fails { FalloAlmacen } {
+    for l in Almacen.lanzamientos_en_cola()? {
+        match lanzador_turno(l)? {
+            .Esperar => (),
+            .Ya => if Almacen.empezar_lanzamiento(l.id)? { return .Some(l.clone()) },
+            .Cerrar { estado, motivo } => Almacen.terminar_lanzamiento(l, estado, motivo, "")?,
+        }
+    }
+    .None
+}
+
+priv fn lanzador_turno(l: Lanzamiento) -> Turno needs { Almacen } fails { FalloAlmacen } {
+    if l.entregado { return .Cerrar { estado: "terminado", motivo: "" } }
+    let .Some(i) = Almacen.investigacion(l.investigacion)? else { return .Cerrar { estado: "fallido", motivo: "La investigación ya no existe." } }
+    if i.estado == "cancelada" && l.tipo != LANZAR_GUIA { return .Cerrar { estado: "cancelado", motivo: "" } }
+    let en_marcha = i.estado == "en cola" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
+    if l.tipo == LANZAR_PLAN {
+        return if i.estado == "planificada" { .Ya } else { .Cerrar { estado: "fallido", motivo: "El plan ya se había iniciado." } }
+    }
+    if l.tipo == LANZAR_GUIA {
+        let lista = Almacen.fuentes(l.investigacion, l.fuente, 1)?.fuentes
+        if lista.is_empty() || lista[0].numero != l.fuente {
+            return if en_marcha { .Esperar } else { .Cerrar { estado: "fallido", motivo: "No se pudo recoger la fuente, así que no hay de qué escribir la guía." } }
+        }
+        if lista[0].tipo_texto.is_empty() { return .Cerrar { estado: "fallido", motivo: "La fuente no tiene texto. ${lista[0].sin_texto}" } }
+        return if Almacen.guia_pedida(l.investigacion, l.fuente)? { .Ya } else { .Cerrar { estado: "terminado", motivo: "" } }
+    }
+    if Almacen.informe(l.investigacion)?.is_some() { return .Cerrar { estado: "terminado", motivo: "" } }
+    if i.estado == "planificada" { return lanzador_iniciar_plan(l.investigacion)? }
+    if en_marcha { return .Esperar }
+    if i.estado == "redactando" || i.estado == "incompleta" { return .Ya }
+    .Cerrar { estado: "fallido", motivo: "La recogida no terminó bien, así que no hay de qué escribir el informe. ${i.motivo}" }
+}
+
+/// Empieza la recogida del plan que ha dejado el agente.
+priv fn lanzador_iniciar_plan(id: i64) -> Turno needs { Almacen } fails { FalloAlmacen } {
+    let .Some(g) = Almacen.plan(id)? else { return .Esperar }
+    try { let _ = plan_empezar(.Some(id), g.tema, g.peticion)? } catch {
+        PeticionNoValida { motivo } => return .Cerrar { estado: "fallido", motivo },
+        _ => ?,
+    }
+    .Esperar
+}
+
+/// Hace un encargo y lo corta en cuanto alguien lo cancela.
+priv fn lanzador_vigilar(l: Lanzamiento, a: Agentes, puerto: u16) needs { Almacen, Credenciales, Programas, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let tarea = fork { lanzador_completo(l, a, puerto) }
+        let visto: u64 = 0
+        while !tarea.is_finished() && lanzador_pausa() {
+            let ahora = Almacen.avisos()
+            if ahora == visto { continue }
+            visto = ahora
+            if !(Almacen.sigue_lanzado(l.id) ?? true) { break }
+        }
+        std.tasks.Task.cancel(move tarea)
+    }
+    // El programa ya ha muerto con su grupo. Esto acaba con lo que se hubiera salido de él.
+    lanzador_barrer(a.datos)
+}
+
+priv fn lanzador_completo(l: Lanzamiento, a: Agentes, puerto: u16) needs { Almacen, Credenciales, Programas, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let limite = a.limite_ms ?? match l.tipo { "plan" => 600_000, "guia" => 1_200_000, _ => 3_600_000 }
+    let fin = std.sys.Clock.now() + limite * 1_000_000
+    for intento in 0..LANZADOR_INTENTOS {
+        let fallo: Option<FalloAgente> = try { lanzador_intentar(l, a, puerto, fin, limite, intento > 0)?; .None } catch { f => .Some(f) }
+        if std.tasks.scope_cancelled() { return }
+        let .Some(f) = fallo else {
+            lanzador_cerrar(l, "terminado", "", "")
+            return
+        }
+        if f.definitivo || intento + 1 == LANZADOR_INTENTOS {
+            lanzador_cerrar(l, "fallido", f.motivo, f.arreglo)
+            return
+        }
+    }
+}
+
+priv fn lanzador_cerrar(l: Lanzamiento, estado: str, motivo: str, arreglo: str) needs { Almacen, std.sys.Stdio } {
+    if (try Almacen.terminar_lanzamiento(l, estado, motivo, arreglo)) is .Err(fallo) {
+        std.sys.Stdio.eprintln("teselarify: no se pudo guardar cómo acabó el encargo ${l.id}: ${fallo.motivo}")
+    }
+}
+
+/// Un intento. Termina bien solo si el agente ha entregado.
+priv fn lanzador_intentar(l: Lanzamiento, a: Agentes, puerto: u16, fin: u64, limite: u64, otra_vez: bool)
+    needs { Almacen, Credenciales, Programas, std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAgente }
+{
+    let trabajo = std.path.join(a.carpeta, "${l.id}")
+    std.sys.Fs.remove_tree(a.carpeta) ?? ()
+    std.sys.Fs.make_dir_all(trabajo) catch { std.sys.IoError { kind, .. } => fail FalloAgente { motivo: "No se pudo preparar la carpeta de trabajo: $kind." } }
+    defer std.sys.Fs.remove_tree(a.carpeta) ?? ()
+    let clave = Credenciales.abrir(Permiso { lanzamiento: l.id, tipo: l.tipo.clone(), investigacion: l.investigacion, fuente: l.fuente }) catch { _ => fail FalloAgente { motivo: "El sistema no da números al azar para la credencial." } }
+    defer Credenciales.cerrar(clave)
+    let idioma = match try Almacen.investigacion(l.investigacion) { .Ok(.Some(i)) => i.idioma.clone(), _ => "es" }
+    let orden = agente_orden(a, l, puerto, trabajo, mcp_encargo_herramientas(l.tipo), encargo_texto(l, idioma, otra_vez), clave)?
+    let hijo = Programas.arrancar(orden) catch {
+        FalloPrograma.NoInstalado => fail if orden.tapados.is_empty() { agente_no_instalado(l.programa) } else { lanzador_sin_bwrap(orden.tapados[0]) },
+        f => fail FalloAgente { motivo: "${agente_titulo(l.programa)} ${f.explicar()}." },
+    }
+    defer hijo.abort()
+    let e = Escuchado {}
+    let motivo = lanzador_seguir(mut hijo, l, clave, fin, mut e)
+    lanzador_anotar(l, clave, e)
+    if Credenciales.entregado(clave) || std.tasks.scope_cancelled() { return }
+    let titulo = agente_titulo(l.programa)
+    if !e.prohibido.is_empty() {
+        fail FalloAgente { motivo: "Se ha cortado $titulo por seguridad: tenía a mano algo que no es de Teselarify (${texto_recortar(e.prohibido, 80)}). No se ha entregado nada." }
+    }
+    if motivo is .Tiempo {
+        fail FalloAgente { motivo: "$titulo no terminó en ${limite / 60_000} minutos y se ha parado. Con otro modelo o menos fuentes puede tardar menos." }
+    }
+    let f = agente_explicar(l.programa, l.modelo, e.error)
+    let rechazos = Credenciales.progreso(clave).rechazos
+    if e.error.is_empty() && rechazos > 0 { f.motivo = "$titulo terminó sin entregar nada que valga: Teselarify le rechazó $rechazos ${if rechazos == 1 { "entrega" } else { "entregas" }} con errores." }
+    fail f
+}
+
+priv fn lanzador_sin_bwrap(archivo: str) -> FalloAgente {
+    FalloAgente {
+        motivo: "Codex carga siempre tus instrucciones globales (${std.path.file_name(archivo) ?? "AGENTS.md"}), y para ocultárselas hace falta bubblewrap, que no está instalado. Instálalo, o elige Claude Code:",
+        arreglo: "https://github.com/containers/bubblewrap#installation",
+    }
+}
+
+enum Final { Solo, Tiempo, Cortado }
+
+/// Lee lo que escribe hasta que termina, se le acaba el tiempo o hay que cortarlo.
+priv fn lanzador_seguir(mut hijo: std.sys.IoChild, l: Lanzamiento, clave: str, fin: u64, mut e: Escuchado) -> Final needs { Almacen, Credenciales, std.sys.Clock } {
+    let salida = std.bytes.Bytes.new()
+    let errores = std.bytes.Bytes.new()
+    let apuntado = std.sys.Clock.now()
+    let tope = fin
+    let entregado = false
+    let abierta = true
+    loop {
+        if std.tasks.scope_cancelled() { return .Cortado }
+        let ahora = std.sys.Clock.now()
+        if ahora >= tope { return if entregado { .Cortado } else { .Tiempo } }
+        if !entregado && Credenciales.entregado(clave) {
+            entregado = true
+            tope = std.num.min(tope, ahora + if l.tipo == LANZAR_PLAN { LANZADOR_GRACIA_DE_PLAN_NS } else { LANZADOR_GRACIA_NS })
+        }
+        if ahora > apuntado + 1_000_000_000 {
+            apuntado = ahora
+            lanzador_anotar(l, clave, e)
+        }
+        if abierta {
+            abierta = match try hijo.read_stdout_within(mut salida, 100_000_000) {
+                .Ok(n) => n > 0,
+                .Err(fallo) => fallo.kind is .TimedOut,
+            }
+            lanzador_lineas(l.programa, mut salida, mut e)
+            if !e.prohibido.is_empty() || salida.len() > LANZADOR_LINEA_MAXIMA { return .Cortado }
+        }
+        // Lo de la salida de errores solo sirve para explicar un fallo: basta con el final.
+        let _ = try hijo.read_stderr_within(mut errores, 0)
+        if errores.len() > 65_536 { errores.consume(errores.len() - 8192) }
+        // Aunque la salida siga abierta, porque la tenga un nieto, manda que el programa termine.
+        let espera: u64 = if abierta { 0 } else { 100_000_000 }
+        if (try hijo.wait_within(espera)) is .Ok(.Some(codigo)) {
+            let _ = try hijo.read_stdout_within(mut salida, 200_000_000)
+            salida.push_byte('\n')
+            lanzador_lineas(l.programa, mut salida, mut e)
+            let bien = match codigo { .Code { code: 0 } => true, _ => false }
+            if !bien && e.error.is_empty() {
+                e.error = std.text.from_utf8_lossy(errores.view_of()).trim().clone()
+                if e.error.is_empty() { e.error = "se cerró de golpe" }
+            }
+            return .Solo
+        }
+    }
+}
+
+/// Atiende las líneas enteras y deja en `salida` la que esté a medias.
+priv fn lanzador_lineas(programa: str, mut salida: std.bytes.Bytes, mut e: Escuchado) {
+    let desde: u64 = 0
+    loop {
+        let corte = std.bytes.find_byte(salida.view_of(), desde, salida.len(), '\n')
+        if corte >= salida.len() { break }
+        agente_escuchar(programa, std.text.from_utf8_lossy(salida.view_range(desde, corte)), mut e)
+        desde = corte + 1
+    }
+    if desde > 0 { salida.consume(desde) }
+}
+
+priv fn lanzador_anotar(l: Lanzamiento, clave: str, e: Escuchado) needs { Almacen, Credenciales } {
+    let p = Credenciales.progreso(clave)
+    p.tokens_leidos = e.tokens_leidos
+    p.tokens_escritos = e.tokens_escritos
+    Almacen.anotar_lanzamiento(l.id, p) ?? ()
+}
+
+/// Mata los procesos que lleven la marca de este Teselarify, también los que se hayan separado de
+/// su padre. Se repite por si alguno estaba creando otro.
+priv fn lanzador_barrer(datos: str) needs { std.sys.Fs, std.sys.Process } {
+    let marca = std.bytes.of_str("$AGENTE_MARCA=$datos")
+    marca.push(0)
+    for _ in 0..5 {
+        let muertos: u64 = 0
+        for p in std.sys.Fs.list("/proc") ?? [] {
+            let numero = std.num.parse_u64(p.name) ?? 0
+            if numero < 2 || numero == std.sys.Process.pid().to_u64() { continue }
+            let .Ok(entorno) = try std.sys.Fs.read("/proc/$numero/environ") else { continue }
+            let vista = entorno[0..entorno.len()]
+            if std.bytes.find(vista, 0, vista.len(), marca) >= vista.len() { continue }
+            std.sys.Process.kill(numero, std.sys.SIGKILL) ?? ()
+            muertos += 1
+        }
+        if muertos == 0 { return }
+    }
+}

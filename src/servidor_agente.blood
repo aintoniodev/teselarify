@@ -1,0 +1,143 @@
+/// Las rutas con las que el panel encarga algo a Claude Code o a Codex.
+namespace teselarify
+
+const RUTA_AGENTE_INFORME: u32 = 71
+const RUTA_AGENTE_GUIA: u32 = 72
+const RUTA_AGENTE_CANCELAR: u32 = 73
+const RUTA_MCP_ENCARGO: u32 = 74
+
+priv fn servidor_eleccion() -> Eleccion needs { Almacen } fails { FalloAlmacen } {
+    let programa = Almacen.ajuste("agente")?
+    Eleccion {
+        programa: if agente_titulo(programa).is_empty() { "claude" } else { programa },
+        claude: Almacen.ajuste("modelo-claude")?,
+        codex: Almacen.ajuste("modelo-codex")?,
+    }
+}
+
+/// Lee qué agente y qué modelo se han elegido, y lo recuerda. Un modelo que no venga en el
+/// formulario es el recordado.
+priv fn servidor_elegir(campos: Vec<(str, str)>) -> (str, str) needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let programa = formulario_valor(campos, "programa")
+    if agente_titulo(programa).is_empty() { fail PeticionNoValida { motivo: "Elige Claude Code o Codex." } }
+    for (nombre, valor) in campos {
+        if nombre != "modelo-claude" && nombre != "modelo-codex" { continue }
+        if !agente_modelo_valido(valor.trim()) { fail PeticionNoValida { motivo: "El nombre del modelo no vale: solo lleva letras, cifras, puntos y guiones." } }
+        Almacen.poner_ajuste(nombre, valor.trim())?
+    }
+    Almacen.poner_ajuste("agente", programa)?
+    (programa.clone(), Almacen.ajuste("modelo-$programa")?)
+}
+
+priv fn servidor_campos(cuerpo: [u8]) -> Vec<(str, str)> {
+    http.parse_query_pairs((std.text.from_utf8_slice(cuerpo) ?? "").clone()) ?? []
+}
+
+/// Lo que se hace con un plan cuando se encarga a un agente. Da la página a la que ir.
+priv fn servidor_plan_con_agente(id: Option<i64>, tema: str, p: Peticion, accion: str, campos: Vec<(str, str)>) -> str needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let (programa, modelo) = servidor_elegir(campos)?
+    let forzar = accion.starts_with("forzar-")
+    if accion != "proponer" && !forzar && plan_ya_investigado(tema, p, RECIENTE_DIAS)?.is_some() { return "/planes/${plan_poner(id, tema, p)?}" }
+    if accion.ends_with("redactar") {
+        let suyo = plan_empezar(id, tema, p)?
+        Almacen.lanzar(Lanzamiento { tipo: LANZAR_INFORME, investigacion: suyo, programa, modelo })?
+        return "/investigaciones/$suyo"
+    }
+    let suyo = plan_poner(id, tema, p)?
+    Almacen.lanzar(Lanzamiento { tipo: LANZAR_PLAN, investigacion: suyo, programa, modelo, seguir: accion.ends_with("todo") })?
+    "/planes/$suyo"
+}
+
+priv fn servidor_es_de_agente(accion: str) -> bool {
+    accion == "proponer" || accion == "todo" || accion == "redactar" || accion.starts_with("forzar-")
+}
+
+/// Pide el informe. Si aún se está recogiendo, el agente empezará al terminar.
+priv fn servidor_agente_informe(id: i64, cuerpo: [u8]) -> http.Response needs { Almacen } {
+    try { servidor_agente_ir(servidor_agente_pedir_informe(id, cuerpo)?) } catch {
+            PeticionNoValida { motivo } => http.Response.html(422, panel_aviso("No se pudo encargar", motivo)),
+            FalloAlmacen { motivo } => http.Response.html(500, panel_aviso("No se pudo encargar", motivo)),
+    }
+}
+
+priv fn servidor_agente_pedir_informe(id: i64, cuerpo: [u8]) -> Option<str> needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    if !i.estudio.is_empty() || Almacen.informe(id)?.is_some() || !servidor_admite_informe(i.estado) {
+        fail PeticionNoValida { motivo: "Esta investigación no está esperando un informe." }
+    }
+    let (programa, modelo) = servidor_elegir(servidor_campos(cuerpo))?
+    Almacen.lanzar(Lanzamiento { tipo: LANZAR_INFORME, investigacion: id, programa, modelo })?
+    .Some("/investigaciones/$id")
+}
+
+priv fn servidor_admite_informe(estado: str) -> bool {
+    estado == "en cola" || estado == "recogiendo" || estado == "viendo vídeos" || estado == "redactando" || estado == "incompleta"
+}
+
+/// Pide la guía de una fuente, o la de un estudio que todavía se está leyendo.
+priv fn servidor_agente_guia(id: i64, numero: i64, cuerpo: [u8]) -> http.Response needs { Almacen } {
+    try { servidor_agente_ir(servidor_agente_pedir_guia(id, numero, cuerpo)?) } catch {
+        PeticionNoValida { motivo } => http.Response.html(422, panel_aviso("No se pudo encargar", motivo)),
+        FalloAlmacen { motivo } => http.Response.html(500, panel_aviso("No se pudo encargar", motivo)),
+    }
+}
+
+priv fn servidor_agente_pedir_guia(id: i64, numero: i64, cuerpo: [u8]) -> Option<str> needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    let f = servidor_fuente_suelta(id, numero)?
+    if f.is_none() && (i.estudio.is_empty() || numero != 1) { return .None }
+    if f is .Some(fuente) {
+        if fuente.tipo_texto.is_empty() { fail PeticionNoValida { motivo: "No se puede hacer una guía: la fuente no tiene texto." } }
+        Almacen.pedir_guia(id, numero, false)?
+    }
+    let (programa, modelo) = servidor_elegir(servidor_campos(cuerpo))?
+    Almacen.lanzar(Lanzamiento { tipo: LANZAR_GUIA, investigacion: id, fuente: numero, programa, modelo })?
+    .Some(servidor_agente_vuelta(i, numero))
+}
+
+priv fn servidor_agente_vuelta(i: DetalleInvestigacion, fuente: i64) -> str {
+    if fuente == 0 || !i.estudio.is_empty() { "/investigaciones/${i.id}" } else { "/investigaciones/${i.id}/fuentes/$fuente/guia" }
+}
+
+priv fn servidor_agente_ir(ruta: Option<str>) -> http.Response {
+    match ruta {
+        .Some(r) => http.Response.empty(303).with_header("Location", r),
+        .None => servidor_pagina(.Ok(.None)),
+    }
+}
+
+/// Detiene al agente. Lo recogido y la investigación siguen como estaban.
+priv fn servidor_agente_cancelar(id: i64) -> http.Response needs { Almacen } {
+    try {
+        let .Some((investigacion, fuente)) = Almacen.cancelar_lanzamiento(id)? else { return servidor_pagina(.Ok(.None)) }
+        let .Some(i) = Almacen.investigacion(investigacion)? else { return servidor_pagina(.Ok(.None)) }
+        http.Response.empty(303).with_header("Location", servidor_agente_vuelta(i, fuente))
+    } catch {
+        FalloAlmacen { motivo } => http.Response.html(500, panel_aviso("No se pudo detener", motivo)),
+    }
+}
+
+/// Lo que se enseña del informe que escribe un agente, y si hay uno en ello.
+priv fn servidor_agente_de_informe(i: DetalleInvestigacion, hay: bool) -> (html.Html, bool) needs { Almacen } fails { FalloAlmacen } {
+    let l = Almacen.lanzamiento(i.id, 0)?
+    let activo = if l is .Some(suyo) { suyo.activo() } else { false }
+    let recogiendo = i.estado != "redactando" && i.estado != "incompleta"
+    let ruta = if hay || !servidor_admite_informe(i.estado) { "" } else { "/investigaciones/${i.id}/agente" }
+    let que = if recogiendo { "Redactar el informe al terminar" } else { "Redactar el informe" }
+    (panel_agente(l, servidor_eleccion()?, ruta, que, !recogiendo), activo)
+}
+
+/// Lo mismo, de la guía de una fuente. `pedida` es si alguien la tiene que escribir.
+priv fn servidor_agente_de_guia(id: i64, numero: i64, pedida: bool, modelos: bool) -> (html.Html, bool) needs { Almacen } fails { FalloAlmacen } {
+    let l = Almacen.lanzamiento(id, numero)?
+    let activo = if l is .Some(suyo) { suyo.activo() } else { false }
+    (panel_agente(l, servidor_eleccion()?, if pedida { "/investigaciones/$id/fuentes/$numero/guia/agente" } else { "" }, "Escribir la guía", modelos), activo)
+}
+
+/// Lo que permite la credencial de la petición. Nada si falta, está repetida o ya no vale.
+priv fn servidor_permiso(req: http.Request) -> Option<(str, Permiso)> needs { Credenciales } {
+    let clave = (req.header(CREDENCIAL_CABECERA) ?? "").clone()
+    if clave.is_empty() { return .None }
+    let .Some(p) = Credenciales.permiso(clave) else { return .None }
+    .Some((clave, p))
+}

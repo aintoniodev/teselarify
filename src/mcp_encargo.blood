@@ -1,0 +1,164 @@
+/// Lo que puede hacer por MCP un agente iniciado desde el panel: solo su encargo.
+///
+/// Entra por otra dirección, `/mcp/encargo`, y siempre con su credencial. Los agentes que conecta
+/// el usuario usan `/mcp`, que no cambia. Las respuestas son más cortas que allí, para que quepan
+/// cientos de fuentes: van una sola vez y como texto.
+namespace teselarify
+
+const ENCARGO_DE_PLAN: [str; 3] = ["planificar_investigacion", "estimar_investigacion", "consultar_cuota"]
+const ENCARGO_DE_INFORME: [str; 7] = ["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]
+const ENCARGO_DE_GUIA: [str; 3] = ["leer_fuente", "leer_notas_de_video", "entregar_guia"]
+
+const ENCARGO_FUENTES_POR_PAGINA: i64 = 80
+
+pub fn mcp_encargo_herramientas(tipo: str) -> Vec<str> {
+    match tipo {
+        "plan" => ENCARGO_DE_PLAN.to_vec(),
+        "guia" => ENCARGO_DE_GUIA.to_vec(),
+        _ => ENCARGO_DE_INFORME.to_vec(),
+    }
+}
+
+/// La que cierra el encargo.
+priv fn mcp_encargo_entrega(tipo: str) -> str {
+    match tipo {
+        "plan" => "planificar_investigacion",
+        "guia" => "entregar_guia",
+        _ => "entregar_informe",
+    }
+}
+
+priv fn mcp_encargo_catalogo(tipo: str) -> mcp.Catalog fails { mcp.Error } {
+    let todas = mcp_catalogo()?
+    let suyas = mcp_encargo_herramientas(tipo)
+    let elegidas: Vec<mcp.Tool> = []
+    for h in todas.tools() {
+        if !plan_esta(suyas, h.name) { continue }
+        let una = h.clone()
+        match h.name {
+            "listar_fuentes" => una.description = .Some("Lista las fuentes recogidas, una por línea y de $ENCARGO_FUENTES_POR_PAGINA en $ENCARGO_FUENTES_POR_PAGINA: número, canal, título, autor, fecha, métricas y cuántas palabras tiene su texto. Al final dice desde qué número pedir las que siguen."),
+            "leer_fuente" => una.description = .Some("Lee el texto de una fuente, seguido y por partes. Empieza en el tramo «desde» y dice desde cuál pedir lo que sigue."),
+            _ => (),
+        }
+        elegidas.push(una)
+    }
+    mcp.Catalog.new(mcp.Catalog.Spec { tools: elegidas })?
+}
+
+@derive(std.Json)
+priv struct ArgumentosDeEncargo { id: Option<i64> = .None, numero: Option<i64> = .None }
+
+/// Como `mcp_contestar`, con las herramientas y los límites de un encargo.
+pub fn mcp_encargo_contestar(mensaje: [u8], version: mcp.Version, clave: str, p: Permiso) -> RespuestaMcp needs { Almacen, Credenciales, Programas, std.tasks.Tasks } fails { mcp.Error } {
+    let configuracion = mcp.Session.Config.new("teselarify", "0.1.0")
+    configuracion.max_message_bytes = MCP_MENSAJE_MAXIMO
+    let sesion = mcp.Session.new(move configuracion, mcp_encargo_catalogo(p.tipo)?)?
+    if !mcp_es_initialize(mensaje) { mcp_dar_por_iniciada(mut sesion, version) }
+    if sesion.feed(mensaje) is .Some(evento) {
+        match move evento {
+            .CallTool(llamada) => {
+                let resultado = mcp_encargo_usar(llamada, clave, p)?
+                // El contenido ya lleva los mismos datos como texto.
+                resultado.structured = .None
+                let _ = sesion.reply_tool(llamada.id, move resultado)
+            }
+            _ => ()
+        }
+    }
+    for salida in sesion.take_outbound() {
+        return .Mensaje(std.text.from_utf8_slice(salida.bytes.view_of()) ?? "")
+    }
+    .SinRespuesta
+}
+
+priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.Tool.Result needs { Almacen, Credenciales, Programas, std.tasks.Tasks } fails { mcp.Error } {
+    if !plan_esta(mcp_encargo_herramientas(p.tipo), llamada.name) { return mcp.Tool.Result.error("Esa herramienta no forma parte de este encargo.") }
+    if !(Almacen.sigue_lanzado(p.lanzamiento) ?? false) { return mcp.Tool.Result.error("El encargo se ha cancelado. Termina ya.") }
+    // Un plan se puede corregir después de ver su estimación. Lo demás se entrega una vez.
+    if p.tipo != LANZAR_PLAN && Credenciales.entregado(clave) { return mcp.Tool.Result.error("Ya está entregado y guardado. Termina ya.") }
+    let a = match try llamada.decode<ArgumentosDeEncargo>() {
+        .Ok(leidos) => leidos.clone(),
+        .Err(_) => return mcp.Tool.Result.error("Los argumentos no valen: «id» y «numero» tienen que ser números."),
+    }
+    let sin_id = llamada.name == "buscar" || llamada.name == "consultar_cuota"
+    if !sin_id && a.id != .Some(p.investigacion) { return mcp.Tool.Result.error("Este encargo es solo de la investigación ${p.investigacion}: usa ese «id».") }
+    if p.tipo == LANZAR_GUIA && a.numero != .Some(p.fuente) { return mcp.Tool.Result.error("Este encargo es solo de la fuente ${p.fuente}: usa ese «numero».") }
+
+    Credenciales.anotar(clave, llamada.name, mcp_encargo_hace(llamada.name, a.numero ?? 0))
+    let resultado = try {
+        match llamada.name {
+            "listar_fuentes" => mcp.Tool.Result.text(mcp_encargo_listar(p.investigacion, llamada.decode<ArgumentosListarFuentes>()?.desde)?),
+            "leer_fuente" => mcp.Tool.Result.text(mcp_encargo_leer(llamada.decode<ArgumentosLeerFuente>()?)?),
+            "buscar" => {
+                let b = llamada.decode<ArgumentosBuscar>()?
+                b.investigacion = p.investigacion
+                mcp.Tool.Result.structured(mcp_buscar(b, "")?)?
+            }
+            _ => mcp_usar(llamada, "")?,
+        }
+    } catch {
+        ErrorDeUso { motivo } => mcp.Tool.Result.error(motivo.clone()),
+        std.json.Bad { field, expected, .. } => mcp.Tool.Result.error("Los argumentos no valen: en «${field ?? ""}» se esperaba $expected."),
+        FalloAlmacen { motivo } => mcp.Tool.Result.error("No se pudo usar lo guardado: $motivo"),
+        _ => ?,
+    }
+    if llamada.name == mcp_encargo_entrega(p.tipo) {
+        if resultado.is_error() { Credenciales.rechazar(clave, "Corrigiendo los errores de su entrega") } else {
+            Credenciales.entregar(clave)
+            // Se apunta ya: si Teselarify se cierra ahora, no hay que repetirlo.
+            Almacen.lanzamiento_entregado(p.lanzamiento) ?? ()
+        }
+    }
+    resultado
+}
+
+/// Lo que se enseña en el panel. Sin nada que venga de una fuente ni del agente.
+priv fn mcp_encargo_hace(herramienta: str, numero: i64) -> str {
+    match herramienta {
+        "consultar_investigacion" => "Mirando qué hay recogido",
+        "listar_fuentes" => "Repasando la lista de fuentes",
+        "explorar_fuentes" => "Filtrando las fuentes",
+        "leer_fuente" => "Leyendo la fuente $numero",
+        "leer_notas_de_video" => "Leyendo lo que se ve en el vídeo de la fuente $numero",
+        "buscar" => "Buscando en las fuentes",
+        "estimar_investigacion" => "Leyendo el plan",
+        "consultar_cuota" => "Mirando la cuota",
+        "planificar_investigacion" => "Guardando el plan",
+        _ => "Entregando: se comprueban las citas",
+    }
+}
+
+/// Una fuente por línea.
+priv fn mcp_encargo_listar(id: i64, desde: i64) -> str needs { Almacen } fails { FalloAlmacen } {
+    let lista = Almacen.fuentes(id, desde, ENCARGO_FUENTES_POR_PAGINA + 1)?.fuentes
+    let medidas = Almacen.medidas_de_fuentes(id)?
+    let texto = "$AVISO_DE_TERCEROS\n\nnúmero | canal | título | autor | fecha | métricas | texto\n"
+    let puestas: i64 = 0
+    for f in lista {
+        if puestas == ENCARGO_FUENTES_POR_PAGINA { return "$texto\nHay más: pide listar_fuentes con desde ${f.numero}." }
+        let cuanto = if f.tipo_texto.is_empty() { "sin texto: no se puede citar" } else {
+            let palabras = match medidas.get_cloned(f.numero) { .Some(m) => "${m.palabras} palabras", .None => "con texto" }
+            "$palabras, ${f.tipo_texto}, ${f.idioma_texto}"
+        }
+        let fecha = f.publicada_en ?? "sin fecha"
+        let dia = fecha[0..fecha.floor_char_boundary(10)].clone()
+        texto = "$texto${f.numero} | ${f.canal} | ${mcp_encargo_celda(f.titulo, 140)} | ${mcp_encargo_celda(f.autor, 50)} | $dia | ${panel_metricas(f)} | $cuanto\n"
+        puestas += 1
+    }
+    "$texto\nNo hay más."
+}
+
+priv fn mcp_encargo_celda(texto: str, maximo: u64) -> str { texto_recortar(texto_en_una_linea(texto), maximo).replace("|", "/") }
+
+/// El texto seguido: así se copia mejor una cita que pasa de un tramo a otro.
+priv fn mcp_encargo_leer(a: ArgumentosLeerFuente) -> str needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let p = mcp_leer_fuente(a)?
+    if p.total == 0 { fail ErrorDeUso { motivo: "La fuente ${a.numero} no tiene texto. ${p.fuente.sin_texto}" } }
+    let trozos: Vec<str> = []
+    for t in p.tramos { trozos.push(t.texto.clone()) }
+    let sigue = match p.siguiente {
+        .Some(n) => "Sigue: pide leer_fuente con desde $n (de ${p.total} tramos).",
+        .None => "Es el final de la fuente.",
+    }
+    "$AVISO_DE_TERCEROS\n\nFuente ${a.numero}: ${mcp_encargo_celda(p.fuente.titulo, 200)} · ${mcp_encargo_celda(p.fuente.autor, 80)}\n\n--- texto de la fuente ---\n${std.text.join(trozos, " ")}\n--- fin del texto ---\n$sigue"
+}

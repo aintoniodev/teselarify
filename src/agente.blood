@@ -1,0 +1,412 @@
+/// Claude Code y Codex: con qué órdenes se inician y qué cuentan mientras trabajan.
+///
+/// El agente lee texto de desconocidos que puede llevar órdenes. Por eso no recibe ninguna
+/// herramienta que no sea de Teselarify, ni nada de la configuración del usuario:
+/// - Claude Code tiene una lista de lo permitido, y no carga ajustes, hooks, complementos, skills,
+///   memoria ni otros servidores.
+/// - Codex no tiene una opción así. Se le apagan todas las funciones que dice tener, se le da un
+///   catálogo con su modelo sin herramientas propias, y un permiso que no deja leer ni escribir.
+/// En los dos se vigila además lo que cuentan: si aparece otra herramienta, se corta.
+namespace teselarify
+
+/// Lo que hace falta para iniciar agentes. Ver `lanzador.blood`.
+pub struct Agentes {
+    /// Donde se crea la carpeta vacía en la que trabaja cada uno.
+    pub carpeta: str
+    /// La de los datos: marca los procesos de este Teselarify.
+    pub datos: str
+    pub entorno: Vec<str>
+    /// La carpeta de Codex del usuario.
+    pub codex: str
+    /// Tiempo límite de cada encargo. Vacío, el de su tipo.
+    pub limite_ms: Option<u64>
+}
+
+/// Por qué no ha podido trabajar un agente, y el comando o el enlace para arreglarlo.
+pub struct FalloAgente {
+    pub motivo: str
+    pub arreglo: str = ""
+    /// Probar otra vez no sirve de nada.
+    pub definitivo: bool = true
+}
+
+pub const AGENTES: [(str, str); 2] = [("claude", "Claude Code"), ("codex", "Codex")]
+
+pub fn agente_titulo(programa: str) -> str {
+    for (nombre, titulo) in AGENTES { if nombre == programa { return titulo.clone() } }
+    ""
+}
+
+/// Vacío vale: es el que use el programa. No puede parecer una opción ni salirse de su sitio.
+pub fn agente_modelo_valido(modelo: str) -> bool {
+    if modelo.starts_with("-") || modelo.len() > 80 { return false }
+    for b in std.bytes.of_str(modelo) {
+        let vale = std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == ':' || b == '-' || b == '[' || b == ']'
+        if !vale { return false }
+    }
+    true
+}
+
+// --- Entorno ---
+
+/// Marca los procesos de un agente, para poder acabar con todos aunque Teselarify se haya caído.
+pub const AGENTE_MARCA: str = "TESELARIFY_LANZADO"
+
+const AGENTE_VARIABLES: [str; 21] = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TZ", "TMPDIR", "DBUS_SESSION_BUS_ADDRESS", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy"]
+const AGENTE_VARIABLES_PREFIJOS: [str; 7] = ["LC_", "XDG_", "MISE_", "ASDF_", "NVM_", "VOLTA_", "FNM_"]
+
+/// Las variables que recibe un agente. Es una lista de lo permitido: una clave de API haría que se
+/// cobrara aparte de la suscripción, y `NODE_OPTIONS` podría cargar otro programa.
+pub fn agente_entorno() -> Vec<str> needs { std.sys.Env } {
+    let entorno: Vec<str> = []
+    for (nombre, valor) in std.sys.Env.vars() {
+        let pasa = false
+        for uno in AGENTE_VARIABLES { pasa = pasa || uno == nombre }
+        for prefijo in AGENTE_VARIABLES_PREFIJOS { pasa = pasa || nombre.starts_with(prefijo) }
+        if pasa { entorno.push("$nombre=$valor") }
+    }
+    entorno
+}
+
+/// La carpeta de Codex del usuario.
+pub fn agente_carpeta_codex() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("CODEX_HOME") ?? std.path.join(std.sys.Env.var_non_empty("HOME") ?? "/", ".codex")
+}
+
+const CLAUDE_VARIABLES: [str; 6] = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "ENABLE_CLAUDEAI_MCP_SERVERS=false", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_ARTIFACT=1"]
+
+// --- Órdenes ---
+
+const AGENTE_ESPERA_MS: u64 = 60_000
+
+/// La orden con la que se inicia, ya comprobado que hay programa, sesión y modelo. `trabajo` es
+/// una carpeta vacía; `puerto`, donde escucha Teselarify, y `clave`, su credencial: va en el entorno y nunca en los argumentos.
+pub fn agente_orden(a: Agentes, l: Lanzamiento, puerto: u16, trabajo: str, herramientas: Vec<str>, encargo: str, clave: str) -> Orden
+    needs { Programas, std.sys.Fs } fails { FalloAgente }
+{
+    let entorno = a.entorno.clone()
+    entorno.push("$AGENTE_MARCA=${a.datos}")
+    let orden = Orden { programa: l.programa.clone(), argumentos: [], limite_ms: AGENTE_ESPERA_MS, max_salida: 16_777_216, carpeta: trabajo.clone(), entorno }
+    let url = "http://127.0.0.1:$puerto/mcp/encargo"
+    if l.programa == "codex" { return codex_orden(a, l, orden, url, herramientas, encargo, clave)? }
+    claude_orden(l, orden, url, herramientas, encargo, clave)?
+}
+
+/// Ejecuta el mismo programa para preguntarle algo. Da el código y las dos salidas juntas.
+priv fn agente_preguntar(base: Orden, argumentos: Vec<str>) -> (bool, str, str) needs { Programas } fails { FalloAgente } {
+    let orden = base.clone()
+    orden.argumentos = argumentos.clone()
+    let titulo = agente_titulo(base.programa)
+    let s = Programas.ejecutar(orden) catch {
+        FalloPrograma.NoInstalado => fail agente_no_instalado(base.programa),
+        f => fail FalloAgente { motivo: "$titulo ${f.explicar()} al preguntarle si está listo.", definitivo: false },
+    }
+    let bien = match s.fin { .Code { code: 0 } => true, _ => false }
+    (bien, std.text.from_utf8_lossy(s.salida.view_of()), std.text.from_utf8_lossy(s.errores.view_of()))
+}
+
+pub fn agente_no_instalado(programa: str) -> FalloAgente {
+    FalloAgente {
+        motivo: "${agente_titulo(programa)} no está instalado, o no está en el PATH con el que se inició Teselarify.",
+        arreglo: if programa == "codex" { "https://learn.chatgpt.com/docs/codex/cli" } else { "https://code.claude.com/docs/en/setup" },
+    }
+}
+
+priv fn agente_sin_sesion(programa: str) -> FalloAgente {
+    FalloAgente {
+        motivo: "${agente_titulo(programa)} no tiene la sesión iniciada con tu suscripción. Ejecuta esto en una terminal y vuelve a intentarlo:",
+        arreglo: if programa == "codex" { "codex login" } else { "claude auth login" },
+    }
+}
+
+// --- Claude Code ---
+
+@derive(std.Json)
+priv struct SesionDeClaude { loggedIn: bool = false, authMethod: str = "" }
+
+priv fn claude_orden(l: Lanzamiento, base: Orden, url: str, herramientas: Vec<str>, encargo: str, clave: str) -> Orden needs { Programas } fails { FalloAgente } {
+    let orden = base.clone()
+    for v in CLAUDE_VARIABLES { orden.entorno.push(v.clone()) }
+    let (_, dicho, _) = agente_preguntar(orden, ["auth", "status"])?
+    let sesion = std.json.decode<SesionDeClaude>(dicho) ?? SesionDeClaude {}
+    if !sesion.loggedIn { fail agente_sin_sesion("claude") }
+    if sesion.authMethod != "claude.ai" && sesion.authMethod != "oauth_token" {
+        fail FalloAgente { motivo: "Claude Code está usando una clave de API o la cuenta de otro proveedor, y eso se cobra aparte. Inicia sesión con tu suscripción:", arreglo: "claude auth login" }
+    }
+    // Claude Code cambia la variable por su valor: así la credencial no está en los argumentos.
+    let servidor = r#"{"mcpServers":{"teselarify":{"type":"http","url":"URL","headers":{"CABECERA":"${VARIABLE}"}}}}"#
+        .replace("URL", url).replace("CABECERA", CREDENCIAL_CABECERA).replace("VARIABLE", CREDENCIAL_VARIABLE)
+    let permitidas: Vec<str> = []
+    for h in herramientas { permitidas.push("mcp__teselarify__$h") }
+    orden.argumentos = [
+        "-p", "--output-format", "stream-json", "--verbose",
+        "--restricted", "--tools", "", "--setting-sources", "",
+        "--strict-mcp-config", "--mcp-config", servidor,
+        "--disable-slash-commands", "--no-session-persistence",
+        "--permission-mode", "dontAsk", "--permission-prompts", "none",
+        "--allowedTools", std.text.join(permitidas, ","),
+        "--system-prompt", encargo_reglas("claude"),
+    ]
+    if !l.modelo.is_empty() {
+        orden.argumentos.push("--model")
+        orden.argumentos.push(l.modelo.clone())
+    }
+    orden.entorno.push("$CREDENCIAL_VARIABLE=$clave")
+    orden.entrada = encargo.clone()
+    orden
+}
+
+// --- Codex ---
+
+/// Funciones de Codex que no se apagan: es donde se ejecuta el JavaScript aislado con el que los
+/// modelos actuales llaman a las herramientas. No llega al disco, a la red ni a otros programas.
+const CODEX_NECESARIA: str = "code_mode_host"
+
+priv fn codex_orden(a: Agentes, l: Lanzamiento, base: Orden, url: str, herramientas: Vec<str>, encargo: str, clave: str) -> Orden
+    needs { Programas, std.sys.Fs } fails { FalloAgente }
+{
+    let (dentro, uno, otro) = agente_preguntar(base, ["login", "status"])?
+    let dicho = "$uno $otro"
+    if !dentro || dicho.contains("Not logged in") { fail agente_sin_sesion("codex") }
+    if !dicho.contains("ChatGPT") {
+        fail FalloAgente { motivo: "Codex está usando una clave de API, y eso se cobra aparte. Inicia sesión con tu cuenta de ChatGPT:", arreglo: "codex login" }
+    }
+    let (_, funciones, _) = agente_preguntar(base, ["features", "list"])?
+    let (_, modelos, _) = agente_preguntar(base, ["debug", "models"])?
+    let pedido = if l.modelo.is_empty() { codex_modelo_del_usuario(a.codex) } else { l.modelo.clone() }
+    let (modelo, catalogo) = codex_catalogo(modelos, pedido)?
+    let archivo = "${base.carpeta}.modelos.json"
+    std.sys.Fs.write(archivo, std.bytes.of_str(catalogo)) catch {
+        std.sys.IoError { kind, .. } => fail FalloAgente { motivo: "No se pudo preparar el encargo: $kind.", definitivo: false }
+    }
+    let orden = base.clone()
+    let nombres: Vec<str> = []
+    for h in herramientas { nombres.push("\"$h\"") }
+    orden.argumentos = [
+        "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+        "-C", orden.carpeta.clone(), "-m", modelo, "--web-search", "disabled", "--no-subagents",
+    ]
+    let apagadas: u64 = 0
+    for linea in funciones.lines() {
+        let partes = std.text.split_whitespace(linea)
+        if partes.len() < 3 || partes[1] == "removed" || partes[1] == "deprecated" || partes[0] == CODEX_NECESARIA { continue }
+        orden.argumentos.push("--disable")
+        orden.argumentos.push(partes[0].clone())
+        apagadas += 1
+    }
+    if apagadas == 0 { fail FalloAgente { motivo: "Codex no dice qué funciones tiene, y sin eso no se le puede quitar la terminal. Actualízalo:", arreglo: "codex update" } }
+    for ajuste in [
+        "project_doc_max_bytes=0",
+        "skills.include_instructions=false",
+        "skills.bundled.enabled=false",
+        "approval_policy=\"never\"",
+        "default_permissions=\"nada\"",
+        "permissions.nada.filesystem={\":minimal\"=\"read\"}",
+        "permissions.nada.network.enabled=false",
+        "include_permissions_instructions=false",
+        "include_environment_context=false",
+        "model_catalog_json=${std.json.encode(archivo)}",
+        "mcp_servers.teselarify.url=\"$url\"",
+        "mcp_servers.teselarify.env_http_headers={\"$CREDENCIAL_CABECERA\"=\"$CREDENCIAL_VARIABLE\"}",
+        "mcp_servers.teselarify.required=true",
+        "mcp_servers.teselarify.default_tools_approval_mode=\"approve\"",
+        "mcp_servers.teselarify.enabled_tools=[${std.text.join(nombres, ",")}]",
+    ] {
+        orden.argumentos.push("-c")
+        orden.argumentos.push(ajuste.clone())
+    }
+    orden.argumentos.push("-")
+    // Las instrucciones globales del usuario se cargan siempre: solo se pueden tapar.
+    for nombre in ["AGENTS.override.md", "AGENTS.md"] {
+        let ruta = std.path.join(a.codex, nombre)
+        if std.sys.Fs.exists(ruta) ?? false { orden.tapados.push(std.sys.Fs.resolve(ruta) ?? ruta) }
+    }
+    orden.entorno.push("$CREDENCIAL_VARIABLE=$clave")
+    orden.entrada = "${encargo_reglas("codex")}\n\n$encargo"
+    orden
+}
+
+/// El modelo que el usuario tiene puesto en su configuración. Se lee solo esa línea.
+priv fn codex_modelo_del_usuario(carpeta: str) -> str needs { std.sys.Fs } {
+    let .Ok(leido) = try std.sys.Fs.read_regular_bounded(std.path.join(carpeta, "config.toml"), 1_048_576) else { return "" }
+    for linea in std.text.from_utf8_lossy(leido.view_of()).lines() {
+        let limpia = linea.trim().clone()
+        // Lo que va tras el primer apartado ya no es la configuración general.
+        if limpia.starts_with("[") { break }
+        let .Ok(corte) = try limpia.split_once("=") else { continue }
+        if corte.before.trim() != "model" { continue }
+        let valor = corte.after.trim().clone()
+        let .Ok(abierto) = try valor.strip_prefix("\"") else { continue }
+        let .Ok(cerrado) = try abierto.split_once("\"") else { continue }
+        let modelo = cerrado.before.clone()
+        return if agente_modelo_valido(modelo) { modelo } else { "" }
+    }
+    ""
+}
+
+/// El modelo elegido y un catálogo solo con él, sin sus herramientas propias: editar archivos,
+/// otros agentes y las que están en pruebas.
+priv fn codex_catalogo(texto: str, pedido: str) -> (str, str) fails { FalloAgente } {
+    let ilegible = FalloAgente { motivo: "Codex no dice qué modelos tiene. Actualízalo:", arreglo: "codex update" }
+    let .Ok(todo) = try std.json.Value.parse(texto.trim()) else { fail ilegible }
+    let .Ok(lista) = try todo.get("models") else { fail ilegible }
+    let visibles: Vec<str> = []
+    for i in 0..lista.len() {
+        let .Ok(m) = try lista.at(i) else { continue }
+        let nombre = codex_texto(m, "slug")
+        if nombre.is_empty() { continue }
+        let visible = codex_texto(m, "visibility") == "list"
+        if (pedido.is_empty() && visible) || nombre == pedido {
+            return (nombre, r#"{"models":[UNO]}"#.replace("UNO", codex_sin_herramientas(m).encode()))
+        }
+        if visible { visibles.push(nombre) }
+    }
+    if visibles.is_empty() { fail ilegible }
+    fail FalloAgente { motivo: "Codex no tiene el modelo «$pedido» con tu cuenta. Elige otro: ${std.text.join(visibles, ", ")}." }
+}
+
+priv fn codex_texto(m: std.json.Value, clave: str) -> str {
+    let .Ok(v) = try m.get(clave) else { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn codex_sin_herramientas(m: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    if m is .Object { keys: nombres, values: valores } {
+        for i in 0..nombres.len() {
+            match nombres.get(i) {
+                "apply_patch_tool_type" | "multi_agent_version" => o.push(nombres.get(i), .Null),
+                "experimental_supported_tools" => o.push(nombres.get(i), std.json.Value.parse("[]") ?? .Null),
+                "multi_agent_reasoning_effort" => (),
+                _ => o.push(nombres.get(i), valores.get(i).clone()),
+            }
+        }
+    }
+    o.finish()
+}
+
+// --- Lo que cuentan ---
+
+/// Lo que se saca de lo que escribe un agente. No se guarda lo que piensa ni lo que lee.
+pub struct Escuchado {
+    /// Ha aparecido una herramienta que no es de Teselarify: hay que cortarlo.
+    pub prohibido: str = ""
+    /// El último error que ha dado el programa.
+    pub error: str = ""
+    pub tokens_leidos: i64 = 0
+    pub tokens_escritos: i64 = 0
+}
+
+pub fn agente_escuchar(programa: str, linea: str, mut e: Escuchado) {
+    let .Ok(v) = try std.json.Value.parse(linea.trim()) else { return }
+    if programa == "codex" { codex_escuchar(v, mut e) } else { claude_escuchar(v, mut e) }
+}
+
+priv fn agente_hijo(v: std.json.Value, clave: str) -> std.json.Value { v.get(clave) ?? .Null }
+
+priv fn agente_numero(v: std.json.Value, clave: str) -> i64 { agente_hijo(v, clave).as_i64() ?? 0 }
+
+priv fn claude_escuchar(v: std.json.Value, mut e: Escuchado) {
+    match codex_texto(v, "type") {
+        "system" => {
+            if codex_texto(v, "subtype") != "init" { return }
+            let herramientas = agente_hijo(v, "tools")
+            for i in 0..herramientas.len() {
+                let nombre = (herramientas.at(i) ?? .Null).as_str() ?? "?"
+                // `EndConversation` solo termina la conversación.
+                if !nombre.starts_with("mcp__teselarify__") && nombre != "EndConversation" { e.prohibido = nombre }
+            }
+            let servidores = agente_hijo(v, "mcp_servers")
+            for i in 0..servidores.len() {
+                let nombre = codex_texto(servidores.at(i) ?? .Null, "name")
+                if nombre != "teselarify" { e.prohibido = "el servidor MCP $nombre" }
+            }
+            let clave = codex_texto(v, "apiKeySource")
+            if !clave.is_empty() && clave != "none" { e.prohibido = "una clave de API ($clave)" }
+        }
+        "assistant" => {
+            let error = codex_texto(v, "error")
+            if !error.is_empty() { e.error = "$error ${claude_dicho(v)}" }
+        }
+        "result" => {
+            let uso = agente_hijo(v, "usage")
+            e.tokens_leidos += agente_numero(uso, "input_tokens") + agente_numero(uso, "cache_read_input_tokens") + agente_numero(uso, "cache_creation_input_tokens")
+            e.tokens_escritos += agente_numero(uso, "output_tokens")
+            if agente_hijo(v, "is_error").as_bool() ?? false { e.error = "${e.error} ${codex_texto(v, "subtype")} ${codex_texto(v, "result")}".trim().clone() }
+        }
+        _ => (),
+    }
+}
+
+/// El texto de un mensaje de error de Claude Code.
+priv fn claude_dicho(v: std.json.Value) -> str {
+    let partes = agente_hijo(agente_hijo(v, "message"), "content")
+    let texto = ""
+    for i in 0..partes.len() { texto = "$texto ${codex_texto(partes.at(i) ?? .Null, "text")}" }
+    texto.trim().clone()
+}
+
+priv fn codex_escuchar(v: std.json.Value, mut e: Escuchado) {
+    match codex_texto(v, "type") {
+        "item.started" | "item.completed" => {
+            let item = agente_hijo(v, "item")
+            let tipo = codex_texto(item, "type")
+            match tipo {
+                "command_execution" | "file_change" | "web_search" => e.prohibido = tipo,
+                "mcp_tool_call" => {
+                    let servidor = codex_texto(item, "server")
+                    // «codex» es él mismo: listar los recursos de sus servidores, que son los nuestros.
+                    if servidor != "teselarify" && servidor != "codex" { e.prohibido = "el servidor MCP $servidor" }
+                }
+                "error" => if codex_texto(item, "severity") != "warning" { e.error = codex_texto(item, "message") },
+                _ => (),
+            }
+        }
+        "turn.completed" => {
+            let uso = agente_hijo(v, "usage")
+            e.tokens_leidos += agente_numero(uso, "input_tokens")
+            e.tokens_escritos += agente_numero(uso, "output_tokens")
+        }
+        "turn.failed" => e.error = codex_texto(agente_hijo(v, "error"), "message"),
+        "error" => e.error = codex_texto(v, "message"),
+        _ => (),
+    }
+}
+
+// --- Por qué ha fallado ---
+
+/// `error` es lo que ha dicho el programa. Vacío si terminó bien, pero sin entregar.
+pub fn agente_explicar(programa: str, modelo: str, error: str) -> FalloAgente {
+    let titulo = agente_titulo(programa)
+    let bajo = std.text.ascii_lower_str(error)
+    if agente_dice(bajo, ["authentication_failed", "not logged in", "/login", "401 unauthorized", "oauth token", "refresh token", "sign in again", "log in again"]) { return agente_sin_sesion(programa) }
+    if agente_dice(bajo, ["usage limit", "session limit", "weekly limit", "hit your", "rate_limit", "billing_error", "quota", "out of credits"]) {
+        let vuelve = agente_desde(error, "resets ")
+        if vuelve.is_empty() { vuelve = agente_desde(error, "try again ") }
+        let cuando = if vuelve.is_empty() { "" } else { " ($vuelve)" }
+        return FalloAgente {
+            motivo: "Se ha agotado el límite de tu suscripción en $titulo$cuando. Aquí ves cuándo se renueva; después, inícialo otra vez.",
+            arreglo: if programa == "codex" { "https://chatgpt.com/codex/settings/usage" } else { "https://claude.ai/settings/usage" },
+        }
+    }
+    let de_modelo = bajo.contains("model") && agente_dice(bajo, ["not supported", "does not exist", "not exist", "not found", "not_found", "no access", "not have access", "selected model", "requires a newer"])
+    if de_modelo {
+        let cual = if modelo.is_empty() { "predeterminado" } else { "«$modelo»" }
+        return FalloAgente { motivo: "El modelo $cual no está disponible en $titulo con tu cuenta. Elige otro, o deja el modelo vacío para usar el predeterminado." }
+    }
+    if error.is_empty() { return FalloAgente { motivo: "$titulo terminó sin entregar nada.", definitivo: false } }
+    FalloAgente { motivo: "$titulo falló: ${texto_recortar(texto_en_una_linea(error), 300)}", definitivo: false }
+}
+
+priv fn agente_dice(texto: str, trozos: Vec<str>) -> bool {
+    for t in trozos { if texto.contains(t) { return true } }
+    false
+}
+
+/// Desde `inicio` hasta el final de la línea, recortado. Vacío si no está.
+priv fn agente_desde(texto: str, inicio: str) -> str {
+    let .Ok(donde) = try texto.find(inicio) else { return "" }
+    let resto = texto[donde..texto.len()].clone()
+    for linea in resto.lines() { return texto_recortar(linea.trim(), 60) }
+    ""
+}

@@ -30,8 +30,9 @@ priv fn panel_guia_imposible(f: Fuente) -> html.Html {
         """
 }
 
-/// `idioma` es el de la guía; `anfitrion`, dónde escucha Teselarify, y `s`, lo que hay que señalar.
-pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada>, pedida: bool, anfitrion: str, s: Option<Senalado>) -> html.Html {
+/// `idioma` es el de la guía; `anfitrion`, dónde escucha Teselarify; `agente`, lo que hace o puede
+/// hacer Claude Code o Codex, y `s`, lo que hay que señalar.
+pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada>, pedida: bool, anfitrion: str, agente: html.Html, con_agente: bool, s: Option<Senalado>) -> html.Html {
     let fuente = "/investigaciones/$id/fuentes/${f.numero}"
     let partes: Vec<html.Html> = [html"""
         <p><a href="$fuente">Volver a la fuente</a></p>
@@ -40,7 +41,7 @@ pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada
     if f.tipo_texto.is_empty() {
         partes.push(panel_guia_imposible(f))
     } else if pedida {
-        partes.push(panel_guia_espera(anfitrion, guardada.is_some()))
+        partes.push(panel_guia_espera(anfitrion, guardada.is_some(), agente, con_agente))
     } else if guardada.is_none() {
         partes.push(html"""
         <p>Esta fuente todavía no tiene guía.</p>
@@ -60,12 +61,22 @@ pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada
         """)
 }
 
-/// El panel todavía no inicia agentes, así que explica cómo pedírselo al que ya se tiene.
-priv fn panel_guia_espera(anfitrion: str, hay_otra: bool) -> html.Html {
+/// Ofrece iniciar un agente y explica también cómo pedírselo al que ya se tiene conectado.
+priv fn panel_guia_espera(anfitrion: str, hay_otra: bool, agente: html.Html, con_agente: bool) -> html.Html {
     let mientras = if hay_otra { "Mientras tanto, abajo sigue la anterior." } else { "Aparecerá aquí en cuanto la entregue." }
+    if con_agente {
+        return html"""
+        <div data-en-marcha="si">
+        $agente
+        <p>Teselarify comprueba sus citas. $mientras</p>
+        </div>
+        """
+    }
     html"""
         <div data-en-marcha="si">
         <p><strong>Guía pedida.</strong> La escribe tu agente, y Teselarify comprueba sus citas. $mientras</p>
+        $agente
+        <p>También puedes pedírsela a un agente que ya tengas abierto:</p>
         <ol>
         <li>Conecta tu agente, si no lo has hecho antes:<br><code>claude mcp add --transport http teselarify http://$anfitrion/mcp</code><br><code>codex mcp add teselarify --url http://$anfitrion/mcp</code></li>
         <li>Dile: <code>Escribe las guías pedidas en Teselarify: míralas con listar_guias_pedidas, lee cada fuente con obtener_guia y entrégalas con entregar_guia.</code></li>

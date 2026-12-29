@@ -1,0 +1,189 @@
+/// Los encargos que se dan a un agente desde el panel, y la elección de agente que se recuerda.
+namespace teselarify
+
+pub const LANZAR_PLAN: str = "plan"
+pub const LANZAR_INFORME: str = "informe"
+pub const LANZAR_GUIA: str = "guia"
+
+const MIGRACION_LANZAMIENTOS: str = r#"CREATE TABLE lanzamientos (
+        id INTEGER PRIMARY KEY,
+        tipo TEXT NOT NULL,
+        investigacion INTEGER NOT NULL,
+        fuente INTEGER NOT NULL,
+        programa TEXT NOT NULL,
+        modelo TEXT NOT NULL,
+        seguir INTEGER NOT NULL,
+        estado TEXT NOT NULL,
+        motivo TEXT NOT NULL DEFAULT '',
+        arreglo TEXT NOT NULL DEFAULT '',
+        intentos INTEGER NOT NULL DEFAULT 0,
+        entregado INTEGER NOT NULL DEFAULT 0,
+        empezado INTEGER NOT NULL DEFAULT 0,
+        terminado INTEGER NOT NULL DEFAULT 0,
+        progreso TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX lanzamientos_por_estado ON lanzamientos (estado, id);
+    CREATE TABLE ajustes (nombre TEXT PRIMARY KEY, valor TEXT NOT NULL)"#
+
+/// Las veces que se puede empezar un encargo contando los reinicios de Teselarify.
+const LANZAR_REINICIOS: i64 = 4
+
+pub struct Lanzamiento {
+    pub id: i64 = 0
+    /// `LANZAR_PLAN`, `LANZAR_INFORME` o `LANZAR_GUIA`.
+    pub tipo: str
+    pub investigacion: i64
+    /// La fuente de la guía. 0 en los demás.
+    pub fuente: i64 = 0
+    /// «claude» o «codex».
+    pub programa: str
+    /// Vacío, el que use el programa.
+    pub modelo: str
+    /// En un plan, recoger y redactar el informe después.
+    pub seguir: bool = false
+    /// en cola, en marcha, terminado, fallido o cancelado.
+    pub estado: str = "en cola"
+    pub motivo: str = ""
+    /// Cómo arreglarlo: un comando o un enlace.
+    pub arreglo: str = ""
+    pub intentos: i64 = 0
+    /// Ya entregó lo suyo, aunque todavía no haya terminado.
+    pub entregado: bool = false
+    /// Segundos desde 1970, o 0.
+    pub empezado: i64 = 0
+    pub terminado: i64 = 0
+    /// Lo que lleva trabajando, o lo que tardó.
+    pub segundos: i64 = 0
+    pub progreso: Progreso = Progreso {}
+}
+
+pub fn Lanzamiento.activo(l: Lanzamiento) -> bool { l.estado == "en cola" || l.estado == "en marcha" }
+
+/// Lo que se cuenta de un agente en marcha. Nunca lleva texto de las fuentes ni lo que piensa.
+@derive(std.Json)
+pub struct Progreso {
+    pub hace: str = ""
+    pub usos: Vec<UsoDeHerramienta> = []
+    /// Entregas que Teselarify ha rechazado por tener errores.
+    pub rechazos: i64 = 0
+    pub tokens_leidos: i64 = 0
+    pub tokens_escritos: i64 = 0
+}
+
+@derive(std.Json)
+pub struct UsoDeHerramienta {
+    pub nombre: str
+    pub veces: i64
+}
+
+const LANZAMIENTO_COLUMNAS: str = "id, tipo, investigacion, fuente, programa, modelo, seguir, estado, motivo, arreglo, intentos, entregado, empezado, terminado, progreso"
+
+priv fn almacen_lanzamiento_de_fila(filas: bsqlite.RowSet, n: u64) -> Lanzamiento {
+    Lanzamiento {
+        id: almacen_entero(filas, n, 0),
+        tipo: almacen_texto(filas, n, 1),
+        investigacion: almacen_entero(filas, n, 2),
+        fuente: almacen_entero(filas, n, 3),
+        programa: almacen_texto(filas, n, 4),
+        modelo: almacen_texto(filas, n, 5),
+        seguir: almacen_entero(filas, n, 6) != 0,
+        estado: almacen_texto(filas, n, 7),
+        motivo: almacen_texto(filas, n, 8),
+        arreglo: almacen_texto(filas, n, 9),
+        intentos: almacen_entero(filas, n, 10),
+        entregado: almacen_entero(filas, n, 11) != 0,
+        empezado: almacen_entero(filas, n, 12),
+        terminado: almacen_entero(filas, n, 13),
+        progreso: std.json.decode<Progreso>(almacen_texto(filas, n, 14)) ?? Progreso {},
+    }
+}
+
+/// Lo pone en cola. Si ya hay uno igual sin terminar, no crea otro.
+fn almacen_lanzar(mut db: bsqlite.Database, l: Lanzamiento) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let hay = !t.query_params("SELECT 1 FROM lanzamientos WHERE investigacion = ? AND fuente = ? AND estado IN ('en cola', 'en marcha')", [.Int(l.investigacion), .Int(l.fuente)])?.is_empty()
+        if !hay {
+            let _ = t.exec_params(
+                "INSERT INTO lanzamientos (tipo, investigacion, fuente, programa, modelo, seguir, estado) VALUES (?, ?, ?, ?, ?, ?, 'en cola')",
+                [.text(l.tipo), .Int(l.investigacion), .Int(l.fuente), .text(l.programa), .text(l.modelo), .Int(if l.seguir { 1 } else { 0 })],
+            )?
+        }
+    }?
+}
+
+/// El último de una investigación o, con `fuente`, el último de esa guía.
+fn almacen_lanzamiento(mut db: bsqlite.Database, investigacion: i64, fuente: i64, ahora: i64) -> Option<Lanzamiento> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT $LANZAMIENTO_COLUMNAS FROM lanzamientos WHERE investigacion = ? AND fuente = ? ORDER BY id DESC LIMIT 1", [.Int(investigacion), .Int(fuente)])?
+    if filas.is_empty() { return .None }
+    let l = almacen_lanzamiento_de_fila(filas, 0)
+    if l.empezado > 0 { l.segundos = std.num.max((if l.activo() { ahora } else { l.terminado }) - l.empezado, 0) }
+    .Some(l)
+}
+
+fn almacen_lanzamientos_en_cola(mut db: bsqlite.Database) -> Vec<Lanzamiento> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query("SELECT $LANZAMIENTO_COLUMNAS FROM lanzamientos WHERE estado = 'en cola' ORDER BY id")?
+    let lista: Vec<Lanzamiento> = []
+    for n in 0..filas.len() { lista.push(almacen_lanzamiento_de_fila(filas, n)) }
+    lista
+}
+
+fn almacen_empezar_lanzamiento(mut db: bsqlite.Database, id: i64, ahora: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec_params("UPDATE lanzamientos SET estado = 'en marcha', intentos = intentos + 1, empezado = ?, motivo = '', progreso = '{}' WHERE id = ? AND estado = 'en cola'", [.Int(ahora), .Int(id)])? > 0
+}
+
+fn almacen_sigue_lanzado(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query_params("SELECT 1 FROM lanzamientos WHERE id = ? AND estado = 'en marcha'", [.Int(id)])?.is_empty()
+}
+
+fn almacen_anotar_lanzamiento(mut db: bsqlite.Database, id: i64, p: Progreso) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE lanzamientos SET progreso = ? WHERE id = ?", [.text(std.json.encode(p)), .Int(id)])?
+}
+
+fn almacen_lanzamiento_entregado(mut db: bsqlite.Database, id: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE lanzamientos SET entregado = 1 WHERE id = ?", [.Int(id)])?
+}
+
+/// Lo cierra, o lo devuelve a la cola con `estado` «en cola». No toca uno cancelado. Si era un
+/// plan con el que seguir, deja en cola su informe a la vez.
+fn almacen_terminar_lanzamiento(mut db: bsqlite.Database, l: Lanzamiento, estado: str, motivo: str, arreglo: str, ahora: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let hecho = t.exec_params(
+            "UPDATE lanzamientos SET estado = ?, motivo = ?, arreglo = ?, terminado = ? WHERE id = ? AND estado IN ('en cola', 'en marcha')",
+            [.text(estado), .text(motivo), .text(arreglo), .Int(ahora), .Int(l.id)],
+        )? > 0
+        if hecho && estado == "terminado" && l.tipo == LANZAR_PLAN && l.seguir {
+            let _ = t.exec_params(
+                "INSERT INTO lanzamientos (tipo, investigacion, fuente, programa, modelo, seguir, estado) VALUES (?, ?, 0, ?, ?, 0, 'en cola')",
+                [.text(LANZAR_INFORME), .Int(l.investigacion), .text(l.programa), .text(l.modelo)],
+            )?
+        }
+    }?
+}
+
+/// Da su investigación y su fuente, o nada si no existe.
+fn almacen_cancelar_lanzamiento(mut db: bsqlite.Database, id: i64, ahora: i64) -> Option<(i64, i64)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT investigacion, fuente FROM lanzamientos WHERE id = ?", [.Int(id)])?
+    if filas.is_empty() { return .None }
+    let _ = db.exec_params("UPDATE lanzamientos SET estado = 'cancelado', terminado = ? WHERE id = ? AND estado IN ('en cola', 'en marcha')", [.Int(ahora), .Int(id)])?
+    .Some((almacen_entero(filas, 0, 0), almacen_entero(filas, 0, 1)))
+}
+
+/// Al cancelar una investigación se cancelan también sus agentes.
+fn almacen_cancelar_lanzamientos_de(mut db: bsqlite.Database, investigacion: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE lanzamientos SET estado = 'cancelado' WHERE investigacion = ? AND estado IN ('en cola', 'en marcha')", [.Int(investigacion)])?
+}
+
+/// Al arrancar: lo que estaba en marcha se cortó con Teselarify y vuelve a la cola.
+fn almacen_recuperar_lanzamientos(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("UPDATE lanzamientos SET estado = 'fallido', motivo = 'Teselarify se ha cerrado varias veces con este encargo a medias.' WHERE estado = 'en marcha' AND entregado = 0 AND intentos >= $LANZAR_REINICIOS")?
+    let _ = db.exec("UPDATE lanzamientos SET estado = 'en cola' WHERE estado = 'en marcha'")?
+}
+
+fn almacen_ajuste(mut db: bsqlite.Database, nombre: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT valor FROM ajustes WHERE nombre = ?", [.text(nombre)])?
+    if filas.is_empty() { "" } else { almacen_texto(filas, 0, 0) }
+}
+
+fn almacen_poner_ajuste(mut db: bsqlite.Database, nombre: str, valor: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("INSERT OR REPLACE INTO ajustes (nombre, valor) VALUES (?, ?)", [.text(nombre), .text(valor)])?
+}

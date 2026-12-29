@@ -6,7 +6,13 @@ pub fn main() -> u8 {
         try {
             let configuracion = Configuracion.leer()?
             provide { Almacen.EnDisco(configuracion.datos), Programas.DelSistema(configuracion.programas, programas_entorno()) } {
-                servir(configuracion)?
+                servir(configuracion, Agentes {
+                    carpeta: std.path.join(configuracion.datos, "de-paso-agente"),
+                    datos: configuracion.datos.clone(),
+                    entorno: agente_entorno(),
+                    codex: agente_carpeta_codex(),
+                    limite_ms: configuracion.limite_agente_ms,
+                })?
             }
             0
         } catch {
@@ -35,8 +41,8 @@ priv fn abrir_puerto(puerto: u16) -> (http.BoundServer, http.ServerHandle) needs
     }
 }
 
-priv fn servir(configuracion: Configuracion) -> ()
-    needs { Almacen, Programas, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks }
+priv fn servir(configuracion: Configuracion, agentes: Agentes) -> ()
+    needs { Almacen, Programas, std.sys.Process, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks }
     fails { PuertoOcupado, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded }
 {
     let senales = std.sys.Signals.open([.Int, .Term])?
@@ -48,7 +54,7 @@ priv fn servir(configuracion: Configuracion) -> ()
     let puerto = servidor.port()
     // El puerto ya está abierto: quien lea esta línea puede conectarse.
     std.sys.Stdio.write_out("Teselarify está en http://127.0.0.1:$puerto/\n") ?? ()
-    provide { Imprenta.ConChromium(std.path.join(configuracion.datos, "de-paso-pdf")), Servidor.Trabajo, http.SseHub.None } {
+    provide { Imprenta.ConChromium(std.path.join(configuracion.datos, "de-paso-pdf")), Credenciales.EnMemoria, Servidor.Trabajo, http.SseHub.None } {
         scope {
             let trabajo = fork { hilos.run() }
             defer std.tasks.Task.cancel(move trabajo)
@@ -75,6 +81,8 @@ priv fn servir(configuracion: Configuracion) -> ()
             defer std.tasks.Task.cancel(move videos)
             let indice = fork { buscador_ponerse_al_dia() }
             defer std.tasks.Task.cancel(move indice)
+            let lanzador = fork { lanzador_atender(agentes, puerto) }
+            defer std.tasks.Task.cancel(move lanzador)
             provide { Servidor.Entrada(puerto), http.WorkerLane.FromPool(hilos), http.Ticker.None, http.PipeLane.None } {
                 servidor.run_on_signals(senales)?
             }

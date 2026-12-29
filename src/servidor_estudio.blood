@@ -26,5 +26,10 @@ priv fn servidor_estudiar(req: http.Request) -> http.Response needs { Almacen } 
 priv fn servidor_estudio(i: DetalleInvestigacion) -> html.Html needs { Almacen } fails { FalloAlmacen } {
     let fuentes = Almacen.fuentes(i.id, 1, 1)?.fuentes
     let hay = Almacen.guia(i.id, 1)?.is_some()
-    panel_estudio(i, fuentes, hay, Almacen.guia_pedida(i.id, 1)?)
+    let pedida = Almacen.guia_pedida(i.id, 1)?
+    let en_marcha = estudio_en_marcha(i.estado)
+    // Con la fuente aún por leer también se puede encargar: el agente esperará.
+    let se_puede = pedida && if fuentes.is_empty() { en_marcha } else { !fuentes[0].tipo_texto.is_empty() }
+    let (agente, _) = servidor_agente_de_guia(i.id, 1, se_puede, !en_marcha)?
+    panel_estudio(i, fuentes, hay, pedida, agente)
 }

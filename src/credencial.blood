@@ -1,0 +1,113 @@
+/// La credencial de cada agente iniciado desde el panel.
+///
+/// Vale para un solo encargo y mientras ese agente trabaja. Solo está en la memoria de Teselarify
+/// y en el entorno del agente: ni en argumentos, ni en registros, ni en la base de datos.
+namespace teselarify
+
+/// La variable de entorno con la que la recibe el agente.
+pub const CREDENCIAL_VARIABLE: str = "TESELARIFY_ENCARGO"
+/// La cabecera con la que la presenta.
+pub const CREDENCIAL_CABECERA: str = "X-Teselarify-Encargo"
+
+/// Lo que se puede hacer con ella.
+pub struct Permiso {
+    pub lanzamiento: i64
+    pub tipo: str
+    pub investigacion: i64
+    pub fuente: i64
+}
+
+pub shareable service Credenciales {
+    fn abrir(p: Permiso) -> str fails { std.os.Errno };
+    fn cerrar(clave: str) -> ();
+    /// Nada si no vale.
+    fn permiso(clave: str) -> Option<Permiso>;
+    /// Apunta que está usando una herramienta.
+    fn anotar(clave: str, herramienta: str, hace: str) -> ();
+    fn rechazar(clave: str, hace: str) -> ();
+    /// Ha entregado lo suyo.
+    fn entregar(clave: str) -> ();
+    fn entregado(clave: str) -> bool;
+    fn progreso(clave: str) -> Progreso;
+}
+
+priv struct Abierta {
+    clave: str
+    permiso: Permiso
+    progreso: Progreso = Progreso {}
+    entregado: bool = false
+}
+
+pub layer Credenciales.EnMemoria: Credenciales needs { std.sys.Random } {
+    let abiertas: std.sync.Mutex<Vec<Abierta>> = std.sync.Mutex.new([])
+
+    fn abrir(p: Permiso) -> str fails { std.os.Errno } {
+        let clave = std.enc.hex_str(std.sys.Random.bytes(32)?)
+        abiertas.with { mut lista => lista.push(Abierta { clave: clave.clone(), permiso: p.clone() }) }
+        clave
+    }
+
+    fn cerrar(clave: str) -> () {
+        abiertas.with { mut lista =>
+            let quedan: Vec<Abierta> = []
+            for a in lista { if a.clave != clave { quedan.push(a.clone()) } }
+            lista = quedan
+        }
+    }
+
+    fn permiso(clave: str) -> Option<Permiso> {
+        abiertas.with { mut lista =>
+            let hallado: Option<Permiso> = .None
+            for a in lista {
+                if std.crypto.ct_eq(std.bytes.of_str(a.clave), std.bytes.of_str(clave)) { hallado = .Some(a.permiso.clone()) }
+            }
+            hallado
+        }
+    }
+
+    fn anotar(clave: str, herramienta: str, hace: str) -> () {
+        abiertas.with { mut lista =>
+            for i in 0..lista.len() {
+                if lista[i].clave != clave { continue }
+                lista[i].progreso.hace = hace.clone()
+                let esta = false
+                for j in 0..lista[i].progreso.usos.len() {
+                    if lista[i].progreso.usos[j].nombre == herramienta { lista[i].progreso.usos[j].veces += 1; esta = true }
+                }
+                if !esta { lista[i].progreso.usos.push(UsoDeHerramienta { nombre: herramienta.clone(), veces: 1 }) }
+            }
+        }
+    }
+
+    fn rechazar(clave: str, hace: str) -> () {
+        abiertas.with { mut lista =>
+            for i in 0..lista.len() {
+                if lista[i].clave == clave { lista[i].progreso.rechazos += 1; lista[i].progreso.hace = hace.clone() }
+            }
+        }
+    }
+
+    fn entregar(clave: str) -> () {
+        abiertas.with { mut lista =>
+            for i in 0..lista.len() {
+                if lista[i].clave == clave { lista[i].entregado = true; lista[i].progreso.hace = "Entregado" }
+            }
+        }
+    }
+
+    fn entregado(clave: str) -> bool {
+        abiertas.with { mut lista =>
+            let si = false
+            for a in lista { si = si || (a.clave == clave && a.entregado) }
+            si
+        }
+    }
+
+    fn progreso(clave: str) -> Progreso {
+        abiertas.with { mut lista =>
+            let suyo = Progreso {}
+            for a in lista { if a.clave == clave { suyo = a.progreso.clone() } }
+            suyo
+        }
+    }
+}

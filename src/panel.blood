@@ -24,10 +24,10 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
 }
 
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
-/// `informe` va vacío mientras no lo haya.
-pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html) -> html.Html {
-    let en_marcha = i.estado == "en cola" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
-    let cancelable = en_marcha || i.estado == "redactando"
+/// `informe` va vacío mientras no lo haya. `agente` es lo que hace, o puede hacer, Claude Code o Codex.
+pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html, agente: html.Html, con_agente: bool) -> html.Html {
+    let en_marcha = con_agente || i.estado == "en cola" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
+    let cancelable = i.estado == "en cola" || i.estado == "recogiendo" || i.estado == "viendo vídeos" || i.estado == "redactando"
     let partes: Vec<html.Html> = []
     if !i.objetivo.is_empty() {
         partes.push(html"""
@@ -48,6 +48,7 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
         <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar</button></form>
         """)
     }
+    partes.push(agente.clone())
     partes.push(informe.clone())
     partes.push(panel_videos(i.id, i.videos))
     partes.push(panel_canales(i.canales))
@@ -243,7 +244,8 @@ mark { scroll-margin-top: 30vh; }
 .plan .varios { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; align-items: start; }
 .plan fieldset { margin: 1rem 0; border: 1px solid #8886; }
 fieldset.opciones label { display: inline-block; margin: 0 1.25rem 0 0; }
-.botones { display: flex; gap: .75rem; }
+.botones { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.agente { margin: 1rem 0; }
 button { font: inherit; padding: .4rem .9rem; }
 table { border-collapse: collapse; }
 th, td { padding: .3rem 1rem .3rem 0; text-align: left; vertical-align: top; border-top: 1px solid #8884; }
