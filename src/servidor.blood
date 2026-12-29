@@ -100,15 +100,16 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64) -> Option<html.Html> ne
     let lista = Almacen.fuentes(id, numero, 1)?.fuentes
     if lista.is_empty() || lista[0].numero != numero { return .None }
     let citada: Option<Cita> = .None
+    let visual = false
     if cita > 0 && Almacen.informe(id)? is .Some(g) {
         let informe = g.informe.clone()
-        informe_recorrer(mut informe, { _, mut citas =>
+        informe_recorrer(mut informe, { parte, mut citas =>
             for c in citas {
-                if c.numero == cita && c.fuente == numero { citada = .Some(c.clone()) }
+                if c.numero == cita && c.fuente == numero { citada = .Some(c.clone()); visual = parte.seccion == SECCION_VISUAL }
             }
         })
     }
-    .Some(panel_fuente(id, lista[0], Almacen.texto_de_fuente(id, numero)?, citada))
+    .Some(panel_fuente(id, lista[0], Almacen.texto_de_fuente(id, numero)?, Almacen.notas_de_video(id, numero)?, citada, visual))
 }
 
 /// El número de `?cita=`, o 0.

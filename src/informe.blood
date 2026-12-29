@@ -12,6 +12,7 @@ pub struct Informe {
     pub playbook: Vec<PasoDePlaybook> = []
     pub consenso: Vec<Consenso> = []
     pub contrarias: Vec<OpinionContraria> = []
+    pub visuales: Vec<HallazgoVisual> = []
     pub sintesis: Vec<Apartado> = []
     pub siguientes: Vec<Siguiente> = []
 }
@@ -106,6 +107,7 @@ pub fn informe_recorrer(mut i: Informe, visitar: (Parte, mut Vec<Cita>) -> ()) {
     for n in 0..i.playbook.len() { visitar(informe_parte("playbook", n), mut i.playbook[n].citas) }
     for n in 0..i.consenso.len() { visitar(informe_parte("consenso", n), mut i.consenso[n].citas) }
     for n in 0..i.contrarias.len() { visitar(informe_parte("contrarias", n), mut i.contrarias[n].citas) }
+    for n in 0..i.visuales.len() { visitar(informe_parte(SECCION_VISUAL, n), mut i.visuales[n].citas) }
     for n in 0..i.sintesis.len() {
         visitar(informe_parte("sintesis", n), mut i.sintesis[n].citas)
         for p in 0..i.sintesis[n].puntos.len() {
@@ -136,7 +138,7 @@ pub struct ErrorDeInforme {
     pub motivo: str
 }
 
-const SECCIONES: [str; 7] = ["veredicto", "acciones", "playbook", "consenso", "contrarias", "sintesis", "siguientes"]
+const SECCIONES: [str; 8] = ["veredicto", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes"]
 
 /// Más citas no se comprueban: tener que buscarlas todas pararía a los demás.
 const CITAS_MAXIMAS: u64 = 2000
@@ -164,15 +166,17 @@ pub fn informe_revisar_secciones(entregado: std.json.Value) -> Vec<ErrorDeInform
 pub fn informe_revisar(id: i64, mut i: Informe) -> Vec<ErrorDeInforme> needs { Almacen } fails { FalloAlmacen } {
     let errores = informe_revisar_textos(i)
     let citas: Vec<Cita> = []
+    // Los hallazgos visuales citan las notas de Gemini; lo demás, el texto de la fuente.
+    let de_notas: Vec<bool> = []
     informe_recorrer(mut i, { parte, mut lista =>
         if lista.is_empty() { errores.push(informe_error(parte, "Falta al menos una cita que pruebe esto.")) }
-        for c in lista { citas.push(c.clone()) }
+        for c in lista { citas.push(c.clone()); de_notas.push(parte.seccion == SECCION_VISUAL) }
     })
     if citas.len() > CITAS_MAXIMAS {
         errores.push(ErrorDeInforme { seccion: "informe", motivo: "Hay ${citas.len()} citas y caben $CITAS_MAXIMAS. No se han comprobado." })
         return errores
     }
-    let motivos = informe_localizar(id, mut citas)?
+    let motivos = informe_localizar(id, mut citas, de_notas)?
     let siguiente: u64 = 0
     informe_recorrer(mut i, { parte, mut lista =>
         for k in 0..lista.len() {
@@ -187,12 +191,13 @@ pub fn informe_revisar(id: i64, mut i: Informe) -> Vec<ErrorDeInforme> needs { A
             siguiente += 1
         }
     })
+    visual_poner_momentos(id, mut i)?
     errores
 }
 
 /// Completa cada cita, o dice por qué no vale. Va fuente a fuente: así solo hay un texto en
 /// memoria a la vez.
-priv fn informe_localizar(id: i64, mut citas: Vec<Cita>) -> Vec<Option<str>> needs { Almacen } fails { FalloAlmacen } {
+priv fn informe_localizar(id: i64, mut citas: Vec<Cita>, de_notas: Vec<bool>) -> Vec<Option<str>> needs { Almacen } fails { FalloAlmacen } {
     let motivos: Vec<Option<str>> = []
     for n in 0..citas.len() {
         citas[n].numero = n.to_i64() + 1
@@ -201,12 +206,14 @@ priv fn informe_localizar(id: i64, mut citas: Vec<Cita>) -> Vec<Option<str>> nee
     for n in 0..citas.len() {
         let numero = citas[n].fuente
         let repetida = false
-        for antes in 0..n { repetida = repetida || citas[antes].fuente == numero }
+        for antes in 0..n { repetida = repetida || (citas[antes].fuente == numero && de_notas[antes] == de_notas[n]) }
         if repetida { continue }
         let fuente = Almacen.fuentes(id, numero, 1)?.fuentes
-        let tramos = Almacen.texto_de_fuente(id, numero)?
+        let tramos = if de_notas[n] { Almacen.notas_de_video(id, numero)?.notas.clone() } else { Almacen.texto_de_fuente(id, numero)? }
         let sin_fuente: Option<str> = if fuente.is_empty() || fuente[0].numero != numero {
             .Some("No existe la fuente $numero en esta investigación.")
+        } else if tramos.is_empty() && de_notas[n] {
+            .Some("La fuente $numero no tiene notas de vídeo que citar: Gemini no la ha visto.")
         } else if tramos.is_empty() {
             .Some("La fuente $numero no tiene texto que citar. ${fuente[0].sin_texto}")
         } else {
@@ -214,7 +221,7 @@ priv fn informe_localizar(id: i64, mut citas: Vec<Cita>) -> Vec<Option<str>> nee
         }
         let buscable = texto_buscable(tramos)
         for k in n..citas.len() {
-            if citas[k].fuente != numero { continue }
+            if citas[k].fuente != numero || de_notas[k] != de_notas[n] { continue }
             if sin_fuente is .Some(motivo) {
                 motivos[k] = .Some(motivo.clone())
                 continue
@@ -229,7 +236,7 @@ priv fn informe_localizar(id: i64, mut citas: Vec<Cita>) -> Vec<Option<str>> nee
                     citas[k].tramo_fin = l.tramo_fin
                     citas[k].hasta = l.hasta
                 }
-                .Err(fallo) => motivos[k] = .Some(fallo.motivo.clone()),
+                .Err(fallo) => motivos[k] = .Some(if de_notas[n] { "${fallo.motivo} Los hallazgos visuales citan las notas de leer_notas_de_video, no la transcripción." } else { fallo.motivo.clone() }),
             }
         }
     }
@@ -270,6 +277,10 @@ priv fn informe_revisar_textos(i: Informe) -> Vec<ErrorDeInforme> {
     for n in 0..i.contrarias.len() {
         let c = i.contrarias[n]
         informe_exigir(mut errores, informe_parte("contrarias", n), [("opinion", c.opinion.clone()), ("por_que_importa", c.por_que_importa.clone())])
+    }
+    for n in 0..i.visuales.len() {
+        let v = i.visuales[n]
+        informe_exigir(mut errores, informe_parte(SECCION_VISUAL, n), [("hallazgo", v.hallazgo.clone()), ("por_que_importa", v.por_que_importa.clone())])
     }
     informe_exigir_elementos(mut errores, "sintesis", i.sintesis.len())
     for n in 0..i.sintesis.len() {

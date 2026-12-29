@@ -97,8 +97,8 @@ pub fn gemini_ver(g: GeminiEncargo) -> GeminiVisto needs { Programas, std.sys.Fs
     if estado == 0 || !(salida.fin is .Code(0)) {
         fail .Fallo { motivo: "No se pudo hablar con Gemini. $aviso", pasajero: estado == 0, contado: estado != 0 }
     }
-    if estado != 200 { gemini_rechazo(estado, cuerpo)? }
-    gemini_leer(cuerpo, g.duracion_s)?
+    if estado != 200 { gemini_rechazo(estado, cuerpo, g.clave)? }
+    gemini_leer(cuerpo, g)?
 }
 
 // --- Lo que se pide ---
@@ -155,13 +155,13 @@ priv fn gemini_valor(texto: str) -> std.json.Value { std.json.Value.parse(texto)
 
 /// Convierte un error de la API en lo que hay que hacer. Admite sus dos formatos: el de ahora
 /// (`code` en texto) y el antiguo (`status` y `details`).
-priv fn gemini_rechazo(estado: i64, cuerpo: str) fails { FalloGemini } {
+priv fn gemini_rechazo(estado: i64, cuerpo: str, clave: str) fails { FalloGemini } {
     let codigo = ""
     let mensaje = ""
     let v = gemini_valor(cuerpo)
     if v.get_view("error") is .Some(e) {
         if e.get_view("code") is .Some(c) { codigo = c.as_str() ?? "" }
-        if e.get_view("message") is .Some(m) { mensaje = texto_en_una_linea(m.as_str() ?? "") }
+        if e.get_view("message") is .Some(m) { mensaje = clave_tachar(texto_en_una_linea(m.as_str() ?? ""), clave) }
     }
     let todo = std.text.ascii_lower_str(cuerpo)
     let explicado = if mensaje.is_empty() { "Error $estado." } else { "Error $estado: ${texto_recortar(mensaje, 300)}" }
@@ -235,7 +235,7 @@ priv struct GeminiNotas { notas: Vec<GeminiNota> }
 @derive(std.Json)
 priv struct GeminiNota { inicio: str, nota: str }
 
-priv fn gemini_leer(cuerpo: str, duracion_s: i64) -> GeminiVisto fails { FalloGemini } {
+priv fn gemini_leer(cuerpo: str, g: GeminiEncargo) -> GeminiVisto fails { FalloGemini } {
     let .Ok(r) = try std.json.decode<GeminiRespuesta>(cuerpo) else {
         fail .Fallo { motivo: "La respuesta de Gemini llegó cortada o con un formato que no se entiende.", pasajero: false, contado: true }
     }
@@ -258,10 +258,10 @@ priv fn gemini_leer(cuerpo: str, duracion_s: i64) -> GeminiVisto fails { FalloGe
     let notas: Vec<Tramo> = []
     let descartadas: u64 = 0
     for n in leidas.notas {
-        let limpia = texto_recortar(texto_en_una_linea(n.nota), GEMINI_NOTA_MAXIMA)
+        let limpia = texto_recortar(clave_tachar(texto_en_una_linea(n.nota), g.clave), GEMINI_NOTA_MAXIMA)
         if limpia.is_empty() || notas.len() >= GEMINI_NOTAS_MAXIMAS { continue }
         let segundo = gemini_segundo(n.inicio) ?? -1
-        if segundo < 0 || segundo > duracion_s { descartadas += 1; continue }
+        if segundo < 0 || segundo > g.duracion_s { descartadas += 1; continue }
         notas.push(Tramo { inicio_ms: .Some(segundo * 1000), texto: limpia })
     }
     if notas.is_empty() && descartadas > 0 {

@@ -1,7 +1,7 @@
 /// Las herramientas con las que un agente entrega y lee el informe.
 namespace teselarify
 
-const MCP_ENTREGAR_DESCRIPCION: str = r#"Entrega el informe de una investigación en «redactando». O se guarda entero, y la investigación queda completa, o no se guarda nada y recibes la lista de todos los errores: corrígelos y vuelve a entregarlo entero.
+const MCP_ENTREGAR_DESCRIPCION: str = r#"Entrega el informe de una investigación en «redactando», o en «incompleta» si aún no tiene. O se guarda entero, y la investigación queda completa (si estaba incompleta, sigue así), o no se guarda nada y recibes la lista de todos los errores: corrígelos y vuelve a entregarlo entero.
 
 Antes, lee con leer_fuente las fuentes que vayas a usar. No afirmes nada que no hayas leído en ellas.
 
@@ -12,6 +12,7 @@ Citas. Cada afirmación lleva una o más, y cada cita es {"fuente": número, "te
 - Al menos 3 palabras y 12 letras, sin partir palabras ni cifras. Lo normal es una frase de 8 a 30 palabras que pruebe por sí sola la afirmación.
 - No quites el contexto que cambia el sentido, como un «no» justo antes.
 - Una fuente sin texto no se puede citar.
+- «visuales» es la excepción: sus citas se copian de leer_notas_de_video, nunca de la transcripción, y las demás secciones no pueden citar esas notas. Teselarify pone el minuto y el enlace.
 
 Escribe el informe en el idioma que indica la investigación («idioma»). Separa lo que varias fuentes comparten de lo que dice una sola, y di qué no se sabe."#
 
@@ -25,6 +26,7 @@ const MCP_ENTREGAR: str = r#"{"type":"object","properties":{
 "playbook":{"type":"array","minItems":1,"description":"Cómo hacerlo, paso a paso y en orden.","items":{"type":"object","properties":{"paso":{"type":"string","description":"Nombre corto del paso."},"accion":{"type":"string"},"motivo":{"type":"string"},"citas":CITAS},"required":["paso","accion","motivo","citas"],"additionalProperties":false}},
 "consenso":{"type":"array","description":"Lo que sostienen varias fuentes. Cada elemento cita al menos dos distintas que no se copien entre sí. Vacía si no lo hay.","items":{"type":"object","properties":{"afirmacion":{"type":"string"},"explicacion":{"type":"string"},"citas":CITAS},"required":["afirmacion","explicacion","citas"],"additionalProperties":false}},
 "contrarias":{"type":"array","description":"Opiniones que van contra lo que dice la mayoría. Vacía si no las hay.","items":{"type":"object","properties":{"opinion":{"type":"string"},"por_que_importa":{"type":"string"},"citas":CITAS},"required":["opinion","por_que_importa","citas"],"additionalProperties":false}},
+"visuales":{"type":"array","description":"Lo que se ve en los vídeos y ayuda al tema, sobre todo lo que nadie dice de viva voz. Es obligatoria si Gemini ha visto algún vídeo; vacía si no aporta nada. Sus citas salen de leer_notas_de_video.","items":{"type":"object","properties":{"hallazgo":{"type":"string"},"por_que_importa":{"type":"string"},"citas":CITAS},"required":["hallazgo","por_que_importa","citas"],"additionalProperties":false}},
 "sintesis":{"type":"array","minItems":1,"description":"El desarrollo, por apartados.","items":{"type":"object","properties":{"titulo":{"type":"string"},"resumen":{"type":"string"},"citas":CITAS,"puntos":{"type":"array","items":{"type":"object","properties":{"texto":{"type":"string"},"citas":CITAS},"required":["texto","citas"],"additionalProperties":false}}},"required":["titulo","resumen","citas","puntos"],"additionalProperties":false}},
 "siguientes":{"type":"array","minItems":1,"description":"Investigaciones que cubrirían los huecos. Son propuestas y no llevan citas.","items":{"type":"object","properties":{"tema":{"type":"string"},"motivo":{"type":"string"}},"required":["tema","motivo"],"additionalProperties":false}}
 },"required":["id","veredicto","acciones","playbook","consenso","contrarias","sintesis","siguientes"],"additionalProperties":false}"#
@@ -56,14 +58,17 @@ priv struct InformeLeido {
 priv fn mcp_entregar_informe(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
     let id = llamada.decode<ArgumentosId>()?.id
     let estado = mcp_consultar(id)?.estado
+    if Almacen.informe(id)?.is_some() { fail ErrorDeUso { motivo: "La investigación $id ya tiene informe. Puedes leerlo con leer_informe." } }
     match estado {
-        "redactando" => (),
-        "completa" => fail ErrorDeUso { motivo: "La investigación $id ya tiene informe. Puedes leerlo con leer_informe." },
+        "redactando" | "incompleta" => (),
         "planificada" | "recogiendo" => fail ErrorDeUso { motivo: "La investigación $id todavía está recogiendo fuentes. Espera a que esté en «redactando»." },
+        "viendo vídeos" => fail ErrorDeUso { motivo: "La investigación $id todavía está viendo vídeos. Espera a que esté en «redactando»." },
         _ => fail ErrorDeUso { motivo: "La investigación $id está $estado y ya no admite informe." },
     }
     let i = llamada.decode<Informe>()?
-    let errores = informe_revisar_secciones(llamada.decode<std.json.Value>()?)
+    let entregado = llamada.decode<std.json.Value>()?
+    let errores = informe_revisar_secciones(entregado)
+    for e in visual_revisar_seccion(id, entregado)? { errores.push(e.clone()) }
     for e in informe_revisar(id, mut i)? { errores.push(e.clone()) }
     if !errores.is_empty() {
         let r = mcp.Tool.Result.structured(InformeRechazado { errores })?
@@ -75,7 +80,7 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { 
     }
     let citas: i64 = 0
     informe_recorrer(mut i, { _, mut lista => citas += lista.len().to_i64() })
-    mcp.Tool.Result.structured(InformeEntregado { id, estado: "completa", citas })?
+    mcp.Tool.Result.structured(InformeEntregado { id, estado: mcp_consultar(id)?.estado, citas })?
 }
 
 priv fn mcp_leer_informe(id: i64) -> InformeLeido needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {

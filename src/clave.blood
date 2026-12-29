@@ -45,6 +45,6 @@ priv fn clave_valida(clave: str) -> bool {
     true
 }
 
-/// Google repite la clave en algunos errores («Consumer 'api_key:...'»): se borra de todo lo que
-/// llega antes de mirarlo.
+/// Google repite la clave en algunos errores («Consumer 'api_key:...'»). Se borra de lo que llega
+/// y otra vez tras leer el JSON: ahí podía venir partida en trozos o con caracteres escapados.
 pub fn clave_tachar(texto: str, clave: str) -> str { texto.replace(clave, "[clave]") }

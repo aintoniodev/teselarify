@@ -23,7 +23,7 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
 /// `informe` va vacío mientras no lo haya.
 pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes, informe: html.Html) -> html.Html {
-    let en_marcha = i.estado == "planificada" || i.estado == "recogiendo"
+    let en_marcha = i.estado == "planificada" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
     let cancelable = en_marcha || i.estado == "redactando"
     let partes: Vec<html.Html> = []
     if !i.objetivo.is_empty() {
@@ -46,6 +46,7 @@ pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes, infor
         """)
     }
     partes.push(informe.clone())
+    partes.push(panel_videos(i.id, i.videos))
     partes.push(panel_canales(i.canales))
     if !lista.fuentes.is_empty() { partes.push(panel_fuentes(i.id, lista)) }
     if !i.faltan.is_empty() { partes.push(panel_faltan(i.faltan)) }
@@ -58,6 +59,7 @@ priv fn panel_estado(estado: str) -> str {
     match estado {
         "planificada" => "En espera",
         "recogiendo" => "Recogiendo fuentes",
+        "viendo vídeos" => "Viendo vídeos",
         "redactando" => "Fuentes recogidas; falta el informe",
         "completa" => "Completa",
         "incompleta" => "Incompleta",
@@ -119,24 +121,25 @@ priv fn panel_faltan(faltan: Vec<Falta>) -> html.Html {
         """
 }
 
-/// Si se llega desde una cita del informe, la señala en el texto.
-pub fn panel_fuente(id: i64, f: Fuente, tramos: Vec<Tramo>, cita: Option<Cita>) -> html.Html {
+/// Si se llega desde una cita del informe, la señala en el texto o, si es `visual`, en las notas.
+pub fn panel_fuente(id: i64, f: Fuente, tramos: Vec<Tramo>, notas: NotasDeVideo, cita: Option<Cita>, visual: bool) -> html.Html {
     let filas: Vec<html.Html> = []
     for n in 0..tramos.len() {
         filas.push(html"""
-        <p dir="auto"><span class="estado">${panel_minuto(tramos[n].inicio_ms)}</span> ${panel_tramo(tramos[n].texto, n, cita)}</p>
+        <p dir="auto"><span class="estado">${panel_minuto(tramos[n].inicio_ms)}</span> ${panel_tramo(tramos[n].texto, n, if visual { .None } else { cita })}</p>
         """)
     }
     let vuelta = match cita { .Some(c) => "#cita-${c.numero}", .None => "" }
     panel_pagina(f.titulo, html"""
         <p><a href="/investigaciones/$id$vuelta">Volver a la investigación</a></p>
         <p>${panel_ficha(f)}</p>
+        ${panel_notas(f, notas, if visual { cita } else { .None })}
         <div lang="${f.idioma_texto}">$filas</div>
         """)
 }
 
 /// `61500` es `1:01`.
-priv fn panel_minuto(ms: Option<i64>) -> str {
+fn panel_minuto(ms: Option<i64>) -> str {
     let .Some(m) = ms else { return "" }
     let s = m / 1000
     let segundos = s % 60
@@ -214,5 +217,6 @@ header { display: flex; gap: 1.5rem; align-items: baseline; }
 .informe p { margin: .25rem 0; }
 .citas { margin: .5rem 0 1.25rem; padding-left: .75rem; border-left: .125rem solid #8888; list-style: none; font-size: .875rem; }
 .citas li:target { background: #fd06; }
+.momentos a { margin-right: 1rem; }
 mark { scroll-margin-top: 30vh; }
 "#
