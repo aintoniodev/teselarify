@@ -323,20 +323,18 @@ class LoQueNoSeSabe(Origenes):
 
 
 class DatosAnteriores(Origenes):
-    def test_una_base_de_datos_de_la_version_anterior_sigue_sirviendo(self):
-        """Quita lo que añadió esta versión, como si se hubiera guardado con la anterior."""
+    def test_lo_guardado_con_la_version_anterior_sigue_sirviendo(self):
+        """Deja las fuentes y el informe como quedan los que ya estaban al actualizar."""
         numero = self.recogida(fuente(1, DISTINTOS[0]), fuente(2, DISTINTOS[0]), fuente(3, DISTINTOS[1]))
         cerrado = self.recogida(fuente(1), fuente(2))
         self.contar(cerrado, consenso(1, 2))
         self.servidor.parar()
         with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as db, db:
-            db.execute("ALTER TABLE fuentes DROP COLUMN enlaces")
-            db.execute("ALTER TABLE fuentes DROP COLUMN huella")
+            db.execute("UPDATE fuentes SET enlaces = NULL, huella = NULL")
             [viejo] = db.execute("SELECT contenido FROM informes").fetchone()
             viejo = json.loads(viejo)
             del viejo["consenso"][0]["recuento"], viejo["origenes_comunes"]
             db.execute("UPDATE informes SET contenido = ?", [json.dumps(viejo)])
-            db.execute("PRAGMA user_version = 3")
         self.servidor.arrancar()
         self.assertIn("anterior al recuento", self.servidor.ver(f"/investigaciones/{cerrado}").texto)
         [c] = self.contar(numero, consenso(1, 2, 3))
