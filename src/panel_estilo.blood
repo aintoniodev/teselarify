@@ -139,6 +139,7 @@ summary { cursor: pointer; }
 .empezar { display: grid; gap: 1.5rem; padding: 1.25rem; background: var(--hoja); border: 1px solid var(--linea); border-top: .25rem solid var(--acento); margin: 0 0 1rem; }
 .tema-nuevo, .estudiar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; align-content: start; }
 .tema-nuevo label, .tema-nuevo p, .estudiar label, .estudiar p { flex-basis: 100%; margin: 0; }
+.estudiar { max-width: 46rem; }
 .tema-nuevo label, .estudiar label { font-weight: 600; }
 .tema-nuevo input, .estudiar input { flex: 1 1 10rem; }
 .tema-nuevo input, .tema-nuevo button { min-height: 3rem; font-size: 1.125rem; }
