@@ -1,0 +1,175 @@
+/// La guía de una fuente: qué lleva y cuándo se acepta.
+///
+/// La escribe un agente y se comprueba como el informe. Se guarda entera como JSON: un campo
+/// nuevo necesita valor inicial para que se sigan leyendo las guías ya guardadas.
+namespace teselarify
+
+@derive(std.Json)
+pub struct Guia {
+    pub idea_central: Afirmacion = Afirmacion {}
+    pub lecciones: Vec<Leccion> = []
+    /// Por qué hay menos de `LECCIONES_MINIMAS`, si las hay.
+    pub por_que_menos: str = ""
+    pub cifras: Vec<Cifra> = []
+    pub trampas: Vec<Trampa> = []
+    /// Lo que hay que hacer, en orden. Son propuestas del agente: no llevan citas.
+    pub pasos: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Leccion {
+    pub titulo: str = ""
+    pub explicacion: str = ""
+    pub aplicacion: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+@derive(std.Json)
+pub struct Cifra {
+    pub valor: str = ""
+    pub significado: str = ""
+    /// Lo pone Teselarify si no puede decidir que la cifra está en su cita.
+    pub aviso: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+@derive(std.Json)
+pub struct Trampa {
+    pub trampa: str = ""
+    pub como_evitarla: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+pub struct GuiaGuardada {
+    pub creada_en: str
+    pub guia: Guia
+}
+
+/// Una guía que se ha pedido desde el panel y nadie ha entregado todavía.
+@derive(std.Json)
+pub struct GuiaPedida {
+    pub id: i64
+    pub numero: i64
+    pub tema: str
+    pub canal: str
+    pub titulo: str
+    pub pedida_en: str
+    /// Ya hay una guardada y se quiere otra en su lugar.
+    pub rehacer: bool
+}
+
+pub const LECCIONES_MINIMAS: u64 = 8
+const LECCIONES_MAXIMAS: u64 = 12
+
+const PARTES_DE_GUIA: [str; 6] = ["idea_central", "lecciones", "por_que_menos", "cifras", "trampas", "pasos"]
+
+/// Pasa por todas las listas de citas, en el orden en que se leen.
+pub fn guia_recorrer(mut g: Guia, visitar: (Parte, mut Vec<Cita>) -> ()) {
+    visitar(Parte { seccion: "idea_central" }, mut g.idea_central.citas)
+    for n in 0..g.lecciones.len() { visitar(informe_parte("lecciones", n), mut g.lecciones[n].citas) }
+    for n in 0..g.cifras.len() { visitar(informe_parte("cifras", n), mut g.cifras[n].citas) }
+    for n in 0..g.trampas.len() { visitar(informe_parte("trampas", n), mut g.trampas[n].citas) }
+}
+
+/// Lo que se perdería sin avisar al leer el JSON. `cifras` y `trampas` pueden ir vacías, pero no
+/// faltar: así el agente dice que la fuente no las da, y no que se le han olvidado.
+pub fn guia_revisar_secciones(entregado: std.json.Value) -> Vec<ErrorDeInforme> {
+    let errores: Vec<ErrorDeInforme> = []
+    if entregado is .Object { keys, .. } {
+        for k in 0..keys.len() {
+            let conocida = keys[k] == "id" || keys[k] == "numero" || keys[k] == "rehacer"
+            for p in PARTES_DE_GUIA { conocida = conocida || p == keys[k] }
+            if !conocida { errores.push(ErrorDeInforme { seccion: keys[k].clone(), motivo: "No existe esta parte. Son: ${std.text.join(PARTES_DE_GUIA.to_vec(), ", ")}." }) }
+        }
+    }
+    for p in ["cifras", "trampas"] {
+        if entregado.get_view(p).is_none() {
+            errores.push(ErrorDeInforme { seccion: p.clone(), motivo: "Falta esta parte. Si la fuente no da para ella, envíala como una lista vacía." })
+        }
+    }
+    errores
+}
+
+/// Localiza todas las citas en la fuente y las deja completas en `g`, igual que en el informe.
+/// Da todos los errores a la vez.
+pub fn guia_revisar(id: i64, f: Fuente, mut g: Guia) -> Vec<ErrorDeInforme> needs { Almacen } fails { FalloAlmacen } {
+    let errores = guia_revisar_textos(g)
+    let citas: Vec<Cita> = []
+    guia_recorrer(mut g, { parte, mut lista =>
+        if lista.is_empty() { errores.push(informe_error(parte, "Falta al menos una cita que pruebe esto.")) }
+        for c in lista { citas.push(Cita { fuente: f.numero, texto: c.texto.clone() }) }
+    })
+    if citas.len() > CITAS_MAXIMAS {
+        errores.push(ErrorDeInforme { seccion: "guia", motivo: "Hay ${citas.len()} citas y caben $CITAS_MAXIMAS. No se han comprobado." })
+        return errores
+    }
+    let motivos = informe_localizar(id, mut citas)?
+    let siguiente: u64 = 0
+    guia_recorrer(mut g, { parte, mut lista =>
+        for k in 0..lista.len() {
+            if motivos[siguiente] is .Some(motivo) {
+                let e = informe_error(parte, motivo)
+                e.cita = .Some(k.to_i64() + 1)
+                e.fuente = .Some(f.numero)
+                e.texto = .Some(lista[k].texto.clone())
+                errores.push(e)
+            }
+            lista[k] = citas[siguiente].clone()
+            siguiente += 1
+        }
+    })
+    errores
+}
+
+priv fn guia_revisar_textos(g: Guia) -> Vec<ErrorDeInforme> {
+    let errores: Vec<ErrorDeInforme> = []
+    informe_exigir(mut errores, Parte { seccion: "idea_central" }, [("texto", g.idea_central.texto.clone())])
+    let cuantas = g.lecciones.len()
+    if cuantas == 0 || cuantas > LECCIONES_MAXIMAS {
+        errores.push(ErrorDeInforme { seccion: "lecciones", motivo: "Hay $cuantas lecciones y tienen que ser de $LECCIONES_MINIMAS a $LECCIONES_MAXIMAS." })
+    } else if cuantas < LECCIONES_MINIMAS && g.por_que_menos.trim().is_empty() {
+        errores.push(ErrorDeInforme { seccion: "lecciones", motivo: "Hay $cuantas y hacen falta al menos $LECCIONES_MINIMAS. Si la fuente no da para más, explica por qué en «por_que_menos»; no las rellenes." })
+    }
+    for n in 0..cuantas {
+        let l = g.lecciones[n]
+        informe_exigir(mut errores, informe_parte("lecciones", n), [("titulo", l.titulo.clone()), ("explicacion", l.explicacion.clone()), ("aplicacion", l.aplicacion.clone())])
+    }
+    for n in 0..g.cifras.len() {
+        let c = g.cifras[n]
+        informe_exigir(mut errores, informe_parte("cifras", n), [("valor", c.valor.clone()), ("significado", c.significado.clone())])
+    }
+    for n in 0..g.trampas.len() {
+        let t = g.trampas[n]
+        informe_exigir(mut errores, informe_parte("trampas", n), [("trampa", t.trampa.clone()), ("como_evitarla", t.como_evitarla.clone())])
+    }
+    informe_exigir_elementos(mut errores, "pasos", g.pasos.len())
+    for n in 0..g.pasos.len() {
+        if g.pasos[n].trim().is_empty() { errores.push(informe_error(informe_parte("pasos", n), "Este paso está vacío.")) }
+    }
+    errores
+}
+
+/// Rechaza las cifras que no aparecen en sus citas y da las que no se puede decidir, que quedan
+/// también marcadas en `g`. Va después de `guia_revisar`; las que tienen mal una cita no se miran.
+pub fn guia_revisar_cifras(mut g: Guia, idioma: str, idioma_cita: str, mut errores: Vec<ErrorDeInforme>) -> Vec<ErrorDeInforme> {
+    let avisos: Vec<ErrorDeInforme> = []
+    let antes = errores.len()
+    for n in 0..g.cifras.len() {
+        g.cifras[n].aviso = ""
+        let parte = informe_parte("cifras", n)
+        let ya = g.cifras[n].citas.is_empty() || g.cifras[n].valor.trim().is_empty()
+        for k in 0..antes { ya = ya || (errores[k].seccion == "cifras" && errores[k].elemento == parte.elemento) }
+        if ya { continue }
+        let textos: Vec<str> = []
+        for c in g.cifras[n].citas { textos.push(c.texto.clone()) }
+        match cifra_comprobar(g.cifras[n].valor, idioma, textos, idioma_cita) {
+            .Esta => (),
+            .Dudosa(motivo) => {
+                g.cifras[n].aviso = motivo.clone()
+                avisos.push(informe_error(parte, motivo))
+            }
+            .NoEsta(motivo) => errores.push(informe_error(parte, motivo)),
+        }
+    }
+    avisos
+}

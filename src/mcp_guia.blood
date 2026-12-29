@@ -1,0 +1,163 @@
+/// Las herramientas con las que un agente escribe la guía de una fuente.
+namespace teselarify
+
+const MCP_OBTENER_GUIA_DESCRIPCION: str = "Da la guía de lecciones de una fuente. Si ya está guardada, la devuelve («estado»: «guardada») y no hace falta escribir otra. Si no, devuelve el encargo de escribirla («estado»: «encargo») con el texto de la fuente por partes: si `siguiente` no es nulo, pide desde ahí la que sigue. Con `rehacer` da el encargo aunque haya una guardada: úsalo solo si el usuario quiere otra."
+
+const MCP_LISTAR_GUIAS_DESCRIPCION: str = "Lista las guías que el usuario ha pedido desde el panel y nadie ha escrito todavía, de la más antigua a la más reciente. Para cada una, usa obtener_guia con su `id`, su `numero` y su `rehacer`, y entrégala con entregar_guia."
+
+const MCP_ENTREGAR_GUIA_DESCRIPCION: str = r#"Entrega la guía de una fuente, escrita después de leer todo su texto con obtener_guia. Sirve para aprender lo que enseña sin verla entera. O se guarda entera o no se guarda nada y recibes la lista de todos los errores: corrígelos y vuelve a entregarla entera.
+
+- De 8 a 12 lecciones distintas. Si la fuente no da para tantas, pon las que haya y explica por qué en `por_que_menos`: no repitas ni inventes.
+- Las cifras importantes van en `cifras`. Escribe el número como en la fuente, con su unidad: no lo redondees, sumes ni conviertas. Se rechaza la que no aparece en su cita. Si no se puede decidir, porque la cita la dice con palabras, se guarda con un aviso.
+- `trampas` son errores o límites de los que avisa la fuente. Si no da ninguna, o no da cifras, envía la lista vacía.
+- `pasos` es la lista de lo que hay que hacer, en orden.
+- Usa solo lo que dice esta fuente. Escribe en el idioma que indica el encargo.
+
+La idea central y cada lección, cifra y trampa llevan una o más citas. Cada cita es {"texto": trozo literal} y Teselarify la busca en la fuente:
+- Copia un trozo seguido, en su idioma original y con sus erratas. No lo traduzcas ni pongas «...» en medio: para dos trozos separados, usa dos citas.
+- Puede empezar en un tramo y acabar en otro: une sus textos con un espacio.
+- Al menos 3 palabras y 12 letras, sin partir palabras ni cifras. Lo normal es una frase de 8 a 30 palabras que pruebe por sí sola lo que afirmas.
+- No quites el contexto que cambia el sentido, como un «no» justo antes.
+
+Si ya hay una guía guardada, solo se sustituye con `rehacer` o si el usuario la ha pedido otra vez desde el panel."#
+
+const MCP_OBTENER_GUIA: str = r#"{"type":"object","properties":{"id":{"type":"integer","description":"Número de la investigación."},"numero":{"type":"integer","description":"Número de la fuente."},"desde":{"type":"integer","default":0,"description":"Tramo por el que empezar."},"rehacer":{"type":"boolean","default":false,"description":"Para escribir otra aunque haya una guardada."}},"required":["id","numero"],"additionalProperties":false}"#
+
+const MCP_CITAS_DE_GUIA: str = r#"{"type":"array","minItems":1,"description":"Lo que prueba esta parte.","items":{"type":"object","properties":{"texto":{"type":"string","description":"Trozo literal del texto de la fuente, en su idioma original."}},"required":["texto"],"additionalProperties":false}}"#
+
+/// `CITAS` se cambia por `MCP_CITAS_DE_GUIA`.
+const MCP_ENTREGAR_GUIA: str = r#"{"type":"object","properties":{
+"id":{"type":"integer","description":"Número de la investigación."},
+"numero":{"type":"integer","description":"Número de la fuente."},
+"rehacer":{"type":"boolean","default":false,"description":"Sustituye la guía guardada. Solo si el usuario quiere otra."},
+"idea_central":{"type":"object","description":"Lo que defiende la fuente, en una o dos frases.","properties":{"texto":{"type":"string"},"citas":CITAS},"required":["texto","citas"],"additionalProperties":false},
+"lecciones":{"type":"array","minItems":1,"maxItems":12,"description":"De 8 a 12, en el orden en que conviene aprenderlas.","items":{"type":"object","properties":{"titulo":{"type":"string"},"explicacion":{"type":"string","description":"Qué enseña, con el detalle suficiente para no tener que ver la fuente."},"aplicacion":{"type":"string","description":"Cómo se usa en la práctica."},"citas":CITAS},"required":["titulo","explicacion","aplicacion","citas"],"additionalProperties":false}},
+"por_que_menos":{"type":"string","description":"Obligatorio con menos de 8 lecciones: por qué la fuente no da para más."},
+"cifras":{"type":"array","description":"Vacía si la fuente no da ninguna.","items":{"type":"object","properties":{"valor":{"type":"string","description":"El número como en la fuente, con su unidad: «1,5 millones de euros», «30 %»."},"significado":{"type":"string","description":"Qué mide y en qué caso."},"citas":CITAS},"required":["valor","significado","citas"],"additionalProperties":false}},
+"trampas":{"type":"array","description":"Vacía si la fuente no avisa de ninguna.","items":{"type":"object","properties":{"trampa":{"type":"string"},"como_evitarla":{"type":"string"},"citas":CITAS},"required":["trampa","como_evitarla","citas"],"additionalProperties":false}},
+"pasos":{"type":"array","minItems":1,"description":"Qué hacer, en orden. Una acción por paso.","items":{"type":"string"}}
+},"required":["id","numero","idea_central","lecciones","cifras","trampas","pasos"],"additionalProperties":false}"#
+
+const GUIA_INSTRUCCIONES: str = "Lee todas las partes del texto, hasta que `siguiente` sea nulo. Después escribe la guía en el idioma `idioma` y entrégala con entregar_guia, con el mismo `id`, `numero` y `rehacer`. Copia las citas tal cual mientras lees."
+
+@derive(std.Json)
+priv struct ArgumentosObtenerGuia { id: i64, numero: i64, desde: i64 = 0, rehacer: bool = false }
+
+@derive(std.Json)
+priv struct ArgumentosEntregarGuia { id: i64, numero: i64, rehacer: bool = false }
+
+@derive(std.Json)
+priv struct EncargoDeGuia {
+    aviso: str = AVISO_DE_TERCEROS
+    estado: str = "encargo"
+    instrucciones: str = GUIA_INSTRUCCIONES
+    idioma: str
+    /// Hay una guardada, que se conserva hasta que se entregue otra válida.
+    rehacer: bool
+    fuente: Fuente
+    tramos: Vec<Tramo>
+    total: u64
+    siguiente: Option<u64>
+}
+
+@derive(std.Json)
+priv struct GuiaLeida {
+    aviso: str = AVISO_DE_TERCEROS
+    estado: str = "guardada"
+    /// El usuario ha pedido otra desde el panel y todavía no se ha entregado.
+    rehacer_pedida: bool
+    creada_en: str
+    fuente: Fuente
+    guia: Guia
+}
+
+@derive(std.Json)
+priv struct GuiaEntregada {
+    aviso: str = AVISO_DE_TERCEROS
+    id: i64
+    numero: i64
+    guardada: bool = true
+    lecciones: i64
+    citas: i64
+    /// Cifras que se han guardado sin poder comprobarlas.
+    avisos: Vec<ErrorDeInforme>
+}
+
+@derive(std.Json)
+priv struct GuiaRechazada {
+    aviso: str = AVISO_DE_TERCEROS
+    guardada: bool = false
+    errores: Vec<ErrorDeInforme>
+    /// Cifras que no se pueden comprobar. No impiden guardarla.
+    avisos: Vec<ErrorDeInforme>
+}
+
+@derive(std.Json)
+priv struct ListaDeGuiasPedidas {
+    aviso: str = AVISO_DE_TERCEROS
+    guias: Vec<GuiaPedida>
+}
+
+/// Una fuente que existe y tiene texto. Sin él no hay guía posible.
+priv fn mcp_fuente_con_texto(id: i64, numero: i64) -> Fuente needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let _ = mcp_consultar(id)?
+    let lista = Almacen.fuentes(id, numero, 1)?.fuentes
+    if lista.is_empty() || lista[0].numero != numero { fail ErrorDeUso { motivo: "La investigación $id no tiene la fuente $numero." } }
+    if lista[0].tipo_texto.is_empty() {
+        fail ErrorDeUso { motivo: "No se puede hacer una guía de la fuente $numero: no tiene texto. ${lista[0].sin_texto}" }
+    }
+    lista[0].clone()
+}
+
+priv fn mcp_obtener_guia(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
+    let a = llamada.decode<ArgumentosObtenerGuia>()?
+    let fuente = mcp_fuente_con_texto(a.id, a.numero)?
+    let guardada = Almacen.guia(a.id, a.numero)?
+    if !a.rehacer && guardada is .Some(g) {
+        return mcp.Tool.Result.structured(GuiaLeida {
+            rehacer_pedida: Almacen.guia_pedida(a.id, a.numero)?,
+            creada_en: g.creada_en.clone(),
+            fuente,
+            guia: g.guia.clone(),
+        })?
+    }
+    let parte = mcp_leer_fuente(ArgumentosLeerFuente { id: a.id, numero: a.numero, desde: a.desde })?
+    mcp.Tool.Result.structured(EncargoDeGuia {
+        idioma: mcp_consultar(a.id)?.idioma.clone(),
+        rehacer: guardada.is_some(),
+        fuente,
+        tramos: parte.tramos.clone(),
+        total: parte.total,
+        siguiente: parte.siguiente,
+    })?
+}
+
+/// La guía llega en los mismos argumentos que los números. O se guarda entera o no se guarda.
+priv fn mcp_entregar_guia(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
+    let a = llamada.decode<ArgumentosEntregarGuia>()?
+    let fuente = mcp_fuente_con_texto(a.id, a.numero)?
+    // Se mira ya, para no hacer corregir al agente una guía que no se va a guardar.
+    if !a.rehacer && Almacen.guia(a.id, a.numero)?.is_some() && !Almacen.guia_pedida(a.id, a.numero)? { fail mcp_guia_repetida(a.numero) }
+    let g = llamada.decode<Guia>()?
+    let errores = guia_revisar_secciones(llamada.decode<std.json.Value>()?)
+    for e in guia_revisar(a.id, fuente, mut g)? { errores.push(e.clone()) }
+    let avisos = guia_revisar_cifras(mut g, mcp_consultar(a.id)?.idioma, fuente.idioma_texto, mut errores)
+    if !errores.is_empty() {
+        let r = mcp.Tool.Result.structured(GuiaRechazada { errores, avisos })?
+        r.status = .Error
+        return r
+    }
+    if !Almacen.guardar_guia(a.id, a.numero, g, a.rehacer)? { fail mcp_guia_repetida(a.numero) }
+    let citas: i64 = 0
+    guia_recorrer(mut g, { _, mut lista => citas += lista.len().to_i64() })
+    mcp.Tool.Result.structured(GuiaEntregada { id: a.id, numero: a.numero, lecciones: g.lecciones.len().to_i64(), citas, avisos })?
+}
+
+priv fn mcp_guia_repetida(numero: i64) -> ErrorDeUso {
+    ErrorDeUso { motivo: "La fuente $numero ya tiene guía: léela con obtener_guia. Si el usuario quiere otra, entrégala con `rehacer`." }
+}
+
+priv fn mcp_herramienta_entregar_guia() -> mcp.Tool fails { mcp.Error } {
+    mcp.Tool.new("entregar_guia", MCP_ENTREGAR_GUIA_DESCRIPCION.clone(), mcp.Schema.parse(MCP_ENTREGAR_GUIA.replace("CITAS", MCP_CITAS_DE_GUIA))?)
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(true), idempotent_hint: .Some(false), open_world_hint: .Some(false) })
+}
