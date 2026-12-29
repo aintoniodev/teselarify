@@ -100,8 +100,14 @@ priv fn panel_ficha(f: Fuente) -> html.Html {
     let fecha = f.publicada_en ?? "fecha desconocida"
     let texto = if f.tipo_texto.is_empty() { f.sin_texto.clone() } else { "${f.tipo_texto} (${f.idioma_texto})" }
     html"""
-        <span class="estado">${canal_titulo(f.canal)} · ${f.autor} · $fecha · ${panel_cifra(f.metricas.vistas)} vistas · ${panel_cifra(f.metricas.me_gusta)} me gusta · ${panel_cifra(f.metricas.comentarios)} comentarios · $texto · <a href="${f.enlace}" rel="noreferrer">Ver original</a></span>
+        <span class="estado">${canal_titulo(f.canal)} · ${f.autor} · $fecha · ${panel_metricas(f)} · $texto · <a href="${f.enlace}" rel="noreferrer">Ver original</a></span>
         """
+}
+
+priv fn panel_metricas(f: Fuente) -> str {
+    let m = f.metricas
+    if f.canal == "papers" { return "${panel_cifra(m.citas)} citas" }
+    "${panel_cifra(m.vistas)} vistas · ${panel_cifra(m.me_gusta)} me gusta · ${panel_cifra(m.comentarios)} comentarios"
 }
 
 priv fn panel_cifra(n: Option<i64>) -> str {

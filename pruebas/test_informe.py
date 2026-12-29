@@ -381,8 +381,8 @@ class Panel(Informes):
         panel = self.servidor.ver(f"/investigaciones/{numero}").texto
         titulos = re.findall(r"<h2>(.*?)</h2>", panel)
         self.assertEqual(
-            titulos[:7],
-            ["Veredicto", "Acciones", "Playbook", "Consenso", "Opiniones contrarias", "Síntesis", "Siguientes investigaciones"],
+            titulos[:8],
+            ["Veredicto", "Acciones", "Playbook", "Consenso", "Opiniones contrarias", "Hallazgos visuales", "Síntesis", "Siguientes investigaciones"],
         )
         esperado = informe()
         for lista in ["acciones", "playbook", "consenso", "contrarias", "sintesis", "siguientes"]:
@@ -457,7 +457,7 @@ class Instrucciones(PruebaConServidor):
         [entregar] = [h for h in catalogo if h["name"] == "entregar_informe"]
         esquema = entregar["inputSchema"]
         self.assertEqual(set(esquema["required"]), {"id", *informe()})
-        self.assertEqual(set(esquema["properties"]), {"id", *informe()})
+        self.assertEqual(set(esquema["properties"]), {"id", "visuales", *informe()})
         for seccion, contenido in informe().items():
             forma = esquema["properties"][seccion]
             if forma["type"] == "array":

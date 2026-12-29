@@ -48,7 +48,7 @@ class Instagram(PruebaConServidor):
                 "titulo": "Tres <b>ideas</b>",
                 "autor": "@sodio.lab",
                 "enlace": instagram_enlace(nuevo),
-                "metricas": {"vistas": 1200, "me_gusta": 34, "comentarios": 5},
+                "metricas": {"vistas": 1200, "me_gusta": 34, "comentarios": 5, "citas": None},
                 "duracion_s": 61,
                 "tipo_texto": "descripción, sin transcripción",
                 "idioma_texto": "sin indicar",

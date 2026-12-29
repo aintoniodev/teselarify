@@ -61,7 +61,7 @@ class TikTok(PruebaConServidor):
                 "titulo": "Tres ideas <b>de</b> baterías",
                 "autor": "Cuenta inventada (@sodio.lab)",
                 "enlace": tiktok_enlace("sodio.lab", clave),
-                "metricas": {"vistas": 1200, "me_gusta": 34, "comentarios": 5},
+                "metricas": {"vistas": 1200, "me_gusta": 34, "comentarios": 5, "citas": None},
                 "duracion_s": 61,
                 "tipo_texto": "descripción y subtítulos automáticos",
                 "idioma_texto": "eng-US",
@@ -173,7 +173,7 @@ class TikTok(PruebaConServidor):
         self.assertIn("no existe", i["faltan"][0]["motivo"])
         self.assertIn("10204", i["faltan"][1]["motivo"])
         [fuente] = self.fuentes(i)
-        self.assertEqual(fuente["metricas"], {"vistas": None, "me_gusta": None, "comentarios": None})
+        self.assertEqual(fuente["metricas"], {"vistas": None, "me_gusta": None, "comentarios": None, "citas": None})
         self.assertIn("no tiene descripción", fuente["sin_texto"])
 
     def test_no_sigue_direcciones_raras_que_vengan_en_una_pagina(self):

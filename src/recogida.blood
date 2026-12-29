@@ -16,7 +16,7 @@ pub struct Recogida {
 }
 
 /// Atiende investigaciones hasta que se cancela la tarea.
-pub fn recogida_atender(r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn recogida_atender(r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     while !std.tasks.scope_cancelled() {
         let visto = Almacen.avisos()
         match try Almacen.siguiente() {
@@ -38,7 +38,7 @@ priv fn recogida_pausa() -> bool needs { std.tasks.Tasks } {
 }
 
 /// Recoge una investigación y la corta en cuanto alguien la cancela.
-priv fn recogida_vigilar(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+priv fn recogida_vigilar(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     scope {
         let tarea = fork { recogida_completa(p, r) }
         let visto: u64 = 0
@@ -52,7 +52,7 @@ priv fn recogida_vigilar(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
     }
 }
 
-priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
     try {
         recogida_canales(p, r)?
     } catch {
@@ -63,7 +63,23 @@ priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas,
     }
 }
 
-priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloAlmacen } {
+priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
+    recogida_pasada(p, r)?
+    // Si falló un canal, los que ya habían acabado con su parte cubren lo que falta.
+    while !std.tasks.scope_cancelled() && Almacen.repartir_lo_que_falta(p.id)? { recogida_pasada(p, r)? }
+    if std.tasks.scope_cancelled() { return }
+    let .Some(fin) = Almacen.investigacion(p.id)? else { return }
+    if fin.fuentes > 0 {
+        Almacen.terminar_recogida(p.id, "viendo vídeos", "")?
+        return
+    }
+    let motivo = "No se ha recogido ninguna fuente."
+    for c in fin.canales { motivo.push(" ${canal_titulo(c.canal)}: ${c.motivo}") }
+    Almacen.terminar_recogida(p.id, "fallida", motivo)?
+}
+
+/// Recoge de los canales que no han terminado, uno tras otro.
+priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
     // Los desactivados se cierran antes de repartir: no cuentan, se pidan en el orden que se pidan.
     let canales: Vec<CanalPendiente> = []
     for c in Almacen.canales_pendientes(p.id)? {
@@ -82,18 +98,10 @@ priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
         recogida_canal(p, r, canales[i], pedidas)?
         if std.tasks.scope_cancelled() { return }
     }
-    let .Some(fin) = Almacen.investigacion(p.id)? else { return }
-    if fin.fuentes > 0 {
-        Almacen.terminar_recogida(p.id, "viendo vídeos", "")?
-        return
-    }
-    let motivo = "No se ha recogido ninguna fuente."
-    for c in fin.canales { motivo.push(" ${canal_titulo(c.canal)}: ${c.motivo}") }
-    Almacen.terminar_recogida(p.id, "fallida", motivo)?
 }
 
 /// Si se cancela, sale sin cerrar el canal: al continuar, sigue por donde iba.
-priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64) needs { Almacen, Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloAlmacen } {
+priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
     let e = Encargo {
         tema: p.tema.clone(),
         peticion: p.peticion.clone(),
@@ -106,7 +114,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
     if !canal.buscado {
         recogida_preparar_carpeta(r.carpeta)?
         match try canal_buscar(canal.canal, e) {
-            .Ok(lista) => Almacen.guardar_candidatas(p.id, canal.canal, pedidas, lista)?,
+            .Ok(b) => Almacen.guardar_candidatas(p.id, canal.canal, pedidas, b.candidatas, b.aviso)?,
             .Err(fallo) => {
                 match fallo {
                     .Cancelado => (),
