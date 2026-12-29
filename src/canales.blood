@@ -1,0 +1,108 @@
+/// Los sitios de los que salen fuentes, y lo que cada uno tiene que saber hacer.
+///
+/// Un canal nuevo es un archivo con dos funciones, como `youtube.blood`:
+///
+/// - `buscar` da las candidatas del tema, de la mejor a la peor.
+/// - `leer` convierte una candidata en fuente, o dice por qué no sirve.
+///
+/// y una línea en `CANALES`, `canal_titulo`, `canal_buscar` y `canal_leer`. Guardar, numerar,
+/// continuar tras un reinicio, cancelar y dejar de insistir ya lo hace `recogida.blood`.
+namespace teselarify
+
+/// En el orden en que se recogen.
+pub const CANALES: [str; 1] = ["youtube"]
+
+pub fn canal_titulo(canal: str) -> str {
+    match canal {
+        "youtube" => "YouTube",
+        _ => canal.clone(),
+    }
+}
+
+pub fn canal_buscar(canal: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs } fails { FalloCanal } {
+    match canal {
+        "youtube" => youtube_buscar(e)?,
+        _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
+    }
+}
+
+pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs } fails { FalloCanal } {
+    match canal {
+        "youtube" => youtube_leer(c, e)?,
+        _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
+    }
+}
+
+/// Lo que un canal necesita saber de la investigación.
+pub struct Encargo {
+    pub tema: str
+    pub peticion: Peticion
+    /// Fuentes que se esperan de este canal. Conviene dar más candidatas: algunas no servirán.
+    pub pedidas: i64
+    /// Lo publicado antes de este momento, en segundos desde 1970, no interesa.
+    pub desde: Option<i64>
+    /// Carpeta para archivos de paso. Se vacía antes de cada llamada.
+    pub carpeta: str
+    /// Tiempo límite de cada programa.
+    pub espera_ms: u64
+}
+
+pub struct Candidata {
+    /// Lo que la distingue dentro de su canal. No se recoge dos veces la misma.
+    pub clave: str
+    pub titulo: str
+    /// Dirección pública, ya comprobada: el panel la usa como enlace.
+    pub enlace: str
+    /// Lo que `buscar` quiera dejar guardado para `leer`, si la búsqueda ya lo traía.
+    pub datos: str = ""
+}
+
+pub enum Lectura {
+    /// Con `parar`, se guarda la fuente y no se piden más a este canal.
+    Fuente { fuente: FuenteNueva, parar: Option<str> }
+    /// No es un fallo: no encaja en lo que se pidió.
+    Descartada { motivo: str }
+}
+
+pub enum FalloCanal {
+    /// Se canceló o se está parando el servidor. No se guarda nada.
+    Cancelado
+    /// El canal no se puede usar.
+    Desactivado { motivo: str }
+    /// No hay que pedir nada más a este canal, por ejemplo porque limita las peticiones.
+    Parar { motivo: str }
+    /// Falló esta llamada. Si era una lectura, se sigue con la siguiente candidata.
+    Fallo { motivo: str }
+}
+
+pub struct FuenteNueva {
+    pub titulo: str
+    pub autor: str
+    /// `2026-03-01T10:00:00Z` o, si solo se sabe el día, `2026-03-01`.
+    pub publicada_en: Option<str>
+    pub metricas: Metricas
+    pub duracion_s: Option<i64>
+    pub texto: Texto
+}
+
+/// Lo que no se sabe va vacío, no a cero.
+@derive(std.Json)
+pub struct Metricas {
+    pub vistas: Option<i64> = .None
+    pub me_gusta: Option<i64> = .None
+    pub comentarios: Option<i64> = .None
+}
+
+pub enum Texto {
+    /// `tipo` se enseña tal cual: «subtítulos», «subtítulos automáticos»...
+    Hay { tipo: str, idioma: str, tramos: Vec<Tramo> }
+    Falta { motivo: str }
+}
+
+/// Un trozo de texto. En un vídeo lleva sus tiempos.
+@derive(std.Json)
+pub struct Tramo {
+    pub inicio_ms: Option<i64> = .None
+    pub fin_ms: Option<i64> = .None
+    pub texto: str
+}

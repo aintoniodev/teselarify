@@ -1,0 +1,59 @@
+/// Lo que se pide al iniciar una investigación.
+namespace teselarify
+
+/// Se guarda entera como JSON. Un campo nuevo tiene que llevar valor inicial: así se siguen
+/// leyendo las investigaciones que se guardaron sin él.
+@derive(std.Json)
+pub struct Peticion {
+    pub objetivo: str = ""
+    pub max_fuentes: i64 = 180
+    /// Una de `ANTIGUEDADES`.
+    pub antiguedad: str = "30d"
+    pub canales: Vec<str> = []
+}
+
+pub struct PeticionNoValida {
+    pub motivo: str
+}
+
+const ANTIGUEDADES: [(str, i64); 6] = [("24h", 1), ("7d", 7), ("30d", 30), ("90d", 90), ("365d", 365), ("todo", 0)]
+
+/// Días que abarca la antigüedad. Con 0 no hay límite.
+pub fn Peticion.dias(p: Peticion) -> i64 {
+    for (nombre, dias) in ANTIGUEDADES {
+        if nombre == p.antiguedad { return dias }
+    }
+    0
+}
+
+const TEMA_MAXIMO: u64 = 500
+const OBJETIVO_MAXIMO: u64 = 4000
+
+/// Da el tema limpio, o el motivo por el que la petición no vale.
+pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida } {
+    let limpio = texto_en_una_linea(tema)
+    if limpio.is_empty() { fail PeticionNoValida { motivo: "Falta el tema." } }
+    if limpio.len() > TEMA_MAXIMO { fail PeticionNoValida { motivo: "El tema es demasiado largo: caben $TEMA_MAXIMO bytes." } }
+    if p.objetivo.len() > OBJETIVO_MAXIMO { fail PeticionNoValida { motivo: "El objetivo es demasiado largo: caben $OBJETIVO_MAXIMO bytes." } }
+    if p.max_fuentes < 1 || p.max_fuentes > 1000 { fail PeticionNoValida { motivo: "max_fuentes tiene que estar entre 1 y 1000." } }
+    let conocida = false
+    for (nombre, _) in ANTIGUEDADES { conocida = conocida || nombre == p.antiguedad }
+    if !conocida { fail PeticionNoValida { motivo: "antiguedad tiene que ser 24h, 7d, 30d, 90d, 365d o todo." } }
+    limpio
+}
+
+/// Cambia saltos de línea, tabuladores, espacios duros y repetidos por un solo espacio.
+pub fn texto_en_una_linea(texto: str) -> str {
+    let limpio = ""
+    let pendiente = false
+    for c in texto.chars() {
+        if c <= 32 || c == 127 || c == 160 {
+            pendiente = !limpio.is_empty()
+        } else {
+            if pendiente { limpio.push(" ") }
+            pendiente = false
+            limpio.push(std.text.from_scalar(c))
+        }
+    }
+    limpio
+}

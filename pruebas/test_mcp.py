@@ -37,7 +37,18 @@ class Mcp(PruebaConServidor):
                 listar = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
                 r = self.servidor.mcp(listar, cabeceras={"MCP-Protocol-Version": version})
                 nombres = [h["name"] for h in r.json["result"]["tools"]]
-                self.assertEqual(nombres, ["listar_investigaciones", "comprobar_programas"])
+                self.assertEqual(
+                    nombres,
+                    [
+                        "iniciar_investigacion",
+                        "consultar_investigacion",
+                        "cancelar_investigacion",
+                        "listar_fuentes",
+                        "leer_fuente",
+                        "listar_investigaciones",
+                        "comprobar_programas",
+                    ],
+                )
 
     def test_un_agente_sin_saludo_previo_usa_la_version_de_2026(self):
         r = self.servidor.mcp(

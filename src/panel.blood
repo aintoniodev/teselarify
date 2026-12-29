@@ -10,7 +10,7 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
         let filas: Vec<html.Html> = []
         for i in lista.investigaciones {
             filas.push(html"""
-        <li><strong>${i.tema}</strong> <span class="estado">${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
+        <li><a href="/investigaciones/${i.id}"><strong>${i.tema}</strong></a> <span class="estado">${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
         """)
         }
         html"""
@@ -18,6 +18,126 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
         """
     }
     panel_pagina("Investigaciones", contenido)
+}
+
+/// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
+pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes) -> html.Html {
+    let en_marcha = i.estado == "planificada" || i.estado == "recogiendo"
+    let cancelable = en_marcha || i.estado == "redactando"
+    let partes: Vec<html.Html> = []
+    if !i.objetivo.is_empty() {
+        partes.push(html"""
+        <p>${i.objetivo}</p>
+        """)
+    }
+    let marca = if en_marcha { "si" } else { "no" }
+    partes.push(html"""
+        <p data-en-marcha="$marca"><strong>${panel_estado(i.estado)}</strong> · <progress max="${i.max_fuentes}" value="${i.fuentes}"></progress> ${i.fuentes} de ${i.max_fuentes} fuentes · <time datetime="${i.creada_en}">${i.creada_en}</time></p>
+        """)
+    if !i.motivo.is_empty() {
+        partes.push(html"""
+        <p class="fallo">${i.motivo}</p>
+        """)
+    }
+    if cancelable {
+        partes.push(html"""
+        <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar</button></form>
+        """)
+    }
+    partes.push(panel_canales(i.canales))
+    if !lista.fuentes.is_empty() { partes.push(panel_fuentes(i.id, lista)) }
+    if !i.faltan.is_empty() { partes.push(panel_faltan(i.faltan)) }
+    panel_pagina(i.tema, html"""
+        $partes
+        """)
+}
+
+priv fn panel_estado(estado: str) -> str {
+    match estado {
+        "planificada" => "En espera",
+        "recogiendo" => "Recogiendo fuentes",
+        "redactando" => "Fuentes recogidas; falta el informe",
+        "completa" => "Completa",
+        "incompleta" => "Incompleta",
+        "fallida" => "Fallida",
+        "cancelada" => "Cancelada",
+        _ => estado.clone(),
+    }
+}
+
+priv fn panel_canales(canales: Vec<CanalDeInvestigacion>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for c in canales {
+        let situacion = if c.estado != "activo" { c.estado.clone() } else if c.terminado { "completo" } else { "activo" }
+        filas.push(html"""
+        <li><strong>${canal_titulo(c.canal)}</strong> $situacion · ${c.recogidas} recogidas, ${c.descartadas} descartadas, ${c.fallidas} con fallo <span class="estado">${c.motivo}</span></li>
+        """)
+    }
+    html"""
+        <h2>Canales</h2>
+        <ul class="lista">$filas</ul>
+        """
+}
+
+priv fn panel_fuentes(id: i64, lista: ListaDeFuentes) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for f in lista.fuentes {
+        filas.push(html"""
+        <li>${f.numero}. <a href="/investigaciones/$id/fuentes/${f.numero}"><strong>${f.titulo}</strong></a><br>${panel_ficha(f)}</li>
+        """)
+    }
+    html"""
+        <h2>Fuentes</h2>
+        <ul class="lista">$filas</ul>
+        """
+}
+
+priv fn panel_ficha(f: Fuente) -> html.Html {
+    let fecha = f.publicada_en ?? "fecha desconocida"
+    let texto = if f.tipo_texto.is_empty() { f.sin_texto.clone() } else { "${f.tipo_texto} (${f.idioma_texto})" }
+    html"""
+        <span class="estado">${canal_titulo(f.canal)} · ${f.autor} · $fecha · ${panel_cifra(f.metricas.vistas)} vistas · ${panel_cifra(f.metricas.me_gusta)} me gusta · ${panel_cifra(f.metricas.comentarios)} comentarios · $texto · <a href="${f.enlace}" rel="noreferrer">Ver original</a></span>
+        """
+}
+
+priv fn panel_cifra(n: Option<i64>) -> str {
+    match n { .Some(v) => "$v", .None => "?" }
+}
+
+priv fn panel_faltan(faltan: Vec<Falta>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for f in faltan {
+        filas.push(html"""
+        <li>${canal_titulo(f.canal)}: <a href="${f.enlace}" rel="noreferrer">${f.titulo}</a><br><span class="estado">${f.motivo}</span></li>
+        """)
+    }
+    html"""
+        <h2>No se pudo recoger</h2>
+        <ul class="lista">$filas</ul>
+        """
+}
+
+pub fn panel_fuente(id: i64, f: Fuente, tramos: Vec<Tramo>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for t in tramos {
+        filas.push(html"""
+        <p><span class="estado">${panel_minuto(t.inicio_ms)}</span> ${t.texto}</p>
+        """)
+    }
+    panel_pagina(f.titulo, html"""
+        <p><a href="/investigaciones/$id">Volver a la investigación</a></p>
+        <p>${panel_ficha(f)}</p>
+        $filas
+        """)
+}
+
+/// `61500` es `1:01`.
+priv fn panel_minuto(ms: Option<i64>) -> str {
+    let .Some(m) = ms else { return "" }
+    let s = m / 1000
+    let segundos = s % 60
+    let cero = if segundos < 10 { "0" } else { "" }
+    "${s / 60}:$cero$segundos"
 }
 
 pub fn panel_programas(lista: ListaDeProgramas) -> html.Html {
@@ -48,6 +168,7 @@ priv fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>$titulo · Teselarify</title>
 <link rel="stylesheet" href="/estilo.css">
+<script src="/panel.js" defer></script>
 </head>
 <body>
 <header><a class="marca" href="/">Teselarify</a> <nav><a href="/">Investigaciones</a> <a href="/programas">Programas</a></nav></header>
@@ -60,6 +181,22 @@ $contenido
 """
 }
 
+/// Mientras una investigación está en marcha, pide la página otra vez y cambia su contenido.
+/// El servidor ya la entrega escapada: aquí no se construye HTML.
+pub const PANEL_GUION: str = r#"const enMarcha = () => document.querySelector('[data-en-marcha="si"]');
+async function actualizar() {
+  try {
+    const respuesta = await fetch(location.href);
+    if (respuesta.ok) {
+      const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html");
+      document.querySelector("main").replaceWith(nueva.querySelector("main"));
+    }
+  } catch { /* el servidor se está reiniciando: se prueba otra vez */ }
+  if (enMarcha()) setTimeout(actualizar, 1500);
+}
+if (enMarcha()) setTimeout(actualizar, 1500);
+"#
+
 pub const PANEL_ESTILO: str = r#":root { color-scheme: light dark; }
 body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
 header, main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
@@ -67,5 +204,6 @@ header { display: flex; gap: 1.5rem; align-items: baseline; }
 .marca { font-weight: 700; text-decoration: none; color: inherit; }
 .lista { list-style: none; padding: 0; }
 .lista li { padding: .75rem 0; border-top: 1px solid #8884; }
+.fallo { border-left: .25rem solid #c33; padding-left: .75rem; }
 .estado, .vacio, time { color: GrayText; }
 "#

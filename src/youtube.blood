@@ -1,0 +1,338 @@
+/// YouTube, con yt-dlp: sin cuenta, sin la configuración del usuario y sin descargar vídeos.
+namespace teselarify
+
+const YOUTUBE_MAX_SALIDA: u64 = 32 * 1024 * 1024
+
+/// Lo que entiende yt-dlp de su respuesta. El resto se ignora.
+@derive(std.Json)
+priv struct YoutubeBusqueda { entries: Vec<YoutubeEntrada> }
+
+@derive(std.Json)
+priv struct YoutubeEntrada {
+    id: Option<str> = .None
+    title: Option<str> = .None
+    /// Fecha aproximada: YouTube solo dice «hace 3 meses».
+    timestamp: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct YoutubeVideo {
+    id: str
+    title: Option<str> = .None
+    channel: Option<str> = .None
+    uploader: Option<str> = .None
+    timestamp: Option<f64> = .None
+    upload_date: Option<str> = .None
+    view_count: Option<i64> = .None
+    like_count: Option<i64> = .None
+    comment_count: Option<i64> = .None
+    duration: Option<f64> = .None
+    language: Option<str> = .None
+    live_status: Option<str> = .None
+    subtitles: Option<std.json.Value> = .None
+    automatic_captions: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+priv struct YoutubeSubtitulos { events: Vec<YoutubeEvento> }
+
+@derive(std.Json)
+priv struct YoutubeEvento {
+    tStartMs: Option<i64> = .None
+    dDurationMs: Option<i64> = .None
+    segs: Option<Vec<YoutubeTrozo>> = .None
+}
+
+@derive(std.Json)
+priv struct YoutubeTrozo { utf8: Option<str> = .None }
+
+// --- Buscar ---
+
+pub fn youtube_buscar(e: Encargo) -> Vec<Candidata> needs { Programas } fails { FalloCanal } {
+    // Se piden de más porque algunas serán antiguas, directos o vídeos que ya no están.
+    let cuantas = std.num.min(e.pedidas * 3 + 10, 1000)
+    let direccion = "https://www.youtube.com/results?search_query="
+    std.url.encode_form(mut direccion, e.tema)
+    direccion.push("&sp=${youtube_filtro(e.peticion.dias())}")
+    let salida = youtube_llamar([
+        "--flat-playlist", "--extractor-args", "youtubetab:approximate_date",
+        "--playlist-items", "1:$cuantas", "-J", "--", direccion,
+    ], e, 3)?
+    let .Ok(busqueda) = try std.json.decode_bytes<YoutubeBusqueda>(salida.salida.view_of()) else {
+        fail .Fallo { motivo: "La búsqueda llegó cortada o con un formato que no se entiende." }
+    }
+    let lista: Vec<Candidata> = []
+    for v in busqueda.entries {
+        let clave = (v.id ?? "").clone()
+        // Así una clave no puede ser una opción ni otra dirección.
+        if !youtube_clave_valida(clave) { continue }
+        if youtube_seguro_que_es_antigua(v.timestamp, e.desde) { continue }
+        lista.push(Candidata { clave, titulo: texto_en_una_linea(v.title ?? ""), enlace: youtube_enlace(clave) })
+    }
+    lista
+}
+
+/// Los filtros de la propia búsqueda de YouTube: solo vídeos, y de hoy, esta semana, este mes o
+/// este año. No tiene uno de 90 días.
+priv fn youtube_filtro(dias: i64) -> str {
+    if dias == 0 { return "EgIQAQ%3D%3D" }
+    if dias <= 1 { return "EgQIAhAB" }
+    if dias <= 7 { return "EgQIAxAB" }
+    if dias <= 30 { return "EgQIBBAB" }
+    "EgQIBRAB"
+}
+
+/// La fecha de la búsqueda puede fallar en un mes. Con ese margen ahorra leer vídeos en balde.
+priv fn youtube_seguro_que_es_antigua(aproximada: Option<f64>, desde: Option<i64>) -> bool {
+    let .Some(fecha) = aproximada else { return false }
+    let .Some(limite) = desde else { return false }
+    fecha + 40.0 * 86400.0 < limite.to_f64()
+}
+
+priv fn youtube_clave_valida(clave: str) -> bool {
+    if clave.len() != 11 { return false }
+    for i in 0..clave.len() {
+        let b = clave.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == 45 || b == 95) { return false }
+    }
+    true
+}
+
+priv fn youtube_enlace(clave: str) -> str { "https://www.youtube.com/watch?v=$clave" }
+
+// --- Leer un vídeo ---
+
+pub fn youtube_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs } fails { FalloCanal } {
+    let salida = youtube_llamar(["--no-playlist", "-J", "--", youtube_enlace(c.clave)], e, 1)?
+    let .Ok(v) = try std.json.decode_bytes<YoutubeVideo>(salida.salida.view_of()) else {
+        fail .Fallo { motivo: "Los datos del vídeo llegaron cortados o con un formato que no se entiende." }
+    }
+    if v.id != c.clave { fail .Fallo { motivo: "yt-dlp contestó con otro vídeo." } }
+    let directo = v.live_status ?? ""
+    if directo == "is_live" || directo == "is_upcoming" || directo == "post_live" {
+        return .Descartada { motivo: "Es un directo que aún no ha terminado." }
+    }
+    let (publicada_en, segundos) = youtube_fecha(v)
+    if e.desde is .Some(limite) {
+        let .Some(s) = segundos else { return .Descartada { motivo: "No se sabe cuándo se publicó." } }
+        // Si solo se sabe el día, vale cualquier hora de ese día.
+        let margen: i64 = if v.timestamp is .Some(_) { 0 } else { 86_399 }
+        if s + margen < limite { return .Descartada { motivo: "Se publicó antes de lo pedido." } }
+    }
+    let (texto, parar) = youtube_texto(v, salida.salida, e)?
+    let titulo = texto_en_una_linea(v.title ?? "")
+    .Fuente {
+        fuente: FuenteNueva {
+            titulo: if titulo.is_empty() { c.titulo.clone() } else { titulo },
+            autor: texto_en_una_linea(v.channel ?? (v.uploader ?? "")),
+            publicada_en,
+            metricas: Metricas { vistas: v.view_count, me_gusta: v.like_count, comentarios: v.comment_count },
+            duracion_s: youtube_segundos(v.duration),
+            texto,
+        },
+        parar,
+    }
+}
+
+/// La fecha para enseñar y en segundos desde 1970.
+priv fn youtube_fecha(v: YoutubeVideo) -> (Option<str>, Option<i64>) {
+    if youtube_segundos(v.timestamp) is .Some(s) {
+        return (.Some(std.time.format_rfc3339(std.time.Timestamp { ns: s * 1_000_000_000 })), .Some(s))
+    }
+    let dia = v.upload_date ?? ""
+    if dia.len() != 8 || !dia.is_ascii() { return (.None, .None) }
+    let texto = "${dia[0..4]}-${dia[4..6]}-${dia[6..8]}"
+    let .Ok(fecha) = try std.time.parse_date(texto) else { return (.None, .None) }
+    (.Some(texto), .Some(std.time.days_from_civil(fecha) * 86400))
+}
+
+/// Un número de segundos razonable: nada negativo ni posterior al año 2200.
+priv fn youtube_segundos(valor: Option<f64>) -> Option<i64> {
+    let .Some(s) = valor else { return .None }
+    if s >= 0.0 && s < 7_258_118_400.0 { .Some(s.to_i64()) } else { .None }
+}
+
+// --- Subtítulos ---
+
+priv struct YoutubeEleccion {
+    /// El nombre que le da yt-dlp.
+    clave: str
+    automaticos: bool
+}
+
+/// Manda el idioma en que se habla, para poder citar literalmente: primero los que escribió
+/// alguien, luego los automáticos y, si no hay, los escritos en otro idioma. Los traducidos por
+/// YouTube no se usan nunca.
+priv fn youtube_elegir(v: YoutubeVideo) -> Option<YoutubeEleccion> {
+    let escritos = youtube_idiomas(v.subtitles)
+    let automaticos = youtube_idiomas(v.automatic_captions)
+    let hablado = std.text.ascii_lower_str(v.language ?? "")
+    let original = ""
+    for clave in automaticos {
+        if clave.ends_with("-orig") { original = clave.clone(); break }
+    }
+    if hablado.is_empty() && !original.is_empty() { hablado = youtube_sin_orig(original) }
+    if !hablado.is_empty() {
+        for clave in escritos {
+            if std.text.ascii_lower_str(clave) == hablado { return .Some(YoutubeEleccion { clave: clave.clone(), automaticos: false }) }
+        }
+        for clave in escritos {
+            if youtube_idioma_base(clave) == youtube_idioma_base(hablado) { return .Some(YoutubeEleccion { clave: clave.clone(), automaticos: false }) }
+        }
+    }
+    if !original.is_empty() { return .Some(YoutubeEleccion { clave: original, automaticos: true }) }
+    // Con un solo idioma automático no hay traducciones: es el original.
+    if automaticos.len() == 1 { return .Some(YoutubeEleccion { clave: automaticos[0].clone(), automaticos: true }) }
+    if escritos.len() > 0 { return .Some(YoutubeEleccion { clave: escritos[0].clone(), automaticos: false }) }
+    .None
+}
+
+/// Los idiomas de una lista de subtítulos. Se saltan el chat de los directos y los nombres raros:
+/// acaban en una opción de yt-dlp, que los lee como expresión regular, y en un nombre de archivo.
+priv fn youtube_idiomas(lista: Option<std.json.Value>) -> Vec<str> {
+    let idiomas: Vec<str> = []
+    if lista is .Some(valor) {
+        if valor is .Object { keys: nombres, .. } {
+            for i in 0..nombres.len() {
+                let nombre = nombres.get(i).clone()
+                if nombre != "live_chat" && nombre != "all" && youtube_idioma_valido(nombre) { idiomas.push(nombre) }
+            }
+        }
+    }
+    idiomas
+}
+
+priv fn youtube_idioma_valido(nombre: str) -> bool {
+    if nombre.is_empty() || nombre.len() > 40 || nombre.byte(0) == 45 { return false }
+    for i in 0..nombre.len() {
+        let b = nombre.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == 45 || b == 95) { return false }
+    }
+    true
+}
+
+priv fn youtube_sin_orig(clave: str) -> str { clave.replace("-orig", "") }
+
+priv fn youtube_idioma_base(clave: str) -> str {
+    let minusculas = std.text.ascii_lower_str(clave)
+    for parte in minusculas.split("-") { return parte.clone() }
+    minusculas
+}
+
+/// Baja solo los subtítulos elegidos, con los datos que yt-dlp ya había dado: así no vuelve a
+/// leer el vídeo. Si no se puede, la fuente se guarda sin texto y con el motivo.
+priv fn youtube_texto(v: YoutubeVideo, datos: std.bytes.Bytes, e: Encargo) -> (Texto, Option<str>) needs { Programas, std.sys.Fs } fails { FalloCanal } {
+    let .Some(eleccion) = youtube_elegir(v) else {
+        return (.Falta { motivo: "El vídeo no tiene subtítulos." }, .None)
+    }
+    match try youtube_bajar_texto(eleccion, datos, e) {
+        .Ok(texto) => (texto, .None),
+        .Err(fallo) => match fallo {
+            .Parar(motivo) => (.Falta { motivo: motivo.clone() }, .Some(motivo.clone())),
+            .Fallo(motivo) => (.Falta { motivo: "No se pudieron leer los subtítulos: $motivo" }, .None),
+            .Desactivado(motivo) => (.Falta { motivo: motivo.clone() }, .None),
+            .Cancelado => fail .Cancelado,
+        },
+    }
+}
+
+priv fn youtube_bajar_texto(eleccion: YoutubeEleccion, datos: std.bytes.Bytes, e: Encargo) -> Texto needs { Programas, std.sys.Fs } fails { FalloCanal } {
+    let clave = eleccion.clave.clone()
+    try {
+        std.sys.Fs.write_atomic(std.path.join(e.carpeta, "video.json"), datos.view_of())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail .Fallo { motivo: "no se pudo escribir en la carpeta de datos ($kind)." }
+    }
+    let salida = youtube_llamar([
+        "--load-info-json", "video.json", "--skip-download",
+        if eleccion.automaticos { "--write-auto-subs" } else { "--write-subs" },
+        "--sub-langs=$clave", "--sub-format", "json3", "--ignore-no-formats-error",
+        "--output", "texto.%(ext)s",
+    ], e, 1)?
+    let contenido = try {
+        std.sys.Fs.read_regular_bounded_nofollow(std.path.join(e.carpeta, "texto.$clave.json3"), YOUTUBE_MAX_SALIDA)?
+    } catch {
+        std.sys.IoError { .. } => fail .Fallo { motivo: youtube_ultimo_error(salida.errores) }
+    }
+    let .Ok(leidos) = try std.json.decode_bytes<YoutubeSubtitulos>(contenido.view_of()) else {
+        fail .Fallo { motivo: "llegaron cortados o con un formato que no se entiende." }
+    }
+    let tramos = youtube_tramos(leidos)
+    if tramos.is_empty() { fail .Fallo { motivo: "están vacíos." } }
+    .Hay {
+        tipo: if eleccion.automaticos { "subtítulos automáticos" } else { "subtítulos" },
+        idioma: youtube_sin_orig(clave),
+        tramos,
+    }
+}
+
+priv fn youtube_tramos(s: YoutubeSubtitulos) -> Vec<Tramo> {
+    let tramos: Vec<Tramo> = []
+    for evento in s.events {
+        let junto = ""
+        if evento.segs is .Some(trozos) {
+            for t in trozos { junto.push(t.utf8 ?? "") }
+        }
+        let texto = texto_en_una_linea(junto)
+        // Los automáticos llevan entre frase y frase un salto de línea suelto.
+        if texto.is_empty() { continue }
+        let inicio = evento.tStartMs ?? 0
+        tramos.push(Tramo {
+            inicio_ms: evento.tStartMs,
+            fin_ms: .Some(inicio.checked_add(evento.dDurationMs ?? 0) ?? inicio),
+            texto,
+        })
+    }
+    tramos
+}
+
+// --- Lanzar yt-dlp ---
+
+/// Lanza yt-dlp dentro de la carpeta de paso. `veces` alarga el tiempo límite.
+priv fn youtube_llamar(argumentos: Vec<str>, e: Encargo, veces: u64) -> Salida needs { Programas } fails { FalloCanal } {
+    let todos: Vec<str> = ["--ignore-config", "--no-plugin-dirs", "--no-update", "--color", "never"]
+    for a in argumentos { todos.push(a.clone()) }
+    let orden = Orden {
+        programa: "yt-dlp",
+        argumentos: todos,
+        limite_ms: e.espera_ms * veces,
+        max_salida: YOUTUBE_MAX_SALIDA,
+        carpeta: e.carpeta.clone(),
+    }
+    let salida = match try Programas.ejecutar(orden) {
+        .Ok(s) => s,
+        .Err(fallo) => match fallo {
+            .Cancelado => fail .Cancelado,
+            .NoInstalado => fail .Parar { motivo: "yt-dlp no está instalado." },
+            _ => fail .Fallo { motivo: "yt-dlp ${fallo.explicar()}." },
+        },
+    }
+    // También cuando termina bien: si solo fallan los subtítulos, yt-dlp avisa y acaba con 0.
+    if youtube_limitado(salida.errores) {
+        fail .Parar { motivo: "YouTube está limitando las peticiones. Prueba más tarde. (${youtube_ultimo_error(salida.errores)})" }
+    }
+    if salida.fin is .Code(0) { return salida }
+    fail .Fallo { motivo: youtube_ultimo_error(salida.errores) }
+}
+
+/// «Sign in to confirm your age» no cuenta: es cosa de ese vídeo, no de todo YouTube.
+priv fn youtube_limitado(errores: std.bytes.Bytes) -> bool {
+    let texto = std.text.ascii_lower_str(std.text.from_utf8_lossy(errores.view_of()))
+    for senal in ["http error 429", "too many requests", "not a bot", "rate-limited by youtube"] {
+        if texto.contains(senal) { return true }
+    }
+    false
+}
+
+/// La última línea de error que dio yt-dlp, recortada.
+priv fn youtube_ultimo_error(errores: std.bytes.Bytes) -> str {
+    let todo = std.text.from_utf8_lossy(errores.view_of())
+    let ultimo = ""
+    for linea in todo.lines() {
+        let limpia = texto_en_una_linea(linea)
+        if limpia.starts_with("ERROR:") || (limpia.contains("Unable to download") && !ultimo.starts_with("ERROR:")) { ultimo = limpia }
+    }
+    if ultimo.is_empty() { return "yt-dlp falló sin decir por qué." }
+    if ultimo.len() > 300 { return "${ultimo[0..ultimo.floor_char_boundary(300)]}…" }
+    ultimo
+}

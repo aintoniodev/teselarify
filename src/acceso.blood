@@ -65,7 +65,8 @@ const CABECERAS_DE_PROTECCION: [(str, str); 6] = [
     ("X-Content-Type-Options", "nosniff"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
     ("Cross-Origin-Opener-Policy", "same-origin"),
-    ("Referrer-Policy", "no-referrer"),
+    // Con no-referrer, el navegador enviaría «Origin: null» en los formularios del propio panel.
+    ("Referrer-Policy", "same-origin"),
     ("Cache-Control", "no-store"),
 ]
 

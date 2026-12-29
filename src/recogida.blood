@@ -1,0 +1,188 @@
+/// Recoge las fuentes de las investigaciones, de una en una, en su propia tarea.
+///
+/// Todo lo que decide se guarda en el almacén antes de seguir. Por eso, tras un reinicio, basta
+/// con volver a empezar: lo ya buscado y lo ya recogido no se repite.
+namespace teselarify
+
+/// Con tantos fallos seguidos se da el canal por caído, para no esperar a cada candidata.
+const FALLOS_SEGUIDOS: u64 = 5
+const RECOGIDA_PASO: std.time.Duration = std.time.Duration { ns: 100_000_000 }
+
+pub struct Recogida {
+    /// Carpeta para archivos de paso.
+    pub carpeta: str
+    pub espera_ms: u64
+}
+
+/// Atiende investigaciones hasta que se cancela la tarea.
+pub fn recogida_atender(r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        let visto = Almacen.avisos()
+        match try Almacen.siguiente() {
+            .Ok(.Some(p)) => recogida_vigilar(p, r),
+            .Ok(.None) => while visto == Almacen.avisos() && recogida_pausa() {},
+            .Err(fallo) => {
+                std.sys.Stdio.eprintln("teselarify: no se puede recoger: ${fallo.motivo}")
+                // Sin disco no hay prisa: se prueba otra vez a los cinco segundos.
+                let vueltas: u64 = 0
+                while vueltas < 50 && recogida_pausa() { vueltas += 1 }
+            }
+        }
+    }
+}
+
+/// Espera un poco. Da `false` si se ha cancelado la tarea.
+priv fn recogida_pausa() -> bool needs { std.tasks.Tasks } {
+    (try std.tasks.sleep(RECOGIDA_PASO)).is_ok()
+}
+
+/// Recoge una investigación y la corta en cuanto alguien la cancela.
+priv fn recogida_vigilar(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let tarea = fork { recogida_completa(p, r) }
+        let visto: u64 = 0
+        while !tarea.is_finished() && recogida_pausa() {
+            let ahora = Almacen.avisos()
+            if ahora == visto { continue }
+            visto = ahora
+            if !(Almacen.sigue_recogiendo(p.id) ?? true) { break }
+        }
+        std.tasks.Task.cancel(move tarea)
+    }
+}
+
+priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio } {
+    try {
+        recogida_canales(p, r)?
+    } catch {
+        FalloAlmacen { motivo } => {
+            std.sys.Stdio.eprintln("teselarify: la investigación ${p.id} falló: $motivo")
+            let _ = try Almacen.terminar_recogida(p.id, "fallida", "No se pudo guardar lo recogido: $motivo")
+        }
+    }
+}
+
+priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs } fails { FalloAlmacen } {
+    let canales = Almacen.canales_pendientes(p.id)?
+    for i in 0..canales.len() {
+        // Lo que no dio un canal se reparte entre los que quedan.
+        let .Some(antes) = Almacen.investigacion(p.id)? else { return }
+        let faltan = p.peticion.max_fuentes - antes.fuentes
+        let quedan = (canales.len() - i).to_i64()
+        let pedidas = if canales[i].buscado { canales[i].pedidas } else { (faltan + quedan - 1) / quedan }
+        recogida_canal(p, r, canales[i], pedidas)?
+        if std.tasks.scope_cancelled() { return }
+    }
+    let .Some(fin) = Almacen.investigacion(p.id)? else { return }
+    if fin.fuentes > 0 {
+        Almacen.terminar_recogida(p.id, "redactando", "")?
+        return
+    }
+    let motivo = "No se ha recogido ninguna fuente."
+    for c in fin.canales { motivo.push(" ${canal_titulo(c.canal)}: ${c.motivo}") }
+    Almacen.terminar_recogida(p.id, "fallida", motivo)?
+}
+
+/// Si se cancela, sale sin cerrar el canal: al continuar, sigue por donde iba.
+priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64) needs { Almacen, Programas, std.sys.Fs } fails { FalloAlmacen } {
+    let e = Encargo {
+        tema: p.tema.clone(),
+        peticion: p.peticion.clone(),
+        pedidas,
+        desde: recogida_desde(p),
+        carpeta: r.carpeta.clone(),
+        espera_ms: r.espera_ms,
+    }
+    if !canal.buscado {
+        recogida_preparar_carpeta(r.carpeta)?
+        match try canal_buscar(canal.canal, e) {
+            .Ok(lista) => Almacen.guardar_candidatas(p.id, canal.canal, pedidas, lista)?,
+            .Err(fallo) => {
+                match fallo {
+                    .Cancelado => (),
+                    .Desactivado(motivo) => Almacen.terminar_canal(p.id, canal.canal, "desactivado", motivo)?,
+                    .Parar(motivo) => Almacen.terminar_canal(p.id, canal.canal, "fallido", motivo)?,
+                    .Fallo(motivo) => Almacen.terminar_canal(p.id, canal.canal, "fallido", motivo)?,
+                }
+                return
+            }
+        }
+    }
+    let seguidos: u64 = 0
+    loop {
+        if std.tasks.scope_cancelled() { return }
+        let hechas = recogida_cuentas(p.id, canal.canal)?
+        if hechas.recogidas >= pedidas {
+            Almacen.terminar_canal(p.id, canal.canal, "activo", "")?
+            return
+        }
+        let .Some(c) = Almacen.siguiente_candidata(p.id, canal.canal)? else {
+            recogida_cerrar_corto(p.id, hechas, pedidas, "No hay más resultados.")?
+            return
+        }
+        recogida_preparar_carpeta(r.carpeta)?
+        let parar: Option<str> = .None
+        match try canal_leer(canal.canal, c, e) {
+            .Ok(.Fuente { fuente, parar: aviso }) => {
+                Almacen.guardar_fuente(p.id, canal.canal, c, fuente)?
+                seguidos = 0
+                parar = aviso.clone()
+            }
+            .Ok(.Descartada(motivo)) => {
+                Almacen.cerrar_candidata(p.id, canal.canal, c.clave, "descartada", motivo)?
+                seguidos = 0
+            }
+            .Err(fallo) => match fallo {
+                .Cancelado => return,
+                .Desactivado(motivo) => { Almacen.terminar_canal(p.id, canal.canal, "desactivado", motivo)?; return }
+                .Parar(motivo) => parar = .Some(motivo.clone()),
+                .Fallo(motivo) => {
+                    Almacen.cerrar_candidata(p.id, canal.canal, c.clave, "fallida", motivo)?
+                    seguidos += 1
+                    if seguidos >= FALLOS_SEGUIDOS { parar = .Some("Hubo $FALLOS_SEGUIDOS fallos seguidos y no se insistió. El último: $motivo") }
+                }
+            },
+        }
+        if parar is .Some(motivo) {
+            recogida_cerrar_corto(p.id, recogida_cuentas(p.id, canal.canal)?, pedidas, motivo)?
+            return
+        }
+    }
+}
+
+/// Cierra un canal que no llegó a lo pedido. Sin ninguna fuente y con algún fallo, es fallido.
+priv fn recogida_cerrar_corto(id: i64, c: CanalDeInvestigacion, pedidas: i64, motivo: str) needs { Almacen } fails { FalloAlmacen } {
+    if c.recogidas >= pedidas {
+        Almacen.terminar_canal(id, c.canal, "activo", motivo)?
+        return
+    }
+    let sin_mas = motivo == "No hay más resultados."
+    let estado = if c.recogidas == 0 && (!sin_mas || c.fallidas > 0) { "fallido" } else { "corto" }
+    Almacen.terminar_canal(id, c.canal, estado, "Se recogieron ${c.recogidas} de $pedidas (${c.descartadas} descartadas, ${c.fallidas} con fallo). $motivo")?
+}
+
+priv fn recogida_cuentas(id: i64, canal: str) -> CanalDeInvestigacion needs { Almacen } fails { FalloAlmacen } {
+    if Almacen.investigacion(id)? is .Some(i) {
+        for c in i.canales {
+            if c.canal == canal { return c.clone() }
+        }
+    }
+    fail FalloAlmacen { motivo: "falta el canal $canal de la investigación $id" }
+}
+
+/// La antigüedad se cuenta desde que se pidió, no desde que se continúa.
+priv fn recogida_desde(p: Pendiente) -> Option<i64> {
+    let dias = p.peticion.dias()
+    if dias == 0 { return .None }
+    let .Ok(creada) = try std.time.parse_rfc3339(p.creada_en) else { return .None }
+    .Some(creada.ns / 1_000_000_000 - dias * 86400)
+}
+
+priv fn recogida_preparar_carpeta(carpeta: str) needs { std.sys.Fs } fails { FalloAlmacen } {
+    try {
+        if std.sys.Fs.exists(carpeta)? { std.sys.Fs.remove_tree(carpeta)? }
+        std.sys.Fs.make_dir_all(carpeta)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede usar la carpeta $carpeta ($kind)" }
+    }
+}

@@ -2,6 +2,7 @@
 namespace teselarify
 
 const PUERTO_NORMAL: u16 = 7373
+const ESPERA_NORMAL: u64 = 60
 
 pub struct Configuracion {
     /// Puerto en 127.0.0.1. Con 0, el sistema elige uno libre.
@@ -10,6 +11,8 @@ pub struct Configuracion {
     pub datos: str
     /// Si se indica, los programas externos se buscan solo en esta carpeta.
     pub programas: Option<str>
+    /// Tiempo límite de cada programa al recoger fuentes.
+    pub espera_ms: u64
 }
 
 pub struct ConfiguracionNoValida {
@@ -25,10 +28,18 @@ pub fn Configuracion.leer() -> Configuracion needs { std.sys.Env } fails { Confi
         }
         puerto = numero.to_u16()
     }
+    let espera = ESPERA_NORMAL
+    if std.sys.Env.var_non_empty("TESELARIFY_ESPERA") is .Some(texto) {
+        espera = std.num.parse_u64(texto) ?? 0
+        if espera < 1 || espera > 3600 {
+            fail ConfiguracionNoValida { motivo: "TESELARIFY_ESPERA tiene que ser un número de segundos, de 1 a 3600" }
+        }
+    }
     Configuracion {
         puerto,
         datos: carpeta_de_datos()?,
         programas: std.sys.Env.var_non_empty("TESELARIFY_PROGRAMAS"),
+        espera_ms: espera * 1000,
     }
 }
 

@@ -28,6 +28,13 @@ class Arranque(unittest.TestCase):
                 self.assertEqual(r.returncode, 1)
                 self.assertIn("TESELARIFY_PUERTO", r.stderr)
 
+    def test_rechaza_una_espera_que_no_vale(self):
+        for espera in ["0", "abc", "3601"]:
+            with self.subTest(espera=espera):
+                r = self.intentar(TESELARIFY_ESPERA=espera)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("TESELARIFY_ESPERA", r.stderr)
+
     def test_avisa_si_el_puerto_esta_ocupado(self):
         self.servidor.arrancar()
         r = self.intentar(

@@ -1,7 +1,6 @@
-import sqlite3
 import unittest
 
-from arnes import PruebaConServidor
+from arnes import PruebaConServidor, video
 
 
 class ListaDeInvestigaciones(PruebaConServidor):
@@ -17,38 +16,22 @@ class ListaDeInvestigaciones(PruebaConServidor):
         self.assertEqual(lista["structuredContent"], {"investigaciones": []})
 
     def test_el_panel_y_el_mcp_leen_la_misma_lista_guardada_en_disco(self):
+        self.servidor.programas.youtube([video("aaaaaaaaaa1")])
+        temas = ["Baterías de sodio", "<script>alert(1)</script> & más"]
+        for tema in temas:
+            self.servidor.esperar_estado(self.servidor.investigar(tema, max_fuentes=1), "redactando")
         self.servidor.parar()
-        # Aún no hay forma de crear investigaciones: se escriben en la base ya preparada.
-        with sqlite3.connect(self.servidor.datos / "teselarify.db") as base:
-            base.executemany(
-                "INSERT INTO investigaciones (tema, estado, creada_en) VALUES (?, ?, ?)",
-                [
-                    ("Baterías de sodio", "completa", "2026-03-01T10:00:00Z"),
-                    ("<script>alert(1)</script> & más", "planificada", "2026-03-02T10:00:00Z"),
-                ],
-            )
-        base.close()
         self.servidor.arrancar()
 
-        esperada = {
-            "investigaciones": [
-                {
-                    "id": 2,
-                    "tema": "<script>alert(1)</script> & más",
-                    "estado": "planificada",
-                    "creada_en": "2026-03-02T10:00:00Z",
-                },
-                {
-                    "id": 1,
-                    "tema": "Baterías de sodio",
-                    "estado": "completa",
-                    "creada_en": "2026-03-01T10:00:00Z",
-                },
-            ]
-        }
-        self.assertEqual(self.servidor.ver("/api/investigaciones").json, esperada)
+        guardada = self.servidor.ver("/api/investigaciones").json
+        self.assertEqual(
+            [(i["id"], i["tema"], i["estado"]) for i in guardada["investigaciones"]],
+            [(2, temas[1], "redactando"), (1, temas[0], "redactando")],
+        )
+        for i in guardada["investigaciones"]:
+            self.assertRegex(i["creada_en"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         lista = self.servidor.herramienta("listar_investigaciones")
-        self.assertEqual(lista["structuredContent"], esperada)
+        self.assertEqual(lista["structuredContent"], guardada)
 
         panel = self.servidor.ver("/").texto
         self.assertIn("Baterías de sodio", panel)

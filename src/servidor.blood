@@ -7,6 +7,10 @@ const RUTA_API_INVESTIGACIONES: u32 = 3
 const RUTA_MCP: u32 = 4
 const RUTA_PROGRAMAS: u32 = 5
 const RUTA_API_PROGRAMAS: u32 = 6
+const RUTA_INVESTIGACION: u32 = 7
+const RUTA_CANCELAR: u32 = 8
+const RUTA_FUENTE: u32 = 9
+const RUTA_GUION: u32 = 10
 
 /// Registra las rutas. Las que leen datos o lanzan programas van a los hilos de trabajo
 /// (`Worker`) para que una lenta no pare a las demás.
@@ -14,6 +18,10 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/", RUTA_INICIO, .Worker {})?
         b.add_with_plan(.Get, "/estilo.css", RUTA_ESTILO, .Worker {})?
+        b.add_with_plan(.Get, "/panel.js", RUTA_GUION, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones/{id}", RUTA_INVESTIGACION, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/cancelar", RUTA_CANCELAR, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}", RUTA_FUENTE, .Worker {})?
         b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
         b.add_with_plan(.Get, "/programas", RUTA_PROGRAMAS, .Worker {})?
         b.add_with_plan(.Get, "/api/programas", RUTA_API_PROGRAMAS, .Worker {})?
@@ -42,6 +50,10 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.t
         .Reply(match meta.route_id {
             RUTA_INICIO => servidor_inicio(),
             RUTA_ESTILO => http.Response.text(200, PANEL_ESTILO.clone()).with_content_type("text/css; charset=utf-8"),
+            RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
+            RUTA_INVESTIGACION => servidor_pagina(try servidor_investigacion(servidor_numero(req, 0))),
+            RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
+            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1))),
             RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
             RUTA_PROGRAMAS => http.Response.html(200, panel_programas(programas_comprobar())),
             RUTA_API_PROGRAMAS => http.Response.json(200, programas_comprobar()),
@@ -55,6 +67,39 @@ priv fn servidor_inicio() -> http.Response needs { Almacen } {
     match try Almacen.investigaciones() {
         .Ok(lista) => http.Response.html(200, panel_inicio(lista)),
         .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
+    }
+}
+
+/// Un número de la dirección. Lo que no lo sea da 0, que no existe.
+priv fn servidor_numero(req: http.Request, posicion: u64) -> i64 {
+    std.num.parse_i64(req.param(posicion) ?? "") ?? 0
+}
+
+/// Una página, o nada si no existe lo que se pide.
+priv fn servidor_pagina(pagina: Result<Option<html.Html>, FalloAlmacen>) -> http.Response {
+    match pagina {
+        .Ok(.Some(contenido)) => http.Response.html(200, contenido.clone()),
+        .Ok(.None) => http.Response.html(404, panel_aviso("No existe", "No hay nada guardado en esta dirección.")),
+        .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
+    }
+}
+
+priv fn servidor_investigacion(id: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    .Some(panel_investigacion(i, Almacen.fuentes(id, 1, 1000)?))
+}
+
+priv fn servidor_fuente(id: i64, numero: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let lista = Almacen.fuentes(id, numero, 1)?.fuentes
+    if lista.is_empty() || lista[0].numero != numero { return .None }
+    .Some(panel_fuente(id, lista[0], Almacen.texto_de_fuente(id, numero)?))
+}
+
+/// Vuelve a la página, que enseña cómo ha quedado.
+priv fn servidor_cancelar(id: i64) -> http.Response needs { Almacen } {
+    match try Almacen.cancelar(id) {
+        .Ok(_) => http.Response.empty(303).with_header("Location", "/investigaciones/$id"),
+        .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo cancelar", fallo.motivo)),
     }
 }
 

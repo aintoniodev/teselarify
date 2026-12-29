@@ -36,7 +36,7 @@ priv fn abrir_puerto(puerto: u16) -> (http.BoundServer, http.ServerHandle) needs
 }
 
 priv fn servir(configuracion: Configuracion) -> ()
-    needs { Almacen, Programas, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks }
+    needs { Almacen, Programas, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks }
     fails { PuertoOcupado, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded }
 {
     let senales = std.sys.Signals.open([.Int, .Term])?
@@ -53,6 +53,14 @@ priv fn servir(configuracion: Configuracion) -> ()
             let trabajo = fork { hilos.run() }
             defer std.tasks.Task.cancel(move trabajo)
             defer hilos.close()
+            // En su propia tarea: una investigación larga no ocupa un hilo de los que contestan.
+            let recogida = fork {
+                recogida_atender(Recogida {
+                    carpeta: std.path.join(configuracion.datos, "de-paso"),
+                    espera_ms: configuracion.espera_ms,
+                })
+            }
+            defer std.tasks.Task.cancel(move recogida)
             provide { Servidor.Entrada(puerto), http.WorkerLane.FromPool(hilos), http.Ticker.None, http.PipeLane.None } {
                 servidor.run_on_signals(senales)?
             }

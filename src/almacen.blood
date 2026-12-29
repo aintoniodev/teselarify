@@ -15,37 +15,252 @@ pub struct ListaDeInvestigaciones {
     pub investigaciones: Vec<Investigacion>
 }
 
+/// Una investigación con lo que lleva recogido.
+@derive(std.Json)
+pub struct DetalleInvestigacion {
+    pub id: i64
+    pub tema: str
+    pub objetivo: str
+    pub max_fuentes: i64
+    pub antiguedad: str
+    pub estado: str
+    /// Por qué terminó así, si hace falta explicarlo.
+    pub motivo: str
+    pub creada_en: str
+    /// Cuántas fuentes hay guardadas.
+    pub fuentes: i64
+    pub canales: Vec<CanalDeInvestigacion>
+    /// Lo que se intentó recoger y falló. Van las 50 primeras; el total está en cada canal.
+    pub faltan: Vec<Falta>
+}
+
+@derive(std.Json)
+pub struct CanalDeInvestigacion {
+    pub canal: str
+    /// activo, desactivado, corto o fallido.
+    pub estado: str
+    pub motivo: str
+    pub terminado: bool
+    pub pedidas: i64
+    pub recogidas: i64
+    pub descartadas: i64
+    pub fallidas: i64
+}
+
+@derive(std.Json)
+pub struct Falta {
+    pub canal: str
+    pub titulo: str
+    pub enlace: str
+    pub motivo: str
+}
+
+@derive(std.Json)
+pub struct ListaDeFuentes {
+    pub fuentes: Vec<Fuente>
+}
+
+/// Una fuente sin su texto, que se pide aparte con `texto_de_fuente`.
+@derive(std.Json)
+pub struct Fuente {
+    pub numero: i64
+    pub canal: str
+    pub titulo: str
+    pub autor: str
+    pub enlace: str
+    pub publicada_en: Option<str>
+    pub metricas: Metricas
+    pub duracion_s: Option<i64>
+    /// Vacío si no hay texto; entonces `sin_texto` dice por qué.
+    pub tipo_texto: str
+    pub idioma_texto: str
+    pub sin_texto: str
+}
+
+/// Una investigación en marcha, para quien la recoge.
+pub struct Pendiente {
+    pub id: i64
+    pub tema: str
+    pub creada_en: str
+    pub peticion: Peticion
+}
+
+pub struct CanalPendiente {
+    pub canal: str
+    pub pedidas: i64
+    /// Ya se buscó: las candidatas están guardadas.
+    pub buscado: bool
+}
+
 pub struct FalloAlmacen {
     pub motivo: str
 }
 
 /// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
 /// una entrada que ya se ha usado no se cambia.
-const MIGRACIONES: [str; 1] = [
+const MIGRACIONES: [str; 2] = [
     r#"CREATE TABLE investigaciones (
         id INTEGER PRIMARY KEY,
         tema TEXT NOT NULL,
         estado TEXT NOT NULL,
         creada_en TEXT NOT NULL
     )"#,
+    r#"ALTER TABLE investigaciones ADD COLUMN peticion TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE investigaciones ADD COLUMN motivo TEXT NOT NULL DEFAULT '';
+    CREATE TABLE canales (
+        investigacion INTEGER NOT NULL,
+        orden INTEGER NOT NULL,
+        canal TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'activo',
+        motivo TEXT NOT NULL DEFAULT '',
+        pedidas INTEGER NOT NULL DEFAULT 0,
+        buscado INTEGER NOT NULL DEFAULT 0,
+        terminado INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (investigacion, canal)
+    );
+    CREATE TABLE candidatas (
+        id INTEGER PRIMARY KEY,
+        investigacion INTEGER NOT NULL,
+        canal TEXT NOT NULL,
+        clave TEXT NOT NULL,
+        titulo TEXT NOT NULL,
+        enlace TEXT NOT NULL,
+        datos TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'pendiente',
+        motivo TEXT NOT NULL DEFAULT '',
+        UNIQUE (investigacion, canal, clave)
+    );
+    CREATE TABLE fuentes (
+        id INTEGER PRIMARY KEY,
+        investigacion INTEGER NOT NULL,
+        numero INTEGER NOT NULL,
+        canal TEXT NOT NULL,
+        titulo TEXT NOT NULL,
+        autor TEXT NOT NULL,
+        enlace TEXT NOT NULL,
+        publicada_en TEXT,
+        metricas TEXT NOT NULL,
+        duracion_s INTEGER,
+        tipo_texto TEXT NOT NULL,
+        idioma_texto TEXT NOT NULL,
+        sin_texto TEXT NOT NULL,
+        tramos TEXT NOT NULL,
+        UNIQUE (investigacion, numero)
+    )"#,
 ]
+
+/// Con uno de estos estados ya no cambia.
+const ESTADOS_FINALES: str = "('completa', 'incompleta', 'fallida', 'cancelada')"
 
 pub shareable service Almacen {
     /// Todas las investigaciones, de la más reciente a la más antigua.
     fn investigaciones() -> ListaDeInvestigaciones fails { FalloAlmacen };
+    /// La deja planificada, a la espera de que se recoja, y da su número.
+    fn crear(tema: str, peticion: Peticion) -> i64 fails { FalloAlmacen };
+    fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen };
+    /// Hasta `cuantas` fuentes, por número, a partir de `desde`.
+    fn fuentes(id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes fails { FalloAlmacen };
+    /// El texto de una fuente. Sin tramos si no tiene.
+    fn texto_de_fuente(id: i64, numero: i64) -> Vec<Tramo> fails { FalloAlmacen };
+    /// Dice si se ha cancelado ahora: no se puede si ya había terminado.
+    fn cancelar(id: i64) -> bool fails { FalloAlmacen };
+
+    // Lo que usa la recogida. Nada de esto cambia una investigación que ya no esté recogiendo.
+
+    /// Cambia cada vez que se crea o se cancela una, para enterarse sin leer el disco.
+    fn avisos() -> u64;
+    /// Pasa a «recogiendo» la que toca: una que quedó a medias o la más antigua planificada.
+    fn siguiente() -> Option<Pendiente> fails { FalloAlmacen };
+    fn sigue_recogiendo(id: i64) -> bool fails { FalloAlmacen };
+    /// Cierra la recogida con ese estado.
+    fn terminar_recogida(id: i64, estado: str, motivo: str) -> () fails { FalloAlmacen };
+    fn canales_pendientes(id: i64) -> Vec<CanalPendiente> fails { FalloAlmacen };
+    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>) -> () fails { FalloAlmacen };
+    fn terminar_canal(id: i64, canal: str, estado: str, motivo: str) -> () fails { FalloAlmacen };
+    fn siguiente_candidata(id: i64, canal: str) -> Option<Candidata> fails { FalloAlmacen };
+    /// `estado` es «descartada» o «fallida».
+    fn cerrar_candidata(id: i64, canal: str, clave: str, estado: str, motivo: str) -> () fails { FalloAlmacen };
+    /// Guarda la fuente con el número que sigue y cierra su candidata, las dos cosas o ninguna.
+    fn guardar_fuente(id: i64, canal: str, c: Candidata, f: FuenteNueva) -> () fails { FalloAlmacen };
 }
 
 /// Guarda en `carpeta`. Una sola conexión, protegida con un cerrojo, sirve a todos los hilos.
-pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs } fails { FalloAlmacen } {
+pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clock } fails { FalloAlmacen } {
     let reserva: std.os.Fd = almacen_reservar(carpeta)?
     defer std.sys.Fs.close_quiet(move reserva)
     let base: std.sync.Mutex<bsqlite.Database> = almacen_proteger(carpeta)?
     defer almacen_cerrar(move base)
+    let avisos_dados: std.sync.Atomic<u64> = std.sync.Atomic.new(1u64)
 
     fn investigaciones() -> ListaDeInvestigaciones fails { FalloAlmacen } {
-        base.with { mut db => almacen_investigaciones(mut db)? }
+        try { base.with { mut db => almacen_investigaciones(mut db)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn crear(tema: str, peticion: Peticion) -> i64 fails { FalloAlmacen } {
+        let ahora = std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1_000_000_000 * 1_000_000_000 })
+        let id = try { base.with { mut db => almacen_crear(mut db, tema, peticion, ahora)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+        id
+    }
+
+    fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_investigacion(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn fuentes(id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_fuentes(mut db, id, desde, cuantas)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn texto_de_fuente(id: i64, numero: i64) -> Vec<Tramo> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_texto_de_fuente(mut db, id, numero)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn cancelar(id: i64) -> bool fails { FalloAlmacen } {
+        let hecho = try { base.with { mut db => almacen_cancelar(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+        hecho
+    }
+
+    fn avisos() -> u64 { avisos_dados.load(.Acquire) }
+
+    fn siguiente() -> Option<Pendiente> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_siguiente(mut db)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn sigue_recogiendo(id: i64) -> bool fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_sigue_recogiendo(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn terminar_recogida(id: i64, estado: str, motivo: str) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_terminar_recogida(mut db, id, estado, motivo)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn canales_pendientes(id: i64) -> Vec<CanalPendiente> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_canales_pendientes(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_guardar_candidatas(mut db, id, canal, pedidas, lista)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn terminar_canal(id: i64, canal: str, estado: str, motivo: str) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_terminar_canal(mut db, id, canal, estado, motivo)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn siguiente_candidata(id: i64, canal: str) -> Option<Candidata> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_siguiente_candidata(mut db, id, canal)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn cerrar_candidata(id: i64, canal: str, clave: str, estado: str, motivo: str) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_cerrar_candidata(mut db, id, canal, clave, estado, motivo)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn guardar_fuente(id: i64, canal: str, c: Candidata, f: FuenteNueva) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_guardar_fuente(mut db, id, canal, c, f)? } } catch { e => fail almacen_fallo(e) }
     }
 }
+
+priv fn almacen_fallo(e: bsqlite.Error) -> FalloAlmacen { FalloAlmacen { motivo: bsqlite.error_text(e) } }
 
 /// Crea la carpeta y la reserva para esta copia. El sistema suelta la reserva al terminar el
 /// proceso, también si se corta de golpe.
@@ -102,12 +317,8 @@ priv fn almacen_migrar(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bs
     }
 }
 
-priv fn almacen_investigaciones(mut db: bsqlite.Database) -> ListaDeInvestigaciones needs { std.sys.Fs } fails { FalloAlmacen } {
-    let filas = try {
-        db.query("SELECT id, tema, estado, creada_en FROM investigaciones ORDER BY id DESC")?
-    } catch {
-        e => fail FalloAlmacen { motivo: bsqlite.error_text(e) }
-    }
+priv fn almacen_investigaciones(mut db: bsqlite.Database) -> ListaDeInvestigaciones needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query("SELECT id, tema, estado, creada_en FROM investigaciones ORDER BY id DESC")?
     let lista: Vec<Investigacion> = []
     for i in 0..filas.len() {
         lista.push(Investigacion {
@@ -118,6 +329,212 @@ priv fn almacen_investigaciones(mut db: bsqlite.Database) -> ListaDeInvestigacio
         })
     }
     ListaDeInvestigaciones { investigaciones: lista }
+}
+
+// --- Crear, consultar y cancelar ---
+
+priv fn almacen_crear(mut db: bsqlite.Database, tema: str, peticion: Peticion, ahora: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let _ = t.exec_params(
+            "INSERT INTO investigaciones (tema, estado, creada_en, peticion) VALUES (?, 'planificada', ?, ?)",
+            [.text(tema), .text(ahora), .text(std.json.encode(peticion))],
+        )?
+        let id = t.last_insert_rowid()
+        let orden: i64 = 0
+        for canal in peticion.canales {
+            let _ = t.exec_params("INSERT INTO canales (investigacion, orden, canal) VALUES (?, ?, ?)", [.Int(id), .Int(orden), .text(canal)])?
+            orden += 1
+        }
+        id
+    }?
+}
+
+priv fn almacen_investigacion(mut db: bsqlite.Database, id: i64) -> Option<DetalleInvestigacion> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT tema, estado, motivo, creada_en, peticion FROM investigaciones WHERE id = ?", [.Int(id)])?
+    if filas.is_empty() { return .None }
+    let peticion = almacen_peticion(almacen_texto(filas, 0, 4))
+    let canales: Vec<CanalDeInvestigacion> = []
+    let total: i64 = 0
+    let de_canales = db.query_params("SELECT canal, estado, motivo, terminado, pedidas FROM canales WHERE investigacion = ? ORDER BY orden", [.Int(id)])?
+    for i in 0..de_canales.len() {
+        let canal = almacen_texto(de_canales, i, 0)
+        let c = CanalDeInvestigacion {
+            estado: almacen_texto(de_canales, i, 1),
+            motivo: almacen_texto(de_canales, i, 2),
+            terminado: almacen_entero(de_canales, i, 3) != 0,
+            pedidas: almacen_entero(de_canales, i, 4),
+            recogidas: 0,
+            descartadas: 0,
+            fallidas: 0,
+            canal: canal.clone(),
+        }
+        let cuentas = db.query_params("SELECT estado, COUNT(*) FROM candidatas WHERE investigacion = ? AND canal = ? GROUP BY estado", [.Int(id), .text(canal)])?
+        for j in 0..cuentas.len() {
+            let n = almacen_entero(cuentas, j, 1)
+            match almacen_texto(cuentas, j, 0) {
+                "recogida" => { c.recogidas = n; total += n }
+                "descartada" => c.descartadas = n,
+                "fallida" => c.fallidas = n,
+                _ => (),
+            }
+        }
+        canales.push(c)
+    }
+    let faltan: Vec<Falta> = []
+    let fallidas = db.query_params("SELECT canal, titulo, enlace, motivo FROM candidatas WHERE investigacion = ? AND estado = 'fallida' ORDER BY id LIMIT 50", [.Int(id)])?
+    for i in 0..fallidas.len() {
+        faltan.push(Falta {
+            canal: almacen_texto(fallidas, i, 0),
+            titulo: almacen_texto(fallidas, i, 1),
+            enlace: almacen_texto(fallidas, i, 2),
+            motivo: almacen_texto(fallidas, i, 3),
+        })
+    }
+    .Some(DetalleInvestigacion {
+        id,
+        tema: almacen_texto(filas, 0, 0),
+        objetivo: peticion.objetivo.clone(),
+        max_fuentes: peticion.max_fuentes,
+        antiguedad: peticion.antiguedad.clone(),
+        estado: almacen_texto(filas, 0, 1),
+        motivo: almacen_texto(filas, 0, 2),
+        creada_en: almacen_texto(filas, 0, 3),
+        fuentes: total,
+        canales,
+        faltan,
+    })
+}
+
+priv fn almacen_peticion(texto: str) -> Peticion { std.json.decode<Peticion>(texto) ?? Peticion {} }
+
+priv fn almacen_fuentes(mut db: bsqlite.Database, id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params(
+        "SELECT numero, canal, titulo, autor, enlace, publicada_en, metricas, duracion_s, tipo_texto, idioma_texto, sin_texto FROM fuentes WHERE investigacion = ? AND numero >= ? ORDER BY numero LIMIT ?",
+        [.Int(id), .Int(desde), .Int(cuantas)],
+    )?
+    let lista: Vec<Fuente> = []
+    for i in 0..filas.len() {
+        lista.push(Fuente {
+            numero: almacen_entero(filas, i, 0),
+            canal: almacen_texto(filas, i, 1),
+            titulo: almacen_texto(filas, i, 2),
+            autor: almacen_texto(filas, i, 3),
+            enlace: almacen_texto(filas, i, 4),
+            publicada_en: match filas.cell(i, 5) { .Some(celda) => celda.as_str(), .None => .None },
+            metricas: std.json.decode<Metricas>(almacen_texto(filas, i, 6)) ?? Metricas {},
+            duracion_s: match filas.cell(i, 7) { .Some(celda) => celda.as_i64(), .None => .None },
+            tipo_texto: almacen_texto(filas, i, 8),
+            idioma_texto: almacen_texto(filas, i, 9),
+            sin_texto: almacen_texto(filas, i, 10),
+        })
+    }
+    ListaDeFuentes { fuentes: lista }
+}
+
+priv fn almacen_texto_de_fuente(mut db: bsqlite.Database, id: i64, numero: i64) -> Vec<Tramo> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT tramos FROM fuentes WHERE investigacion = ? AND numero = ?", [.Int(id), .Int(numero)])?
+    std.json.decode<Vec<Tramo>>(almacen_texto(filas, 0, 0)) ?? []
+}
+
+priv fn almacen_cancelar(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec_params("UPDATE investigaciones SET estado = 'cancelada' WHERE id = ? AND estado NOT IN $ESTADOS_FINALES", [.Int(id)])? > 0
+}
+
+// --- Recoger ---
+
+priv fn almacen_siguiente(mut db: bsqlite.Database) -> Option<Pendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query("SELECT id, tema, creada_en, peticion FROM investigaciones WHERE estado IN ('recogiendo', 'planificada') ORDER BY estado = 'planificada', id LIMIT 1")?
+    if filas.is_empty() { return .None }
+    let id = almacen_entero(filas, 0, 0)
+    let _ = db.exec_params("UPDATE investigaciones SET estado = 'recogiendo' WHERE id = ?", [.Int(id)])?
+    .Some(Pendiente {
+        id,
+        tema: almacen_texto(filas, 0, 1),
+        creada_en: almacen_texto(filas, 0, 2),
+        peticion: almacen_peticion(almacen_texto(filas, 0, 3)),
+    })
+}
+
+priv fn almacen_sigue_recogiendo(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query_params("SELECT 1 FROM investigaciones WHERE id = ? AND estado = 'recogiendo'", [.Int(id)])?.is_empty()
+}
+
+priv fn almacen_terminar_recogida(mut db: bsqlite.Database, id: i64, estado: str, motivo: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ? AND estado = 'recogiendo'", [.text(estado), .text(motivo), .Int(id)])?
+}
+
+priv fn almacen_canales_pendientes(mut db: bsqlite.Database, id: i64) -> Vec<CanalPendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT canal, pedidas, buscado FROM canales WHERE investigacion = ? AND terminado = 0 ORDER BY orden", [.Int(id)])?
+    let lista: Vec<CanalPendiente> = []
+    for i in 0..filas.len() {
+        lista.push(CanalPendiente {
+            canal: almacen_texto(filas, i, 0),
+            pedidas: almacen_entero(filas, i, 1),
+            buscado: almacen_entero(filas, i, 2) != 0,
+        })
+    }
+    lista
+}
+
+priv fn almacen_guardar_candidatas(mut db: bsqlite.Database, id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        for c in lista {
+            let _ = t.exec_params(
+                "INSERT OR IGNORE INTO candidatas (investigacion, canal, clave, titulo, enlace, datos) VALUES (?, ?, ?, ?, ?, ?)",
+                [.Int(id), .text(canal), .text(c.clave), .text(c.titulo), .text(c.enlace), .text(c.datos)],
+            )?
+        }
+        let _ = t.exec_params("UPDATE canales SET pedidas = ?, buscado = 1 WHERE investigacion = ? AND canal = ?", [.Int(pedidas), .Int(id), .text(canal)])?
+    }?
+}
+
+priv fn almacen_terminar_canal(mut db: bsqlite.Database, id: i64, canal: str, estado: str, motivo: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return }
+    let _ = db.exec_params(
+        "UPDATE canales SET estado = ?, motivo = ?, terminado = 1 WHERE investigacion = ? AND canal = ?",
+        [.text(estado), .text(motivo), .Int(id), .text(canal)],
+    )?
+}
+
+priv fn almacen_siguiente_candidata(mut db: bsqlite.Database, id: i64, canal: str) -> Option<Candidata> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT clave, titulo, enlace, datos FROM candidatas WHERE investigacion = ? AND canal = ? AND estado = 'pendiente' ORDER BY id LIMIT 1", [.Int(id), .text(canal)])?
+    if filas.is_empty() { return .None }
+    .Some(Candidata {
+        clave: almacen_texto(filas, 0, 0),
+        titulo: almacen_texto(filas, 0, 1),
+        enlace: almacen_texto(filas, 0, 2),
+        datos: almacen_texto(filas, 0, 3),
+    })
+}
+
+priv fn almacen_cerrar_candidata(mut db: bsqlite.Database, id: i64, canal: str, clave: str, estado: str, motivo: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return }
+    let _ = db.exec_params(
+        "UPDATE candidatas SET estado = ?, motivo = ? WHERE investigacion = ? AND canal = ? AND clave = ?",
+        [.text(estado), .text(motivo), .Int(id), .text(canal), .text(clave)],
+    )?
+}
+
+priv fn almacen_guardar_fuente(mut db: bsqlite.Database, id: i64, canal: str, c: Candidata, f: FuenteNueva) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return }
+    let (tipo, idioma, falta, tramos) = match f.texto {
+        .Hay { tipo, idioma, tramos } => (tipo.clone(), idioma.clone(), "", std.json.encode(tramos)),
+        .Falta(motivo) => ("", "", motivo.clone(), "[]"),
+    }
+    db.transaction_immediate { mut t =>
+        let ultima = t.query_params("SELECT MAX(numero) FROM fuentes WHERE investigacion = ?", [.Int(id)])?
+        let _ = t.exec_params(
+            "INSERT INTO fuentes (investigacion, numero, canal, titulo, autor, enlace, publicada_en, metricas, duracion_s, tipo_texto, idioma_texto, sin_texto, tramos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                .Int(id), .Int(almacen_entero(ultima, 0, 0) + 1), .text(canal), .text(f.titulo), .text(f.autor), .text(c.enlace),
+                match f.publicada_en { .Some(fecha) => .text(fecha), .None => .Null },
+                .text(std.json.encode(f.metricas)),
+                match f.duracion_s { .Some(s) => .Int(s), .None => .Null },
+                .text(tipo), .text(idioma), .text(falta), .text(tramos),
+            ],
+        )?
+        let _ = t.exec_params("UPDATE candidatas SET estado = 'recogida', datos = '' WHERE investigacion = ? AND canal = ? AND clave = ?", [.Int(id), .text(canal), .text(c.clave)])?
+    }?
 }
 
 fn almacen_entero(filas: bsqlite.RowSet, fila: u64, columna: u64) -> i64 {

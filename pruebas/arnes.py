@@ -14,6 +14,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -75,6 +76,40 @@ class ProgramasFalsos:
     def quitar(self, nombre):
         (self.carpeta / nombre).unlink()
 
+    # --- yt-dlp ---
+
+    def youtube(self, videos, **resto):
+        """Pone un yt-dlp que encuentra y lee estos vídeos (los de `video`)."""
+        guion = self.carpeta / "youtube.json"
+        nuevo = self.carpeta / ".youtube.json.nuevo"
+        busqueda = [{"id": v["info"]["id"], "title": v["info"]["title"]} for v in videos]
+        nuevo.write_text(
+            json.dumps({"busqueda": busqueda, "videos": {v["info"]["id"]: v for v in videos}, **resto})
+        )
+        nuevo.replace(guion)
+        falso = [sys.executable, "-I", str(RAIZ / "pruebas" / "ytdlp_falso.py"), str(guion), str(self.registro)]
+        self.poner("yt-dlp", f'exec {shlex.join(falso)} "$@"\n')
+
+    @property
+    def registro(self):
+        return self.carpeta / "llamadas.jsonl"
+
+    def llamadas(self):
+        """Los argumentos de cada llamada al yt-dlp falso, en orden."""
+        if not self.registro.exists():
+            return []
+        return [json.loads(linea) for linea in self.registro.read_text().splitlines()]
+
+    def veces_leido(self, clave):
+        return sum(a[-1].endswith(f"watch?v={clave}") for a in self.llamadas())
+
+    def retener(self, clave):
+        """El vídeo no contesta hasta `soltar`."""
+        (self.carpeta / f"retener-{clave}").touch()
+
+    def soltar(self, clave):
+        (self.carpeta / f"retener-{clave}").unlink()
+
 
 class Servidor:
     def __init__(self):
@@ -83,6 +118,7 @@ class Servidor:
         self.programas = ProgramasFalsos(self.temporal / "programas")
         self.proceso = None
         self.puerto = None
+        self.espera = 20
 
     def entorno(self, **cambios):
         entorno = {
@@ -91,6 +127,7 @@ class Servidor:
             "TESELARIFY_PUERTO": "0",
             "TESELARIFY_DATOS": str(self.datos),
             "TESELARIFY_PROGRAMAS": str(self.programas.carpeta),
+            "TESELARIFY_ESPERA": str(self.espera),
         }
         entorno.update(cambios)
         return entorno
@@ -196,6 +233,65 @@ class Servidor:
         if r.estado != 200 or "result" not in r.json:
             raise AssertionError(f"{nombre}: {r.estado} {r.texto}")
         return r.json["result"]
+
+
+    def usar(self, nombre, **argumentos):
+        """Usa una herramienta que tiene que ir bien y devuelve sus datos."""
+        r = self.herramienta(nombre, argumentos)
+        if r.get("isError"):
+            raise AssertionError(f"{nombre}: {r['content']}")
+        return r["structuredContent"]
+
+    def investigar(self, tema="Baterías de sodio", **resto):
+        """Inicia una investigación y devuelve su número."""
+        return self.usar("iniciar_investigacion", tema=tema, **resto)["id"]
+
+    def esperar_estado(self, numero, *estados, segundos=15):
+        """Espera a que la investigación llegue a uno de esos estados y la devuelve."""
+        tope = time.monotonic() + segundos
+        while True:
+            i = self.usar("consultar_investigacion", id=numero)
+            if i["estado"] in estados:
+                return i
+            if time.monotonic() > tope:
+                raise AssertionError(f"sigue sin llegar a {estados}: {i}")
+            time.sleep(0.03)
+
+
+def video(clave, titulo="Un vídeo", hace_dias=2, **info):
+    """Un vídeo inventado, con la forma que da yt-dlp (recortada)."""
+    return {
+        "info": {
+            "id": clave,
+            "title": titulo,
+            "channel": "Canal inventado",
+            "timestamp": int(time.time()) - hace_dias * 86400,
+            "view_count": 1200,
+            "like_count": 34,
+            "comment_count": 5,
+            "duration": 61,
+            "language": "es",
+            "live_status": "not_live",
+            "subtitles": {},
+            "automatic_captions": {},
+            **info,
+        },
+        "textos": {},
+    }
+
+
+def con_subtitulos(v, idioma, tramos, automaticos=False):
+    """Añade subtítulos a un vídeo. `tramos` son (inicio en ms, duración en ms, texto)."""
+    lista = "automatic_captions" if automaticos else "subtitles"
+    v["info"][lista][idioma] = [{"ext": "json3", "url": "https://www.youtube.com/inventado"}]
+    v["textos"][f"{lista}/{idioma}"] = {
+        "wireMagic": "pb3",
+        "events": [
+            {"tStartMs": inicio, "dDurationMs": duracion, "segs": [{"utf8": texto}]}
+            for inicio, duracion, texto in tramos
+        ],
+    }
+    return v
 
 
 class PruebaConServidor(unittest.TestCase):

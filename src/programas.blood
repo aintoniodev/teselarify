@@ -11,6 +11,8 @@ pub struct Orden {
     pub limite_ms: u64
     /// Bytes que puede escribir, contando la salida normal y la de errores.
     pub max_salida: u64
+    /// Carpeta en la que arranca. Vacía, la del servidor.
+    pub carpeta: str = ""
 }
 
 /// Lo que dejó un programa que terminó por su cuenta. Un código distinto de 0 no es un
@@ -60,6 +62,7 @@ const PROGRAMAS_PASO_NS: u64 = 50_000_000
 priv fn programas_ejecutar(ruta: str, orden: Orden) -> Salida needs { std.sys.Process, std.sys.Clock } fails { FalloPrograma } {
     let comando = std.sys.command(ruta)
     comando.args = orden.argumentos.clone()
+    comando.cwd = orden.carpeta.clone()
     let opciones = std.sys.SpawnOptions {
         stdin: .Null,
         stdout: .Capture,
