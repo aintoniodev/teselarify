@@ -137,6 +137,32 @@ class Recoger(PruebaConServidor):
             ],
         )
 
+    def test_no_toma_por_original_la_pista_de_un_doblaje(self):
+        """YouTube da una pista «-orig» por cada idioma al que ha doblado el vídeo."""
+
+        def doblado(clave, hablado, pistas, audios):
+            v = video(clave, language=hablado, formats=[{"language": a} for a in [None, *audios]])
+            for pista in pistas:
+                con_subtitulos(v, pista, [(0, 1000, f"texto de {pista}")], automaticos=True)
+            return v
+
+        self.servidor.programas.youtube(
+            [
+                doblado("aaaaaaaaaa1", "en-US", ["ar-orig", "en-orig", "es-orig"], ["ar", "en-US", "es-US"]),
+                # Se habla en urdu y solo hay pista del doblaje al inglés: no es lo que se dijo.
+                doblado("aaaaaaaaaa2", "ur", ["en-orig"], ["en-US", "ur"]),
+                # Sin doblajes, la única pista es la original aunque el idioma lleve otro nombre.
+                doblado("aaaaaaaaaa3", "he", ["iw-orig"], ["he"]),
+                # Sin saber en qué idioma se habla no se puede elegir entre varias.
+                doblado("aaaaaaaaaa4", None, ["ar-orig", "en-orig"], ["ar", "en-US"]),
+            ]
+        )
+        numero = self.servidor.investigar(max_fuentes=4)
+        self.servidor.esperar_estado(numero, "redactando")
+        fuentes = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
+        self.assertEqual([f["idioma_texto"] for f in fuentes], ["en", "", "iw", ""])
+        self.assertIn("idioma en que se habla", fuentes[1]["sin_texto"])
+
     def test_descarta_lo_antiguo_y_los_directos_sin_acabar(self):
         self.servidor.programas.youtube(
             [
