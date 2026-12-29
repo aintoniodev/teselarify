@@ -1,0 +1,130 @@
+/// El resumen que va delante de un informe: sus cifras, su reparto, lo que falta y lo que gastó.
+namespace teselarify
+
+pub fn panel_resumen(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<Fuente>, gasto: GastoDeInvestigacion) -> html.Html {
+    let citas: i64 = 0
+    let citadas: std.Set<i64> = std.Set.new()
+    let informe = g.informe.clone()
+    informe_recorrer(mut informe, { _, mut lista =>
+        for c in lista { citas += 1; let _ = citadas.insert(c.fuente) }
+    })
+    let vistos: i64 = 0
+    for v in i.videos.elegidos { if v.estado == "visto" { vistos += 1 } }
+    let (tardo, como) = match (panel_segundos(gasto.iniciada_en), panel_segundos(g.creado_en)) {
+        (.Some(desde), .Some(hasta)) => (panel_tiempo(std.num.max(hasta - desde, 0)), "del inicio al informe, con las esperas"),
+        _ => ("No se sabe", "no consta cuándo empezó"),
+    }
+    html"""
+        <section class="tarjeta" aria-labelledby="resumen">
+        <h2 id="resumen">Resumen</h2>
+        <dl class="cifras">
+        ${panel_cifra_grande("Fuentes recogidas", panel_miles(i.fuentes), "de ${i.max_fuentes} pedidas")}
+        ${panel_cifra_grande("Fuentes citadas", panel_miles(citadas.len().to_i64()), "el ${grafico_porcentaje(citadas.len().to_i64(), i.fuentes)} de las recogidas")}
+        ${panel_cifra_grande("Citas", panel_miles(citas), "localizadas en su fuente")}
+        ${panel_cifra_grande("Vídeos vistos", panel_miles(vistos), if gasto.segundos > 0 { "${panel_tiempo(gasto.segundos)} de vídeo" } else { "" })}
+        ${panel_cifra_grande("Duración", tardo, como)}
+        </dl>
+        <h3>Reparto por canal</h3>
+        ${panel_reparto(i, fuentes, citadas)}
+        <div class="dos">
+        <div>
+        <h3>Lo que falta</h3>
+        ${panel_huecos(i, fuentes)}
+        </div>
+        <div>
+        <h3>Cuota gratuita usada</h3>
+        ${panel_gasto(i, gasto)}
+        </div>
+        </div>
+        <h3>Menciones y orígenes</h3>
+        ${panel_menciones(g.informe)}
+        </section>
+        """
+}
+
+priv fn panel_reparto(i: DetalleInvestigacion, fuentes: Vec<Fuente>, citadas: std.Set<i64>) -> html.Html {
+    let maximo: i64 = 0
+    for c in i.canales { maximo = std.num.max(maximo, c.recogidas) }
+    let ancho: i64 = if maximo > 50 { 50 } else { 25 }
+    let filas: Vec<html.Html> = []
+    let sin_nada: Vec<str> = []
+    for c in i.canales {
+        if c.recogidas == 0 { sin_nada.push(canal_titulo(c.canal)); continue }
+        let (suyas, sin_texto): (i64, i64) = (0, 0)
+        for f in fuentes {
+            if f.canal != c.canal { continue }
+            if citadas.contains(f.numero) { suyas += 1 }
+            if f.tipo_texto.is_empty() { sin_texto += 1 }
+        }
+        let detalle = "${panel_miles(c.recogidas)} ${if c.recogidas == 1 { "fuente" } else { "fuentes" }}, ${grafico_porcentaje(c.recogidas, i.fuentes)} · $suyas citadas"
+        let mudas = if sin_texto > 0 { " · $sin_texto sin texto" } else { "" }
+        filas.push(html"""
+        <li><strong>${canal_titulo(c.canal)}</strong> <span class="estado">$detalle$mudas</span>${grafico_mosaico(suyas, c.recogidas, ancho)}</li>
+        """)
+    }
+    if !sin_nada.is_empty() { filas.push(html"<li>Sin ninguna fuente: ${std.text.join(sin_nada, ", ")}.</li>") }
+    html"""
+        <p class="leyenda"><span><svg viewBox="0 0 8 8" aria-hidden="true"><path class="dato" d="M0 0h8v8H0z"/></svg>Fuente citada en el informe</span> <span><svg viewBox="0 0 8 8" aria-hidden="true"><path class="dato-suave" d="M0 0h8v8H0z"/></svg>Recogida y sin citar</span></p>
+        <ul class="lista">$filas</ul>
+        """
+}
+
+/// En pocas palabras y con un enlace a cada detalle, que está más abajo.
+priv fn panel_huecos(i: DetalleInvestigacion, fuentes: Vec<Fuente>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    if i.estado == "incompleta" { filas.push(html"<li>La investigación terminó incompleta.</li>") }
+    if i.fuentes < i.max_fuentes { filas.push(html"<li>Se recogieron ${i.max_fuentes - i.fuentes} fuentes menos de las pedidas.</li>") }
+    let fallidas: i64 = 0
+    for c in i.canales {
+        fallidas += c.fallidas
+        if c.estado == "activo" { continue }
+        let que = match c.estado { "corto" => "dio menos de lo que se le pidió", "fallido" => "falló", _ => "está desactivado" }
+        filas.push(html"<li>${canal_titulo(c.canal)} $que. <a href='#canales'>Por qué</a></li>")
+    }
+    if fallidas > 0 { filas.push(html"<li>${if fallidas == 1 { "Una fuente no se pudo" } else { "$fallidas fuentes no se pudieron" }} recoger. <a href='#faltan'>Cuáles</a></li>") }
+    let mudas: i64 = 0
+    for f in fuentes { if f.tipo_texto.is_empty() { mudas += 1 } }
+    if mudas > 0 { filas.push(html"<li>${if mudas == 1 { "Una fuente no tiene texto: no se pudo leer ni citar" } else { "$mudas fuentes no tienen texto: no se pudieron leer ni citar" }}.</li>") }
+    let sin_ver: i64 = 0
+    for v in i.videos.elegidos { if v.estado != "visto" { sin_ver += 1 } }
+    if sin_ver > 0 { filas.push(html"<li>${if sin_ver == 1 { "Un vídeo elegido se quedó" } else { "$sin_ver vídeos elegidos se quedaron" }} sin ver. <a href='#videos'>Por qué</a></li>") }
+    if i.videos.elegidos.is_empty() && !i.videos.aviso.is_empty() { filas.push(html"<li>No se vio ningún vídeo. <a href='#videos'>Por qué</a></li>") }
+    if filas.is_empty() { return html"<p>No consta que faltara nada de lo pedido.</p>" }
+    html"""
+        <ul class="huecos">$filas</ul>
+        """
+}
+
+priv fn panel_gasto(i: DetalleInvestigacion, g: GastoDeInvestigacion) -> html.Html {
+    let tokens = if g.con_tokens == 0 { "No dijo cuántos tokens usó." }
+        else if g.con_tokens < g.peticiones { "${panel_miles(g.tokens)} tokens en las ${g.con_tokens} peticiones en que lo dijo." }
+        else { "${panel_miles(g.tokens)} tokens." }
+    let gemini = if g.peticiones == 0 { "No consta ninguna petición." } else {
+        "${if g.peticiones == 1 { "1 petición" } else { "${g.peticiones} peticiones" }} y ${panel_tiempo(g.segundos)} de vídeo. $tokens"
+    }
+    let papers = html.Html.empty()
+    for c in i.canales {
+        if c.canal == "papers" { papers = html"<li><strong>OpenAlex</strong>: no se guarda cuánto gasta cada investigación.</li>" }
+    }
+    html"""
+        <ul class="huecos"><li><strong>Gemini</strong>: $gemini</li>$papers</ul>
+        """
+}
+
+/// No se suman entre afirmaciones: una misma fuente puede sostener varias.
+priv fn panel_menciones(r: Informe) -> html.Html {
+    if r.consenso.is_empty() { return html"<p>El informe no recoge ningún consenso.</p>" }
+    let filas: Vec<html.Html> = []
+    for n in 0..r.consenso.len() {
+        let c = r.consenso[n]
+        let cifras = match c.recuento {
+            .Some(x) => html"<td class='numero'>${x.menciones}</td><td class='numero'>${x.origenes}</td><td class='numero'>${x.sin_confirmar}</td>",
+            .None => html"<td colspan='3' class='estado'>Sin contar: es un informe anterior al recuento</td>",
+        }
+        filas.push(html"<tr><td><a href='#consenso-${n + 1}'>${c.afirmacion}</a></td>$cifras</tr>")
+    }
+    html"""
+        <p class="estado">Las menciones son fuentes que sostienen la afirmación. Los orígenes, de cuántos sitios distintos parten como mucho. Sin confirmar, los que no se pudieron comparar bien.</p>
+        <table><thead><tr><th scope="col">Consenso</th><th scope="col" class="numero">Menciones</th><th scope="col" class="numero">Orígenes</th><th scope="col" class="numero">Sin confirmar</th></tr></thead><tbody>$filas</tbody></table>
+        """
+}

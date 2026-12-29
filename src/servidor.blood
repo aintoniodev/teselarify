@@ -117,7 +117,7 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
     let informe = match Almacen.informe(id)? {
         .Some(g) => {
             let fuentes = Almacen.fuentes(id, 1, 1000)?.fuentes
-            html.Html.concat([panel_informe(i, g, fuentes, senalado), panel_exportar(id)])
+            html.Html.concat([panel_resumen(i, g, fuentes, Almacen.gasto(id)?), panel_informe(i, g, fuentes, senalado), panel_exportar(id)])
         }
         .None => html.Html.empty(),
     }
