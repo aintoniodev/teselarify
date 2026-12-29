@@ -131,7 +131,7 @@ priv fn programas_leido(lectura: Result<u64, std.sys.IoError>) -> bool fails { F
 
 // --- Comprobar qué programas hay ---
 
-const PROGRAMAS_USADOS: [str; 4] = ["yt-dlp", "curl", "claude", "codex"]
+const PROGRAMAS_USADOS: [str; 5] = ["yt-dlp", "curl", "chromium", "claude", "codex"]
 
 @derive(std.Json)
 pub struct EstadoPrograma {

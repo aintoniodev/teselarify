@@ -58,6 +58,7 @@ priv fn servir(configuracion: Configuracion) -> ()
                 recogida_atender(Recogida {
                     carpeta: std.path.join(configuracion.datos, "de-paso"),
                     espera_ms: configuracion.espera_ms,
+                    pausa_ms: configuracion.pausa_ms,
                 })
             }
             defer std.tasks.Task.cancel(move recogida)

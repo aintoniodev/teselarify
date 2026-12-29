@@ -10,6 +10,10 @@ pub struct Peticion {
     /// Una de `ANTIGUEDADES`.
     pub antiguedad: str = "30d"
     pub canales: Vec<str> = []
+    /// Cuentas de las que recoger, cada una con su red.
+    pub cuentas: Vec<Cuenta> = []
+    /// Publicaciones concretas. Se recogen primero y aunque sean antiguas.
+    pub enlaces: Vec<str> = []
 }
 
 pub struct PeticionNoValida {
@@ -45,6 +49,7 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
             if p.canales[i] == p.canales[j] { fail PeticionNoValida { motivo: "El canal «${p.canales[i]}» está repetido." } }
         }
     }
+    elegidas_validar(p)?
     limpio
 }
 

@@ -28,7 +28,7 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
     })?
 }
 
-const MCP_INICIAR: str = r#"{"type":"object","properties":{"tema":{"type":"string","description":"Qué se quiere investigar. Se usa como búsqueda."},"objetivo":{"type":"string","description":"Para qué se investiga."},"max_fuentes":{"type":"integer","minimum":1,"maximum":1000,"default":180},"antiguedad":{"type":"string","enum":["24h","7d","30d","90d","365d","todo"],"default":"30d","description":"Lo más antiguo que se admite."},"canales":{"type":"array","items":{"type":"string"},"description":"Canales de los que recoger, en orden. Si no se indica, todos."}},"required":["tema"],"additionalProperties":false}"#
+const MCP_INICIAR: str = r#"{"type":"object","properties":{"tema":{"type":"string","description":"Qué se quiere investigar. Se usa como búsqueda."},"objetivo":{"type":"string","description":"Para qué se investiga."},"max_fuentes":{"type":"integer","minimum":1,"maximum":1000,"default":180},"antiguedad":{"type":"string","enum":["24h","7d","30d","90d","365d","todo"],"default":"30d","description":"Lo más antiguo que se admite."},"canales":{"type":"array","items":{"type":"string"},"description":"Canales de los que recoger, en orden. Si no se indica, todos."},"cuentas":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"canal":{"type":"string","enum":["tiktok"],"description":"La red de la cuenta."},"cuenta":{"type":"string","description":"Su nombre, con o sin @."}},"required":["canal","cuenta"],"additionalProperties":false},"description":"Cuentas de las que recoger sus publicaciones recientes."},"enlaces":{"type":"array","maxItems":200,"items":{"type":"string"},"description":"Enlaces completos a publicaciones de TikTok. Se recogen primero y aunque sean antiguas."}},"required":["tema"],"additionalProperties":false}"#
 
 const MCP_ID: str = r#"{"type":"object","properties":{"id":{"type":"integer","description":"Número de la investigación."}},"required":["id"],"additionalProperties":false}"#
 
@@ -44,6 +44,8 @@ priv struct ArgumentosIniciar {
     antiguedad: str = "30d"
     /// Vacío, todos.
     canales: Vec<str> = []
+    cuentas: Vec<Cuenta> = []
+    enlaces: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -72,7 +74,7 @@ const MCP_PARTE: u64 = 20_000
 priv struct ErrorDeUso { motivo: str }
 
 priv fn mcp_iniciar(a: ArgumentosIniciar) -> DetalleInvestigacion needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
-    let peticion = Peticion { objetivo: a.objetivo.trim().clone(), max_fuentes: a.max_fuentes, antiguedad: a.antiguedad.clone(), canales: a.canales.clone() }
+    let peticion = Peticion { objetivo: a.objetivo.trim().clone(), max_fuentes: a.max_fuentes, antiguedad: a.antiguedad.clone(), canales: a.canales.clone(), cuentas: a.cuentas.clone(), enlaces: a.enlaces.clone() }
     if peticion.canales.is_empty() {
         for canal in CANALES { peticion.canales.push(canal.clone()) }
     }

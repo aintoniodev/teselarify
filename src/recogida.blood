@@ -12,6 +12,7 @@ pub struct Recogida {
     /// Carpeta para archivos de paso.
     pub carpeta: str
     pub espera_ms: u64
+    pub pausa_ms: u64
 }
 
 /// Atiende investigaciones hasta que se cancela la tarea.
@@ -51,7 +52,7 @@ priv fn recogida_vigilar(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
     }
 }
 
-priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio } {
+priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     try {
         recogida_canales(p, r)?
     } catch {
@@ -62,7 +63,7 @@ priv fn recogida_completa(p: Pendiente, r: Recogida) needs { Almacen, Programas,
     }
 }
 
-priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs } fails { FalloAlmacen } {
+priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloAlmacen } {
     let canales = Almacen.canales_pendientes(p.id)?
     for i in 0..canales.len() {
         // Lo que no dio un canal se reparte entre los que quedan.
@@ -84,7 +85,7 @@ priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
 }
 
 /// Si se cancela, sale sin cerrar el canal: al continuar, sigue por donde iba.
-priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64) needs { Almacen, Programas, std.sys.Fs } fails { FalloAlmacen } {
+priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64) needs { Almacen, Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloAlmacen } {
     let e = Encargo {
         tema: p.tema.clone(),
         peticion: p.peticion.clone(),
@@ -92,6 +93,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
         desde: recogida_desde(p),
         carpeta: r.carpeta.clone(),
         espera_ms: r.espera_ms,
+        pausa_ms: r.pausa_ms,
     }
     if !canal.buscado {
         recogida_preparar_carpeta(r.carpeta)?

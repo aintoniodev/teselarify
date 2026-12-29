@@ -1,0 +1,168 @@
+/// Las cuentas y los enlaces concretos que se piden en una investigación.
+///
+/// Para que otro canal los admita: una rama en `elegidas_canal`, `elegidas_cuenta_vale` y
+/// `elegidas_pieza`, y usar `elegidas_reunir` al buscar.
+namespace teselarify
+
+@derive(std.Json)
+pub struct Cuenta {
+    /// La red a la que pertenece, con el nombre de su canal.
+    pub canal: str
+    /// Su nombre, con o sin @.
+    pub cuenta: str
+}
+
+const CUENTAS_MAXIMAS: u64 = 50
+const ENLACES_MAXIMOS: u64 = 200
+
+/// El canal de un dominio conocido.
+priv fn elegidas_canal(anfitrion: str) -> Option<str> {
+    match anfitrion {
+        "tiktok.com" => .Some("tiktok"),
+        "www.tiktok.com" => .Some("tiktok"),
+        "m.tiktok.com" => .Some("tiktok"),
+        _ => .None,
+    }
+}
+
+/// Si el nombre puede ser de una cuenta de ese canal. Nada si el canal no admite cuentas.
+priv fn elegidas_cuenta_vale(canal: str, nombre: str) -> Option<bool> {
+    match canal {
+        "tiktok" => .Some(elegidas_nombre_vale(nombre, 24)),
+        _ => .None,
+    }
+}
+
+/// La publicación a la que lleva la ruta de un enlace, ya partida por sus barras.
+priv fn elegidas_pieza(canal: str, ruta: Vec<str>) -> Option<Candidata> {
+    match canal {
+        "tiktok" => tiktok_pieza(ruta),
+        _ => .None,
+    }
+}
+
+/// Letras, números, puntos y guiones bajos, sin punto en los extremos: el nombre acaba dentro de
+/// una dirección.
+priv fn elegidas_nombre_vale(nombre: str, maximo: u64) -> bool {
+    if nombre.is_empty() || nombre.len() > maximo || nombre.starts_with(".") || nombre.ends_with(".") { return false }
+    for i in 0..nombre.len() {
+        let b = nombre.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == 46 || b == 95) { return false }
+    }
+    true
+}
+
+/// Sin espacios ni @, y en minúsculas: estas redes no las distinguen.
+pub fn Cuenta.nombre(c: Cuenta) -> str {
+    let limpio = std.text.ascii_lower_str(c.cuenta.trim())
+    if limpio.starts_with("@") { limpio[1..limpio.len()].clone() } else { limpio }
+}
+
+pub fn elegidas_validar(p: Peticion) fails { PeticionNoValida } {
+    if p.cuentas.len() > CUENTAS_MAXIMAS { fail PeticionNoValida { motivo: "Caben $CUENTAS_MAXIMAS cuentas como mucho." } }
+    if p.enlaces.len() > ENLACES_MAXIMOS { fail PeticionNoValida { motivo: "Caben $ENLACES_MAXIMOS enlaces como mucho." } }
+    for i in 0..p.cuentas.len() {
+        let c = p.cuentas[i]
+        let nombre = c.nombre()
+        let .Some(vale) = elegidas_cuenta_vale(c.canal, nombre) else {
+            fail PeticionNoValida { motivo: "El canal «${texto_recortar(c.canal, 40)}» no admite cuentas." }
+        }
+        if !vale { fail PeticionNoValida { motivo: "«${texto_recortar(c.cuenta, 60)}» no es un nombre de cuenta de ${canal_titulo(c.canal)}." } }
+        elegidas_canal_pedido(p, c.canal, "La cuenta @$nombre")?
+        for j in 0..i {
+            if p.cuentas[j].canal == c.canal && p.cuentas[j].nombre() == nombre { fail PeticionNoValida { motivo: "La cuenta @$nombre está repetida." } }
+        }
+    }
+    for enlace in p.enlaces {
+        let (canal, _) = elegidas_leer_enlace(enlace)?
+        elegidas_canal_pedido(p, canal, "El enlace ${texto_recortar(enlace, 100)}")?
+    }
+}
+
+priv fn elegidas_canal_pedido(p: Peticion, canal: str, que: str) fails { PeticionNoValida } {
+    for pedido in p.canales {
+        if pedido == canal { return }
+    }
+    fail PeticionNoValida { motivo: "$que es de ${canal_titulo(canal)}, que no está entre los canales pedidos." }
+}
+
+/// El canal y la publicación de un enlace. La dirección se vuelve a construir: de la recibida no
+/// queda nada que no se haya comprobado.
+priv fn elegidas_leer_enlace(enlace: str) -> (str, Candidata) fails { PeticionNoValida } {
+    let limpio = enlace.trim().clone()
+    let corto = texto_recortar(limpio, 100)
+    if !limpio.starts_with("https://") { fail PeticionNoValida { motivo: "«$corto» no vale: los enlaces empiezan por https://." } }
+    let canal = match elegidas_canal(descarga_anfitrion(limpio) ?? "") {
+        .Some(c) => c,
+        .None => fail PeticionNoValida { motivo: "«$corto» no vale: su dominio no es de una red que se pueda leer así." },
+    }
+    // Sin lo que va detrás de ? o #, y sin los trozos del principio: «https:», «» y el dominio.
+    let fin = limpio.len()
+    for i in 0..limpio.len() {
+        if limpio.byte(i) == 63 || limpio.byte(i) == 35 { fin = i; break }
+    }
+    let camino = limpio[0..fin].clone()
+    let ruta: Vec<str> = []
+    let saltados: u64 = 0
+    for parte in camino.split("/") {
+        if saltados < 3 { saltados += 1; continue }
+        if !parte.is_empty() { ruta.push(parte.clone()) }
+    }
+    let .Some(pieza) = elegidas_pieza(canal, ruta) else {
+        fail PeticionNoValida { motivo: "«$corto» no es el enlace completo de una publicación de ${canal_titulo(canal)}." }
+    }
+    (canal, pieza)
+}
+
+// --- Para los canales ---
+
+const ELEGIDA: str = "elegida"
+const NO_SE_PUDO: str = "no se pudo: "
+
+pub fn elegidas_cuentas(p: Peticion, canal: str) -> Vec<str> {
+    let nombres: Vec<str> = []
+    for c in p.cuentas {
+        if c.canal == canal { nombres.push(c.nombre()) }
+    }
+    nombres
+}
+
+pub fn elegidas_enlaces(p: Peticion, canal: str) -> Vec<Candidata> {
+    let lista: Vec<Candidata> = []
+    for enlace in p.enlaces {
+        let .Ok((suyo, pieza)) = try elegidas_leer_enlace(enlace) else { continue }
+        if suyo == canal { lista.push(Candidata { clave: pieza.clave.clone(), titulo: pieza.enlace.clone(), enlace: pieza.enlace.clone(), datos: ELEGIDA.clone() }) }
+    }
+    lista
+}
+
+/// Si se pidió con su enlace. Entonces interesa aunque sea antigua.
+pub fn elegidas_es(c: Candidata) -> bool { c.datos == ELEGIDA }
+
+/// Algo que no se pudo mirar al buscar. Se guarda como una candidata que falla al leerla, para
+/// que salga en «No se pudo recoger» sin perder lo demás.
+pub fn elegidas_aviso(clave: str, titulo: str, enlace: str, motivo: str) -> Candidata {
+    Candidata { clave: clave.clone(), titulo: titulo.clone(), enlace: enlace.clone(), datos: "$NO_SE_PUDO$motivo" }
+}
+
+/// Lo primero al leer una candidata: si era un aviso, falla con su motivo.
+pub fn elegidas_comprobar(c: Candidata) fails { FalloCanal } {
+    if c.datos.starts_with(NO_SE_PUDO) { fail .Fallo { motivo: c.datos[NO_SE_PUDO.len()..c.datos.len()].clone() } }
+}
+
+/// Junta las listas por turnos, para que una cuenta no tape a las demás.
+pub fn elegidas_por_turnos(listas: Vec<Vec<Candidata>>) -> Vec<Candidata> {
+    let juntas: Vec<Candidata> = []
+    let turno: u64 = 0
+    loop {
+        let quedan = false
+        for lista in listas {
+            if turno < lista.len() {
+                juntas.push(lista[turno].clone())
+                quedan = true
+            }
+        }
+        if !quedan { return juntas }
+        turno += 1
+    }
+}
