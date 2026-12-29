@@ -10,7 +10,7 @@ pub fn servidor_explorar(id: i64, req: http.Request) -> Option<html.Html> needs 
         pagina: std.num.parse_i64(servidor_consulta(req, "pagina")) ?? 1,
     }
     .Some(panel_pagina("Fuentes de «${i.tema}»", html"""
-        <p><a href="/investigaciones/$id">Volver a la investigación</a></p>
+        <p class="volver"><a href="/investigaciones/$id">Volver a la investigación</a></p>
         ${panel_explorador(i, f, explorador_explorar(id, f)?)}
         """))
 }

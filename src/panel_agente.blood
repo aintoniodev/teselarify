@@ -29,7 +29,9 @@ pub fn panel_agente(l: Option<Lanzamiento>, e: Eleccion, ruta: str, que: str, mo
     // Primero, el de la última vez.
     for primero in [true, false] {
         for (nombre, titulo) in AGENTES {
-            if (nombre == e.programa) == primero { botones.push(html"<button name=\"programa\" value=\"$nombre\">Con $titulo</button> ") }
+            if (nombre == e.programa) != primero { continue }
+            let clase = if primero { "principal" } else { "" }
+            botones.push(html"<button class=\"$clase\" name=\"programa\" value=\"$nombre\">Con $titulo</button> ")
         }
     }
     let campos = if modelos {
@@ -94,7 +96,7 @@ pub fn panel_agente_estado(l: Lanzamiento) -> html.Html {
             let ahora = if l.estado == "en cola" { panel_agente_espera(l.tipo) } else if p.hace.is_empty() { "Empezando" } else { p.hace.clone() }
             let tiempo = if l.estado == "en cola" { "" } else { " · ${panel_minuto(.Some(l.segundos * 1000))} min" }
             html"""
-        <div class="agente"><p role="status"><strong>${panel_agente_hace(l)} $con</strong>$tiempo · $ahora</p>
+        <div class="aviso agente"><p role="status"><strong>${panel_agente_hace(l)} $con</strong>$tiempo · $ahora</p>
         <p class="estado">$detalle</p>
         <form method="post" action="/agentes/${l.id}/cancelar"><button>Detener al agente</button></form></div>
         """
@@ -131,7 +133,7 @@ priv fn panel_agente_espera(tipo: str) -> str {
     match tipo {
         "plan" => "Espera su turno",
         "guia" => "Empezará en cuanto esté el texto de la fuente",
-        _ => "Empezará cuando termine la recogida",
+        _ => "Empezará cuando termine la recogida y le toque",
     }
 }
 

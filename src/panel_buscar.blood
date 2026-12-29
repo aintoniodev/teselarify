@@ -46,7 +46,7 @@ priv fn panel_buscar(b: Buscado, tema: str, resultados: html.Html) -> html.Html 
     let donde = if b.investigacion == 0 { html.Html.empty() } else { html"""
         <label><input type="checkbox" name="investigacion" value="${b.investigacion}" checked> Solo en «$tema»</label>
         """ }
-    panel_pagina("Buscar", html"""
+    panel_pagina_de("/buscar", "Buscar", html"""
         <form action="/buscar" class="filtros" role="search">
         <label>Palabras <input type="search" name="q" value="${b.texto}" maxlength="500" required></label>
         <label>En ${panel_desplegable("tipo", tipos)}</label>

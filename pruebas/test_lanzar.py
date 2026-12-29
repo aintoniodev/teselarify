@@ -28,6 +28,9 @@ NIETO = {"hacer": "nieto"}
 ESPERAR = {"hacer": "esperar", "archivo": "seguir"}
 
 
+CAMPOS_DE_PLAN = {"tema": "Baterías de sodio", "profundidad": "normal", "max_fuentes": "10", "antiguedad": "30d", "orden": "relevancia", "idioma": "es", "cuota_agotada": "terminar", "usar-youtube": "si"}
+
+
 def vivo(pid):
     try:
         return pathlib.Path(f"/proc/{pid}/stat").read_text().split(")")[1].split()[0] != "Z"
@@ -374,7 +377,7 @@ class LimiteDeTiempo(ConAgentes, Informes):
 
 
 class LanzarPlan(ConAgentes, Informes):
-    CAMPOS = {"tema": "Baterías de sodio", "profundidad": "normal", "max_fuentes": "10", "antiguedad": "30d", "orden": "relevancia", "idioma": "es", "cuota_agotada": "terminar", "usar-youtube": "si"}
+    CAMPOS = CAMPOS_DE_PLAN
 
     def plan(self, numero):
         return usar("planificar_investigacion", id=numero, por_canal=[{"canal": "youtube", "motivo": "Hay pruebas", "fuentes": 10, "busquedas": ["sodio", "sodium"]}])

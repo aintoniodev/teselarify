@@ -1,8 +1,9 @@
-"""Un Chromium de verdad, sin ventana y sin red, para abrir los archivos exportados.
+"""Un Chromium de verdad, sin ventana y sin salir de este ordenador, para los archivos exportados y el panel.
 
 Habla con él por una tubería (`--remote-debugging-pipe`), así que no hacen falta paquetes.
 """
 
+import base64
 import json
 import os
 import pathlib
@@ -23,7 +24,7 @@ class Navegador:
         opciones = [
             "--headless", f"--user-data-dir={self.temporal}/perfil", "--disable-extensions", "--no-first-run",
             "--disable-background-networking", "--disable-component-update", "--password-store=basic",
-            "--host-resolver-rules=MAP * ~NOTFOUND", "--remote-debugging-pipe", "about:blank",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-pipe", "about:blank",
         ]
         self.proceso = subprocess.Popen(
             ["bash", "-c", f'exec "$@" 3<&{ordenes_lee} 4>&{respuestas_escribe}', "-", CHROMIUM, *opciones],
@@ -82,15 +83,33 @@ class Navegador:
             self.sucesos.append(r)
 
     def abrir(self, archivo, segundos=90):
-        """Abre un archivo del disco en una pestaña nueva y espera a que cargue."""
+        """Abre un archivo del disco en una pestaña nueva, sin ninguna red, y espera a que cargue."""
+        self.pestana()
+        self.pedir("Network.emulateNetworkConditions", offline=True, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+        self.ir(pathlib.Path(archivo).resolve().as_uri(), segundos)
+
+    def pestana(self, ancho=None, alto=900, tema="light"):
+        """Una pestaña nueva. Con `ancho`, como una pantalla de esa medida; `tema` es el del sistema."""
         self.sesion = None
         pestana = self.pedir("Target.createTarget", url="about:blank")["targetId"]
         self.sesion = self.pedir("Target.attachToTarget", targetId=pestana, flatten=True)["sessionId"]
-        for dominio in ("Page", "Network", "Runtime"):
+        for dominio in ("Page", "Network", "Runtime", "Log"):
             self.pedir(f"{dominio}.enable")
-        self.pedir("Network.emulateNetworkConditions", offline=True, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+        if ancho:
+            self.medida(ancho, alto)
+            self.pedir("Emulation.setEmulatedMedia", features=[{"name": "prefers-color-scheme", "value": tema}])
+
+    def medida(self, ancho, alto=900):
+        self.pedir("Emulation.setDeviceMetricsOverride", width=ancho, height=alto, deviceScaleFactor=1, mobile=ancho < 600)
+
+    def ir(self, direccion, segundos=90):
+        """Va a una dirección en la pestaña abierta y espera a que cargue."""
         self.sucesos.clear()
-        self.pedir("Page.navigate", url=pathlib.Path(archivo).resolve().as_uri())
+        self.pedir("Page.navigate", url=direccion)
+        self.cargar(segundos)
+
+    def cargar(self, segundos=90):
+        """Espera a que termine de cargar la página a la que se está yendo."""
         tope = time.monotonic() + segundos
         while not any(s.get("method") == "Page.loadEventFired" for s in self.sucesos):
             self.sucesos.append(self.leer(tope))
@@ -105,3 +124,21 @@ class Navegador:
     def peticiones(self):
         """Las direcciones que ha pedido la página, incluida la suya."""
         return [s["params"]["request"]["url"] for s in self.sucesos if s.get("method") == "Network.requestWillBeSent"]
+
+    def quejas(self):
+        """Lo que ha escrito el navegador como error, como una orden que la política no deja."""
+        return [s["params"]["entry"]["text"] for s in self.sucesos if s.get("method") == "Log.entryAdded" and s["params"]["entry"]["level"] == "error"] + [
+            str(s["params"]["exceptionDetails"]) for s in self.sucesos if s.get("method") == "Runtime.exceptionThrown"
+        ]
+
+    def tecla(self, nombre, codigo):
+        for tipo in ("keyDown", "keyUp"):
+            self.pedir("Input.dispatchKeyEvent", type=tipo, key=nombre, code=nombre, windowsVirtualKeyCode=codigo)
+
+    def captura(self, archivo, entera=True):
+        datos = self.pedir("Page.captureScreenshot", captureBeyondViewport=entera, **({"clip": self.clip()} if entera else {}))["data"]
+        pathlib.Path(archivo).write_bytes(base64.b64decode(datos))
+
+    def clip(self):
+        m = self.pedir("Page.getLayoutMetrics")["cssContentSize"]
+        return {"x": 0, "y": 0, "width": m["width"], "height": min(m["height"], 12000), "scale": 1}

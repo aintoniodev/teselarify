@@ -1,0 +1,174 @@
+/// Lo que cuenta el inicio: totales, fuentes en el tiempo, cobertura por canal y sugerencias.
+/// Todo se calcula de lo guardado cada vez que se abre.
+namespace teselarify
+
+pub struct Inicio {
+    pub totales: Totales
+    pub volumen: Volumen
+    pub cobertura: Vec<CoberturaDeCanal>
+    pub recientes: Vec<FilaDePanorama>
+    pub sugerencias: Vec<Sugerencia>
+    /// Cuántas hay en la lista, con los planes y los estudios.
+    pub guardadas: u64
+}
+
+pub struct Totales {
+    /// Las iniciadas, sin los estudios.
+    pub investigaciones: i64
+    pub estudios: i64
+    /// Los que se pueden iniciar todavía.
+    pub planes: i64
+    pub informes: i64
+    pub fuentes: i64
+    pub vistos: i64
+    pub guias: i64
+}
+
+pub struct Volumen {
+    /// «semana» o «mes».
+    pub paso: str
+    pub periodos: Vec<Periodo>
+    /// Las fuentes de antes del primer periodo.
+    pub anteriores: i64
+}
+
+pub struct Periodo {
+    pub etiqueta: str
+    pub fuentes: i64
+}
+
+pub struct CoberturaDeCanal {
+    pub canal: str
+    pub fuentes: i64
+    /// En cuántas investigaciones y estudios hay alguna.
+    pub investigaciones: i64
+}
+
+/// Una propuesta de «siguientes» de un informe guardado.
+pub struct Sugerencia {
+    pub tema: str
+    pub motivo: str
+    pub investigacion: i64
+    pub de: str
+}
+
+const INICIO_RECIENTES: u64 = 6
+const INICIO_SUGERENCIAS: u64 = 4
+/// Informes que se miran, de los últimos, para sacar sugerencias: cada uno se lee entero.
+const INICIO_INFORMES: u64 = 8
+const INICIO_PERIODOS: i64 = 12
+
+pub fn inicio_leer() -> Inicio needs { Almacen } fails { FalloAlmacen } {
+    let p = Almacen.panorama()?
+    let recientes: Vec<FilaDePanorama> = []
+    for f in p.filas {
+        if recientes.len() == INICIO_RECIENTES { break }
+        recientes.push(f.clone())
+    }
+    Inicio {
+        totales: inicio_totales(p),
+        volumen: inicio_volumen(p),
+        cobertura: inicio_cobertura(p),
+        recientes,
+        sugerencias: inicio_sugerencias(p)?,
+        guardadas: p.filas.len(),
+    }
+}
+
+priv fn inicio_totales(p: Panorama) -> Totales {
+    let t = Totales { investigaciones: 0, estudios: 0, planes: 0, informes: 0, fuentes: 0, vistos: 0, guias: 0 }
+    for f in p.filas {
+        if !f.estudio.is_empty() { t.estudios += 1 } else if !f.iniciada_en.is_empty() { t.investigaciones += 1 } else if f.estado == "planificada" { t.planes += 1 }
+        if f.con_informe { t.informes += 1 }
+        t.fuentes += f.fuentes
+        t.vistos += f.vistos
+        t.guias += f.guias
+    }
+    t
+}
+
+/// Las fuentes se apuntan al día en que se inició su investigación: de cada una no se guarda cuándo
+/// se recogió. Por semanas, desde el lunes, si todo cabe; si no, por meses.
+priv fn inicio_volumen(p: Panorama) -> Volumen {
+    let hoy = p.ahora / 86400
+    // El día 0 fue jueves.
+    let lunes = hoy - (hoy + 3) % 7
+    let primera = lunes - 7 * (INICIO_PERIODOS - 1)
+    let por_semanas = true
+    let dias: Vec<(i64, i64)> = []
+    for f in p.filas {
+        if f.fuentes == 0 { continue }
+        let dia = inicio_dia(f.iniciada_en)
+        por_semanas = por_semanas && dia >= primera
+        dias.push((dia, f.fuentes))
+    }
+    let mes = std.time.civil_from_days(hoy)
+    let este = std.time.Date { year: mes.year, month: mes.month, day: 1 }
+    let periodos: Vec<Periodo> = []
+    let anteriores: i64 = 0
+    for n in 0..INICIO_PERIODOS {
+        let (desde, hasta, etiqueta) = if por_semanas {
+            let d = primera + 7 * n
+            let fecha = std.time.civil_from_days(d)
+            (d, d + 7, "${fecha.day.to_i64()} ${panel_mes(fecha.month.to_i64())}")
+        } else {
+            let d = std.time.add_months(este, n - INICIO_PERIODOS + 1)
+            (std.time.days_from_civil(d), std.time.days_from_civil(std.time.add_months(d, 1)), "${panel_mes(d.month.to_i64())} ${d.year % 100}")
+        }
+        let suma: i64 = 0
+        for (dia, fuentes) in dias {
+            if dia >= desde && dia < hasta { suma += fuentes }
+            if n == 0 && dia < desde { anteriores += fuentes }
+        }
+        periodos.push(Periodo { etiqueta, fuentes: suma })
+    }
+    Volumen { paso: if por_semanas { "semana" } else { "mes" }, periodos, anteriores }
+}
+
+priv fn inicio_dia(fecha: str) -> i64 { (panel_segundos(fecha) ?? 0) / 86400 }
+
+/// Todos los canales, también los que no han dado nada, de más a menos fuentes.
+priv fn inicio_cobertura(p: Panorama) -> Vec<CoberturaDeCanal> {
+    let lista: Vec<CoberturaDeCanal> = []
+    for canal in CANALES {
+        let c = CoberturaDeCanal { canal: canal.clone(), fuentes: 0, investigaciones: 0 }
+        for suyo in p.canales {
+            if suyo.canal == canal { c.fuentes += suyo.fuentes; c.investigaciones += 1 }
+        }
+        lista.push(c)
+    }
+    lista.sort_by_key({ c => 0 - c.fuentes })
+    lista
+}
+
+/// De los informes más recientes, sin lo que ya se ha pedido ni lo repetido.
+priv fn inicio_sugerencias(p: Panorama) -> Vec<Sugerencia> needs { Almacen } fails { FalloAlmacen } {
+    let vistas: std.Set<str> = std.Set.new()
+    for f in p.filas { let _ = vistas.insert(parecida_clave(f.tema)) }
+    let lista: Vec<Sugerencia> = []
+    let leidos: u64 = 0
+    for f in p.filas {
+        if !f.con_informe { continue }
+        if leidos == INICIO_INFORMES || lista.len() == INICIO_SUGERENCIAS { break }
+        leidos += 1
+        // Un informe dañado ya lo dice su página: no deja sin inicio.
+        let .Ok(.Some(g)) = try Almacen.informe(f.id) else { continue }
+        for s in g.informe.siguientes {
+            if lista.len() == INICIO_SUGERENCIAS { break }
+            if s.tema.trim().is_empty() || !vistas.insert(parecida_clave(s.tema)) { continue }
+            lista.push(Sugerencia { tema: s.tema.clone(), motivo: s.motivo.clone(), investigacion: f.id, de: f.tema.clone() })
+        }
+    }
+    lista
+}
+
+/// Bytes del motivo que caben en un enlace: el servidor rechaza una dirección demasiado larga.
+const INICIO_MOTIVO: u64 = 1000
+
+/// El formulario del plan con el tema y el objetivo ya escritos. Abrirlo no guarda ni inicia nada.
+pub fn inicio_ruta_de_plan(tema: str, objetivo: str) -> str {
+    let ruta = "/planes/nuevo?"
+    std.url.push_query(mut ruta, "tema", texto_recortar(tema, TEMA_MAXIMO))
+    if !objetivo.is_empty() { ruta.push("&"); std.url.push_query(mut ruta, "objetivo", texto_recortar(objetivo, INICIO_MOTIVO)) }
+    ruta
+}

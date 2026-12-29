@@ -37,6 +37,12 @@ pub fn acceso_rechazado(req: http.Request, puerto: u16) -> Option<str> {
     .None
 }
 
+/// Si es alguien abriendo una dirección en su navegador, y no un programa ni un recurso.
+pub fn acceso_es_visita(req: http.Request) -> bool {
+    let .Some(c) = acceso_cabeceras(req) else { return false }
+    req.method() is .Get && c.destino == "document"
+}
+
 /// Lee las cabeceras una a una para ver también las repetidas. Si no son texto válido, no da nada.
 priv fn acceso_cabeceras(req: http.Request) -> Option<CabecerasDeAcceso> {
     let desde = req.head.headers.off.to_u64()

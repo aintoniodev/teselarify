@@ -119,14 +119,15 @@ priv fn formulario_cifra(n: Option<i64>) -> str {
 
 // --- Páginas ---
 
-pub fn panel_plan_nuevo(cuotas: Vec<Cuota>, eleccion: Eleccion) -> html.Html {
-    let p = Peticion {}
+/// Con `tema` y `objetivo`, ya escritos. No se guarda hasta que se envía.
+pub fn panel_plan_nuevo(cuotas: Vec<Cuota>, eleccion: Eleccion, tema: str, objetivo: str) -> html.Html {
+    let p = Peticion { objetivo: objetivo.clone() }
     // Los que se pueden usar sin indicar nada más.
     for canal in CANALES {
         if estimacion_sin_uso(p, canal).is_empty() { p.canales.push(canal.clone()) }
     }
-    panel_pagina("Nueva investigación", html"""
-        ${panel_plan_formulario("/planes", formulario_con_agente("", p, eleccion), false)}
+    panel_pagina_de("/planes/nuevo", "Nueva investigación", html"""
+        ${panel_plan_formulario("/planes", formulario_con_agente(tema, p, eleccion), false)}
         ${panel_cuotas(cuotas)}
         """)
 }
@@ -167,9 +168,9 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>, repetido: bool
     }
     for canal in CANALES { if !plan_esta(orden, canal) { orden.push(canal.clone()) } }
     let iniciar = if repetido {
-        html"<button name=\"accion\" value=\"forzar\">Iniciar aunque ya haya informe</button>"
+        html"<button class=\"principal\" name=\"accion\" value=\"forzar\">Iniciar aunque ya haya informe</button>"
     } else {
-        html"<button name=\"accion\" value=\"iniciar\">Iniciar</button>"
+        html"<button class=\"principal\" name=\"accion\" value=\"iniciar\">Iniciar</button>"
     }
     let canales: Vec<html.Html> = []
     for canal in orden { canales.push(panel_plan_canal(campos, canal)) }
@@ -274,7 +275,7 @@ priv fn panel_estimacion(e: Estimacion) -> html.Html {
     let avisos: Vec<html.Html> = []
     for aviso in e.avisos {
         avisos.push(html"""
-        <p class="fallo">$aviso</p>
+        <p class="aviso">$aviso</p>
         """)
     }
     let cuotas: Vec<html.Html> = []
@@ -286,7 +287,7 @@ priv fn panel_estimacion(e: Estimacion) -> html.Html {
         <h2>Estimación</h2>
         <p>Tardará <strong>${panel_duracion(e.segundos)}</strong>, sin contar el informe.</p>
         $avisos
-        <table><tr><th>Canal</th><th>Fuentes</th><th>Tiempo</th><th>Según</th></tr>$canales</table>
+        <table><thead><tr><th scope="col">Canal</th><th scope="col">Fuentes</th><th scope="col">Tiempo</th><th scope="col">Según</th></tr></thead><tbody>$canales</tbody></table>
         <h2>Cuota gratuita</h2>
         <ul class="lista">$cuotas</ul>
         """

@@ -24,7 +24,7 @@ Este comando compila y arranca:
 
 La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. Para pararlo, pulsa Ctrl+C.
 
-Para empezar, abre «Nueva investigación» o [conecta un agente](#conectar-un-agente-por-mcp).
+Para empezar, escribe un tema en el inicio o [conecta un agente](#conectar-un-agente-por-mcp).
 
 Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en Instagram, `chromium`.
 
@@ -49,6 +49,17 @@ Para tener varias copias a la vez, da a cada una su puerto y su carpeta de datos
 ```sh
 TESELARIFY_PUERTO=7400 TESELARIFY_DATOS=/tmp/teselarify-b ./arrancar
 ```
+
+## El panel
+
+- **Inicio**: un campo para el tema, otro para [estudiar una dirección](#estudiar-una-sola-dirección) y otro para [buscar](#buscar-en-lo-guardado). Debajo, lo último con su estado, cuánto hay guardado, las fuentes de cada semana y las de cada canal.
+- **Para seguir**: temas que proponen tus últimos informes. Al elegir uno se rellena el formulario del plan; no se inicia nada hasta que lo confirmas.
+- **Investigaciones**: todo lo guardado, con un filtro por tema.
+- **Resumen de cada informe**: fuentes recogidas y citadas, duración, reparto por canal, lo que falta, menciones y orígenes, y la cuota de Gemini que gastó. La duración va del inicio al informe, con las esperas incluidas.
+
+Todas las cifras se calculan de lo guardado. Lo que no se sabe, se dice: por ejemplo, no se guarda cuánto gasta cada investigación en OpenAlex. Los totales cuentan las investigaciones aparte de los estudios de una sola fuente y de los planes sin iniciar.
+
+El tema claro u oscuro sigue al del sistema y se puede cambiar arriba; se recuerda en ese navegador. Sin JavaScript todo funciona, pero las páginas no se actualizan solas, no se puede cambiar el tema y las fechas salen en hora UTC. No carga nada de fuera.
 
 ## Conectar un agente por MCP
 
@@ -361,7 +372,7 @@ La clave de Gemini solo la recibe `curl`, por su entrada estándar. No va en arg
 ./probar acceso       # solo las que llevan «acceso» en el nombre
 ```
 
-Hace falta Python 3, sin paquetes. Las pruebas de los archivos exportados usan además Chromium y `pdftotext` de verdad, sin red, y se saltan si no están. Cada prueba arranca el programa de verdad con un puerto libre, datos temporales y programas externos falsos, y habla con él solo por HTTP y MCP. Para probar el binario de uso en vez del de desarrollo: `./compilar && python3 pruebas/ejecutar.py`.
+Hace falta Python 3, sin paquetes. Las pruebas del panel en un navegador y las de los archivos exportados usan además Chromium de verdad (y `pdftotext` para el PDF), sin red, y se saltan si no están. Cada prueba arranca el programa de verdad con un puerto libre, datos temporales y programas externos falsos, y habla con él solo por HTTP y MCP. Para probar el binario de uso en vez del de desarrollo: `./compilar && python3 pruebas/ejecutar.py`.
 
 Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compilar && python3 pruebas/real_gemini.py`: ve un solo vídeo corto, cita dos notas en un informe y confirma que la clave no queda en ningún archivo. Gasta entre una y tres peticiones de tu cuota.
 
@@ -410,7 +421,11 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/mcp_videos.blood` | Leer las notas de un vídeo |
 | `src/mcp_guia.blood` | Pedir y entregar guías |
 | `src/mcp_estudio.blood` | Estudiar una dirección desde un agente |
-| `src/panel.blood` | Páginas del panel |
+| `src/panel.blood` | El marco y las páginas comunes del panel |
+| `src/panel_estilo.blood`, `src/panel_guion.blood` | Su hoja de estilo, con las piezas reutilizables, y lo que añade JavaScript |
+| `src/inicio.blood`, `src/panel_inicio.blood` | Las cifras y sugerencias del inicio, y sus páginas |
+| `src/panel_resumen.blood`, `src/panel_grafico.blood` | El resumen de un informe, los gráficos y cómo se escriben las cifras |
+| `src/almacen_panel.blood` | Las consultas del inicio, la lista y el resumen |
 | `src/panel_plan.blood` | Formulario del plan y su estimación, y dónde se pedirá a un agente (#12) |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
 | `src/panel_buscar.blood` | El buscador en el panel, y cómo se señala lo encontrado |
@@ -432,7 +447,8 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
 | `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
-| `pruebas/navegador.py` | Un Chromium de verdad para abrir lo exportado |
+| `pruebas/navegador.py` | Un Chromium de verdad para abrir el panel y lo exportado |
+| `pruebas/medir_panel.py` | Mide el panel con 200 investigaciones y una de 1.000 fuentes |
 | `pruebas/medir_exportar.py` | Mide la exportación con 1.000 fuentes |
 | `pruebas/medir_buscador.py` | Mide el buscador con 1.000 fuentes largas |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
