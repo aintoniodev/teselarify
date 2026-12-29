@@ -1,68 +1,81 @@
 /// El informe en el panel, y las citas señaladas en la página de su fuente.
 namespace teselarify
 
-pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<Fuente>) -> html.Html {
+/// `s` es lo que hay que señalar, si se llega desde el buscador.
+pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
     let r = g.informe
     let acciones: Vec<html.Html> = []
-    for a in r.acciones {
+    for n in 0..r.acciones.len() {
+        let a = r.acciones[n]
+        let parte = "acciones-${n + 1}"
         acciones.push(html"""
-        <h3>${a.titulo} <span class="estado">prioridad ${a.prioridad}</span></h3>
-        <p>${a.recomendacion}</p>
-        <p><span class="estado">Impacto esperado:</span> ${a.impacto_esperado}</p>
+        <h3>${panel_senalado(s, parte, 0, a.titulo)} <span class="estado">prioridad ${a.prioridad}</span></h3>
+        <p>${panel_senalado(s, parte, 1, a.recomendacion)}</p>
+        <p><span class="estado">Impacto esperado:</span> ${panel_senalado(s, parte, 2, a.impacto_esperado)}</p>
         ${panel_citas(i.id, a.citas, fuentes)}
         """)
     }
     let playbook: Vec<html.Html> = []
     for n in 0..r.playbook.len() {
         let p = r.playbook[n]
+        let parte = "playbook-${n + 1}"
         playbook.push(html"""
-        <h3>${n + 1}. ${p.paso}</h3>
-        <p>${p.accion}</p>
-        <p><span class="estado">Por qué:</span> ${p.motivo}</p>
+        <h3>${n + 1}. ${panel_senalado(s, parte, 0, p.paso)}</h3>
+        <p>${panel_senalado(s, parte, 1, p.accion)}</p>
+        <p><span class="estado">Por qué:</span> ${panel_senalado(s, parte, 2, p.motivo)}</p>
         ${panel_citas(i.id, p.citas, fuentes)}
         """)
     }
     let consenso: Vec<html.Html> = []
-    for c in r.consenso {
+    for n in 0..r.consenso.len() {
+        let c = r.consenso[n]
+        let parte = "consenso-${n + 1}"
         consenso.push(html"""
-        <h3>${c.afirmacion}</h3>
-        <p>${c.explicacion}</p>
+        <h3>${panel_senalado(s, parte, 0, c.afirmacion)}</h3>
+        <p>${panel_senalado(s, parte, 1, c.explicacion)}</p>
         ${panel_citas(i.id, c.citas, fuentes)}
         """)
     }
     let contrarias: Vec<html.Html> = []
-    for c in r.contrarias {
+    for n in 0..r.contrarias.len() {
+        let c = r.contrarias[n]
+        let parte = "contrarias-${n + 1}"
         contrarias.push(html"""
-        <h3>${c.opinion}</h3>
-        <p><span class="estado">Por qué importa:</span> ${c.por_que_importa}</p>
+        <h3>${panel_senalado(s, parte, 0, c.opinion)}</h3>
+        <p><span class="estado">Por qué importa:</span> ${panel_senalado(s, parte, 1, c.por_que_importa)}</p>
         ${panel_citas(i.id, c.citas, fuentes)}
         """)
     }
     let sintesis: Vec<html.Html> = []
-    for a in r.sintesis {
+    for n in 0..r.sintesis.len() {
+        let a = r.sintesis[n]
+        let parte = "sintesis-${n + 1}"
         let puntos: Vec<html.Html> = []
-        for p in a.puntos {
+        for k in 0..a.puntos.len() {
+            let p = a.puntos[k]
             puntos.push(html"""
-        <li>${p.texto}${panel_citas(i.id, p.citas, fuentes)}</li>
+        <li>${panel_senalado(s, "$parte-${k + 1}", 0, p.texto)}${panel_citas(i.id, p.citas, fuentes)}</li>
         """)
         }
         sintesis.push(html"""
-        <h3>${a.titulo}</h3>
-        <p>${a.resumen}</p>
+        <h3>${panel_senalado(s, parte, 0, a.titulo)}</h3>
+        <p>${panel_senalado(s, parte, 1, a.resumen)}</p>
         ${panel_citas(i.id, a.citas, fuentes)}
         <ul>$puntos</ul>
         """)
     }
     let siguientes: Vec<html.Html> = []
-    for s in r.siguientes {
+    for n in 0..r.siguientes.len() {
+        let propuesta = r.siguientes[n]
+        let parte = "siguientes-${n + 1}"
         siguientes.push(html"""
-        <h3>${s.tema}</h3>
-        <p>${s.motivo}</p>
+        <h3>${panel_senalado(s, parte, 0, propuesta.tema)}</h3>
+        <p>${panel_senalado(s, parte, 1, propuesta.motivo)}</p>
         """)
     }
     html"""
         <section class="informe" lang="${i.idioma}">
-        ${panel_seccion("Veredicto", [html"<p>${r.veredicto.texto}</p>", panel_citas(i.id, r.veredicto.citas, fuentes)])}
+        ${panel_seccion("Veredicto", [html"<p>${panel_senalado(s, "veredicto", 0, r.veredicto.texto)}</p>", panel_citas(i.id, r.veredicto.citas, fuentes)])}
         ${panel_seccion("Acciones", acciones)}
         ${panel_seccion("Playbook", playbook)}
         ${panel_seccion("Consenso", consenso)}

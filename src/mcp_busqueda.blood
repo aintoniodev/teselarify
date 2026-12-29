@@ -1,0 +1,31 @@
+/// Las herramientas con las que un agente busca y explora lo guardado.
+namespace teselarify
+
+const MCP_BUSCAR_DESCRIPCION: str = "Busca en los informes y en el texto de las fuentes ya guardados, sin gastar cuota. Encuentra los fragmentos donde están cerca todas las palabras, enteras y en cualquier orden; primero, donde están seguidas. Da igual poner tildes o mayúsculas, y los signos no cuentan. Cada resultado lleva el enlace a la página que lo señala y, si es de una fuente, el tramo por el que seguir leyendo con leer_fuente. Va de 20 en 20."
+
+const MCP_BUSCAR: str = r#"{"type":"object","properties":{"texto":{"type":"string","description":"Hasta 24 palabras."},"investigacion":{"type":"integer","description":"Número de la investigación en la que buscar. Si no se indica, en todas."},"tipo":{"type":"string","enum":["informe","fuente"],"description":"Buscar solo en informes o solo en fuentes."},"pagina":{"type":"integer","minimum":1,"default":1}},"required":["texto"],"additionalProperties":false}"#
+
+@derive(std.Json)
+priv struct ArgumentosBuscar { texto: str, investigacion: i64 = 0, tipo: str = "", pagina: i64 = 1 }
+
+/// `base` va delante de cada enlace, para que se pueda abrir desde fuera del panel.
+priv fn mcp_buscar(a: ArgumentosBuscar, base: str) -> ResultadosDeBusqueda needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    if a.investigacion != 0 { let _ = mcp_consultar(a.investigacion)? }
+    let consulta = buscador_preparar(Buscado { texto: a.texto.clone(), investigacion: a.investigacion, tipo: a.tipo.clone(), pagina: a.pagina }) catch { BusquedaNoValida { motivo } => fail ErrorDeUso { motivo } }
+    let r = Almacen.buscar(consulta)?
+    for i in 0..r.resultados.len() { r.resultados[i].enlace = "$base${r.resultados[i].enlace}" }
+    r
+}
+
+const MCP_EXPLORAR_DESCRIPCION: str = "Filtra las fuentes de una investigación por canal y por texto del título, del autor o de la conclusión, que son las partes del informe donde se citan. De 50 en 50. Cuando ya hay informe, no enseña las que parecen ruido, y dice cuántas son y por qué; una fuente citada se enseña siempre. Para buscar en lo que dicen las fuentes, usa buscar."
+
+const MCP_EXPLORAR: str = r#"{"type":"object","properties":{"id":{"type":"integer","description":"Número de la investigación."},"canal":{"type":"string","description":"Solo las de este canal."},"texto":{"type":"string","description":"Palabras, o trozos de palabra, que tienen que estar todas en el título, el autor o la conclusión."},"con_ruido":{"type":"boolean","default":false,"description":"Enseñar también las que parecen ruido, con su motivo."},"pagina":{"type":"integer","minimum":1,"default":1}},"required":["id"],"additionalProperties":false}"#
+
+@derive(std.Json)
+priv struct ArgumentosExplorar { id: i64, canal: str = "", texto: str = "", con_ruido: bool = false, pagina: i64 = 1 }
+
+priv fn mcp_explorar(a: ArgumentosExplorar) -> Exploracion needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let _ = mcp_consultar(a.id)?
+    if !a.canal.is_empty() && !canal_existe(a.canal) { fail ErrorDeUso { motivo: "No existe el canal «${a.canal}»." } }
+    explorador_explorar(a.id, Filtro { canal: a.canal.clone(), texto: a.texto.clone(), con_ruido: a.con_ruido, pagina: a.pagina })?
+}

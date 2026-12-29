@@ -1,0 +1,125 @@
+/// La página del buscador, y cómo se señala en un informe lo encontrado.
+namespace teselarify
+
+/// Lo que hay que señalar en un informe: en qué parte y qué trozo de sus textos.
+pub struct Senalado {
+    /// Como en `informe_partes`.
+    pub parte: str
+    pub trozo: Cita
+}
+
+pub fn senalado_leer(parte: str, trozo: str) -> Option<Senalado> {
+    let .Some(cita) = buscador_leer_trozo(trozo) else { return .None }
+    .Some(Senalado { parte: parte.clone(), trozo: cita })
+}
+
+/// Un texto del informe. `n` es su orden dentro de la parte, desde 0.
+pub fn panel_senalado(s: Option<Senalado>, parte: str, n: u64, texto: str) -> html.Html {
+    if s is .Some(esto) && esto.parte == parte { return panel_tramo(texto, n, .Some(esto.trozo.clone())) }
+    html"$texto"
+}
+
+pub fn servidor_buscar(req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let b = Buscado {
+        texto: servidor_consulta(req, "q"),
+        investigacion: std.num.parse_i64(servidor_consulta(req, "investigacion")) ?? 0,
+        tipo: servidor_consulta(req, "tipo"),
+        pagina: std.num.parse_i64(servidor_consulta(req, "pagina")) ?? 1,
+    }
+    let tema = ""
+    if b.investigacion != 0 {
+        let .Some(i) = Almacen.investigacion(b.investigacion)? else { return .None }
+        tema = i.tema.clone()
+    }
+    if b.texto.is_empty() { return .Some(panel_buscar(b, tema, html.Html.empty())) }
+    let consulta = buscador_preparar(b) catch { BusquedaNoValida { motivo } => return .Some(panel_buscar(b, tema, html"""
+        <p class="fallo">$motivo</p>
+        """)) }
+    .Some(panel_buscar(b, tema, panel_resultados(b, Almacen.buscar(consulta)?)))
+}
+
+/// `tema` es el de la investigación en la que se busca, si es solo una.
+priv fn panel_buscar(b: Buscado, tema: str, resultados: html.Html) -> html.Html {
+    let tipos: Vec<html.Html> = [panel_opcion("", "Informes y fuentes", b.tipo)]
+    for (tipo, nombre) in BUSCABLES { tipos.push(panel_opcion(tipo, "Solo ${std.text.ascii_lower_str(nombre)}", b.tipo)) }
+    let donde = if b.investigacion == 0 { html.Html.empty() } else { html"""
+        <label><input type="checkbox" name="investigacion" value="${b.investigacion}" checked> Solo en «$tema»</label>
+        """ }
+    panel_pagina("Buscar", html"""
+        <form action="/buscar" class="filtros" role="search">
+        <label>Palabras <input type="search" name="q" value="${b.texto}" maxlength="500" required></label>
+        <label>En ${panel_desplegable("tipo", tipos)}</label>
+        $donde
+        <button>Buscar</button>
+        </form>
+        $resultados
+        """)
+}
+
+/// Las plantillas `html` no dejan insertar nada dentro de un `<select>`: se quedaría vacío sin
+/// avisar. Por eso sus etiquetas van aparte. `nombre` tiene que ser un texto fijo del programa.
+fn panel_desplegable(nombre: str, opciones: Vec<html.Html>) -> html.Html {
+    let partes: Vec<html.Html> = [html.Html.raw_trusted("<select name=\"$nombre\">")]
+    for o in opciones { partes.push(o.clone()) }
+    partes.push(html.Html.raw_trusted("</select>"))
+    html.Html.concat(partes)
+}
+
+/// Una opción de un desplegable, elegida si es la `actual`.
+fn panel_opcion(valor: str, nombre: str, actual: str) -> html.Html {
+    if valor == actual { return html"""
+<option value="$valor" selected>$nombre</option>
+""" }
+    html"""
+<option value="$valor">$nombre</option>
+"""
+}
+
+priv fn panel_resultados(b: Buscado, r: ResultadosDeBusqueda) -> html.Html {
+    let partes: Vec<html.Html> = []
+    if r.sin_indexar > 0 {
+        partes.push(html"""
+        <p class="fallo">El buscador todavía se está preparando: faltan ${r.sin_indexar} textos guardados.</p>
+        """)
+    }
+    if r.total == 0 {
+        partes.push(html"""
+        <p class="vacio">Nada contiene todas esas palabras cerca. Se buscan enteras: prueba con menos, o en singular y en plural.</p>
+        """)
+        return html.Html.concat(partes)
+    }
+    let cuantos = if r.hay_mas { "Más de ${r.total} resultados. Se enseñan los que mejor casan: añade palabras para acotar." } else if r.total == 1 { "1 resultado." } else { "${r.total} resultados." }
+    partes.push(html"""
+        <p>$cuantos</p>
+        """)
+    let filas: Vec<html.Html> = []
+    for h in r.resultados {
+        let sitio = if h.tipo == "fuente" { "Fuente ${h.numero}: ${h.titulo} ${panel_minuto(h.inicio_ms)}" } else { h.titulo.clone() }
+        filas.push(html"""
+        <li><a href="${h.enlace}"><strong>$sitio</strong></a> <span class="estado">${h.tema}</span><br><span dir="auto">${h.antes}<mark>${h.fragmento}</mark>${h.despues}</span></li>
+        """)
+    }
+    let consulta = ""
+    std.url.push_query(mut consulta, "q", b.texto)
+    if !b.tipo.is_empty() { consulta.push("&"); std.url.push_query(mut consulta, "tipo", b.tipo) }
+    if b.investigacion != 0 { consulta.push("&investigacion=${b.investigacion}") }
+    partes.push(html"""
+        <ol class="lista">$filas</ol>
+        ${panel_paginas("/buscar?$consulta", r.pagina, r.paginas)}
+        """)
+    html.Html.concat(partes)
+}
+
+/// Enlaces a la página anterior y a la siguiente. `ruta` ya lleva su consulta.
+fn panel_paginas(ruta: str, pagina: u64, paginas: u64) -> html.Html {
+    if paginas <= 1 { return html.Html.empty() }
+    let antes = if pagina > 1 { html"""
+<a href="$ruta&pagina=${pagina - 1}" rel="prev">Anterior</a>
+""" } else { html.Html.empty() }
+    let despues = if pagina < paginas { html"""
+<a href="$ruta&pagina=${pagina + 1}" rel="next">Siguiente</a>
+""" } else { html.Html.empty() }
+    html"""
+        <nav class="paginas" aria-label="Páginas">$antes <span>Página $pagina de $paginas</span> $despues</nav>
+        """
+}
