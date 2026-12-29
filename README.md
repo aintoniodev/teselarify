@@ -100,13 +100,37 @@ Lo redacta el agente y lo comprueba Teselarify. Tiene veredicto, acciones, playb
 - Todo menos las siguientes investigaciones lleva una o más citas: el número de una fuente y un trozo literal de su texto, en su idioma original.
 - Solo se perdonan diferencias de espacios, mayúsculas y tipo de comillas. Una cita puede cruzar varios subtítulos.
 - Se rechaza la que cambia una palabra, parte una palabra o una cifra, tiene menos de 3 palabras o 12 letras, o pasa de 1.000 caracteres.
-- Un consenso cita al menos dos fuentes distintas. Todavía no se comprueba si son independientes.
+- Un consenso necesita al menos dos [orígenes](#menciones-y-orígenes), no solo dos fuentes.
 - Se guarda entero o no se guarda. Si algo falla, el agente recibe todos los errores, con su sección, elemento, cita y motivo.
 - En el panel, cada cita abre la página de su fuente con el trozo señalado.
 - Va en español si no se pide otro idioma al iniciar la investigación (`idioma`).
 - Caben 2.000 citas y 4 MiB.
 
 Que una cita exista prueba de dónde sale la afirmación, no que la fuente tenga razón ni que el agente la haya entendido bien.
+
+### Menciones y orígenes
+
+Diez vídeos que repiten el mismo hilo son diez menciones y un solo origen. Cada elemento de consenso enseña las dos cifras. Las calcula Teselarify comparando entre sí las fuentes que cita ese elemento, y une las que:
+
+- son la misma publicación, aunque su dirección esté escrita de otra forma;
+- llevan en su descripción un enlace a la misma pieza concreta: un vídeo, un hilo, un paper o un artículo. No cuentan portadas, perfiles, listas, tiendas, repositorios ni enlaces acortados;
+- tienen un texto casi idéntico: comparten al menos la mitad de sus grupos de tres palabras seguidas. Eso aguanta una palabra distinta de cada ocho. Dos textos propios sobre lo mismo comparten muchos menos;
+- el agente propone juntar en `origenes_comunes`, con un motivo. El informe enseña que es una propuesta suya. No puede separar lo que ha unido Teselarify.
+
+Si A comparte origen con B y B con C, los tres cuentan como uno. Una fuente que no se cita en ese elemento no hace de puente.
+
+El número es un tope, «hasta 4 orígenes», porque no encontrar relación entre dos fuentes no demuestra que sean independientes. Además dice cuántos no ha podido confirmar. Son los que no se pueden comparar bien, porque:
+
+- su texto es demasiado corto;
+- están en un idioma distinto del más común, o desconocido, y una traducción no se detecta;
+- su canal no dice qué enlaces llevan;
+- no se conoce su autor, o es el mismo que el de otro origen.
+
+Que no haya ninguno sin confirmar solo significa que se han comparado todos y no ha salido nada.
+
+Si queda un solo origen, el informe se rechaza y el agente recibe el motivo: por definición, un consenso tiene varios. Puede añadir otra fuente o llevar la afirmación a la síntesis, diciendo de dónde sale.
+
+No se detecta una copia parcial, una traducción ni un hilo contado con otras palabras y sin enlazarlo. Para eso están las propuestas del agente.
 
 ## Seguridad
 
@@ -146,13 +170,18 @@ Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con
 | `src/desactivados.blood` | Canales desactivados y su motivo |
 | `src/citas.blood` | Busca una cita en el texto de su fuente |
 | `src/informe.blood` | Secciones del informe y cuándo se acepta |
+| `src/origenes.blood` | Une las fuentes que comparten origen y las cuenta |
+| `src/enlaces.blood` | Qué enlaces llevan a la misma pieza |
+| `src/huella.blood` | Reconoce textos casi idénticos |
 | `src/mcp.blood` | Herramientas para agentes |
 | `src/mcp_informe.blood` | Entregar y leer el informe |
 | `src/panel.blood` | Páginas del panel |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
+| `src/panel_origenes.blood` | Menciones y orígenes en el panel |
 | `src/almacen.blood` | Datos guardados, en SQLite |
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
+| `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
 | `pruebas/redes_falsas.py` | Páginas inventadas de TikTok e Instagram |
 | `pruebas/redes_curl_falso.py`, `pruebas/chromium_falso.py` | El curl y el Chromium de las pruebas |

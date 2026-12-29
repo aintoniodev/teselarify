@@ -19,6 +19,7 @@ priv struct YoutubeEntrada {
 priv struct YoutubeVideo {
     id: str
     title: Option<str> = .None
+    description: Option<str> = .None
     channel: Option<str> = .None
     uploader: Option<str> = .None
     timestamp: Option<f64> = .None
@@ -129,6 +130,7 @@ pub fn youtube_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.
             metricas: Metricas { vistas: v.view_count, me_gusta: v.like_count, comentarios: v.comment_count },
             duracion_s: youtube_segundos(v.duration),
             texto,
+            enlaces: match v.description { .Some(suya) => .Some(enlaces_de(suya)), .None => .None },
         },
         parar,
     }

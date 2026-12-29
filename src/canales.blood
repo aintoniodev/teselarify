@@ -101,6 +101,9 @@ pub struct FuenteNueva {
     pub metricas: Metricas
     pub duracion_s: Option<i64>
     pub texto: Texto
+    /// Los enlaces de su descripción o publicación, con `enlaces_de`. Sirven para saber qué fuentes
+    /// parten de la misma pieza. Vacío si el canal no los da; una lista vacía es que no lleva.
+    pub enlaces: Option<Vec<str>> = .None
 }
 
 /// Lo que no se sabe va vacío, no a cero.

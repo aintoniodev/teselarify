@@ -1,0 +1,343 @@
+/// Cuántos orígenes hay detrás de cada consenso (ADR 0003).
+///
+/// En cada elemento se comparan entre sí las fuentes que cita. Se unen las que son la misma
+/// publicación, las que enlazan a la misma pieza, las de texto casi idéntico y las que el agente
+/// dice que comparten origen. Cada grupo que queda es, como mucho, un origen independiente.
+///
+/// No encontrar relación entre dos fuentes no demuestra que no la haya: por eso el recuento es un
+/// tope («hasta 4»), y dice cuántos de esos orígenes ni siquiera se han podido comparar bien.
+namespace teselarify
+
+/// Lo que propone el agente al entregar el informe.
+@derive(std.Json)
+pub struct OrigenComun {
+    pub fuentes: Vec<i64> = []
+    pub motivo: str = ""
+}
+
+/// Lo calcula Teselarify. Si el agente envía uno, se pierde.
+@derive(std.Json)
+pub struct Recuento {
+    /// Fuentes distintas que lo citan.
+    pub menciones: i64
+    /// Grupos en que quedan: el máximo de orígenes independientes.
+    pub origenes: i64
+    /// De esos, los que no se han podido comparar bien con los demás.
+    pub sin_confirmar: i64
+    pub explicacion: str
+    pub grupos: Vec<GrupoDeOrigen>
+}
+
+@derive(std.Json)
+pub struct GrupoDeOrigen {
+    pub fuentes: Vec<i64>
+    /// Por qué se han juntado. Vacío si es una sola fuente.
+    pub uniones: Vec<UnionDeOrigen>
+    /// Por qué no se ha podido comparar bien, o vacío.
+    pub sin_confirmar: str
+}
+
+@derive(std.Json)
+pub struct UnionDeOrigen {
+    pub fuentes: Vec<i64>
+    pub motivo: str
+    /// «teselarify» o «agente».
+    pub propuesta_por: str
+}
+
+/// Lo que se compara de una fuente.
+pub struct Comparable {
+    pub numero: i64
+    pub autor: str
+    pub idioma: str
+    pub enlace: str
+    /// Vacío si su canal no los da; una lista vacía es que no lleva ninguno.
+    pub enlaces: Option<Vec<str>>
+    /// Vacía si se guardó con una versión que no la calculaba.
+    pub huella: Option<Vec<u64>>
+}
+
+const ORIGENES_PROPUESTAS: u64 = 200
+
+/// Cuenta los orígenes de cada consenso y los deja escritos en `i`. Da error si una propuesta no
+/// vale o si un consenso se queda en un solo origen: por definición, ya no lo es.
+pub fn origenes_revisar(id: i64, mut i: Informe) -> Vec<ErrorDeInforme> needs { Almacen } fails { FalloAlmacen } {
+    let errores: Vec<ErrorDeInforme> = []
+    for n in 0..i.consenso.len() { i.consenso[n].recuento = .None }
+    if i.consenso.is_empty() && i.origenes_comunes.is_empty() { return errores }
+    let fuentes = Almacen.comparables(id)?
+    let puesto: std.Map<i64, u64> = std.Map.new()
+    for n in 0..fuentes.len() { puesto.insert(fuentes[n].numero, n) }
+    let propuestas = origenes_propuestas(mut i, puesto, mut errores)
+
+    let citadas: Vec<Vec<u64>> = []
+    let usada: Vec<bool> = Vec.filled(fuentes.len(), false)
+    let desconocidas: Vec<bool> = []
+    for c in i.consenso {
+        let (lista, falta): (Vec<u64>, bool) = ([], false)
+        let vistas: std.Set<i64> = std.Set.new()
+        for cita in c.citas {
+            if !vistas.insert(cita.fuente) { continue }
+            match puesto.get_cloned(cita.fuente) {
+                .Some(p) => { lista.push(p); usada[p] = true }
+                .None => falta = true,
+            }
+        }
+        citadas.push(lista)
+        desconocidas.push(falta)
+    }
+    for p in 0..fuentes.len() {
+        if usada[p] && fuentes[p].huella.is_none() { fuentes[p].huella = .Some(huella_de(Almacen.texto_de_fuente(id, fuentes[p].numero)?)) }
+    }
+    let piezas = origenes_piezas(fuentes)
+    for n in 0..i.consenso.len() {
+        // Con menos de dos fuentes, o con alguna que no existe, ya hay otro error.
+        if citadas[n].len() < 2 || desconocidas[n] { continue }
+        let r = origenes_contar(citadas[n], fuentes, piezas, propuestas)
+        if r.origenes == 1 { errores.push(ErrorDeInforme { seccion: "consenso", elemento: .Some(n.to_i64() + 1), motivo: origenes_uno_solo(r) }) }
+        i.consenso[n].recuento = .Some(r)
+    }
+    errores
+}
+
+/// Varias fuentes que comparten origen, tras juntar las propuestas que se solapan.
+priv struct Propuesta {
+    puestos: Vec<u64>
+    motivos: Vec<str>
+}
+
+priv fn origenes_propuestas(mut i: Informe, puesto: std.Map<i64, u64>, mut errores: Vec<ErrorDeInforme>) -> Vec<Propuesta> {
+    let juntas: Vec<Propuesta> = []
+    if i.origenes_comunes.len() > ORIGENES_PROPUESTAS {
+        errores.push(ErrorDeInforme { seccion: "origenes_comunes", motivo: "Caben $ORIGENES_PROPUESTAS propuestas. Junta en una sola todas las fuentes que comparten origen." })
+        return juntas
+    }
+    for n in 0..i.origenes_comunes.len() {
+        let parte = informe_parte("origenes_comunes", n)
+        let motivo = i.origenes_comunes[n].motivo.trim().clone()
+        if motivo.is_empty() { errores.push(informe_error(parte, "Falta «motivo»: di por qué crees que comparten origen.")) }
+        let numeros: Vec<i64> = []
+        let nueva = Propuesta { puestos: [], motivos: [motivo] }
+        for f in i.origenes_comunes[n].fuentes {
+            if numeros.contains(f) { continue }
+            if puesto.get_cloned(f) is .Some(p) { nueva.puestos.push(p) } else { errores.push(informe_error(parte, "No existe la fuente $f en esta investigación.")) }
+            numeros.push(f)
+            // Con tantas inexistentes, seguir solo alarga la lista de errores.
+            if errores.len() > 1000 { return juntas }
+        }
+        if numeros.len() < 2 { errores.push(informe_error(parte, "Hacen falta al menos dos fuentes distintas.")) }
+        i.origenes_comunes[n].fuentes = numeros
+        let resto: Vec<Propuesta> = []
+        for otra in juntas {
+            let comparten = false
+            for p in otra.puestos { comparten = comparten || nueva.puestos.contains(p) }
+            if !comparten { resto.push(otra.clone()); continue }
+            for p in otra.puestos { if !nueva.puestos.contains(p) { nueva.puestos.push(p) } }
+            for m in otra.motivos { nueva.motivos.push(m.clone()) }
+        }
+        resto.push(nueva)
+        juntas = resto
+    }
+    juntas
+}
+
+/// Las piezas a las que lleva cada fuente. La primera es siempre ella misma.
+priv fn origenes_piezas(fuentes: Vec<Comparable>) -> Vec<Vec<str>> {
+    let propias: std.Set<str> = std.Set.new()
+    for f in fuentes { let _ = propias.insert(enlace_normal(f.enlace)) }
+    let todas: Vec<Vec<str>> = []
+    for f in fuentes {
+        let suyas: Vec<str> = [enlace_normal(f.enlace)]
+        for e in f.enlaces ?? [] {
+            // Una página que no parece un artículo también es concreta si es otra de las fuentes.
+            let normal = enlace_normal(e)
+            if (enlace_pieza(e).is_some() || propias.contains(normal)) && !suyas.contains(normal) { suyas.push(normal) }
+        }
+        todas.push(suyas)
+    }
+    todas
+}
+
+/// Grupos de cosas que se van juntando.
+priv struct Juntas { jefe: Vec<u64> }
+
+priv fn juntas_de(cuantas: u64) -> Juntas {
+    let jefe: Vec<u64> = []
+    for n in 0..cuantas { jefe.push(n) }
+    Juntas { jefe }
+}
+
+priv fn Juntas.grupo(j: Juntas, n: u64) -> u64 {
+    let actual = n
+    while j.jefe[actual] != actual { actual = j.jefe[actual] }
+    actual
+}
+
+/// Junta varias a la vez. Dice si alguna estaba separada. Manda la primera.
+priv fn Juntas.unir(mut j: Juntas, varias: Vec<u64>) -> bool {
+    let nuevo = false
+    for n in 1..varias.len() {
+        let (a, b) = (j.grupo(varias[0]), j.grupo(varias[n]))
+        if a == b { continue }
+        if a < b { j.jefe[b] = a } else { j.jefe[a] = b }
+        nuevo = true
+    }
+    nuevo
+}
+
+priv fn origenes_contar(citadas: Vec<u64>, fuentes: Vec<Comparable>, piezas: Vec<Vec<str>>, propuestas: Vec<Propuesta>) -> Recuento {
+    let cuantas = citadas.len()
+    let juntas = juntas_de(cuantas)
+    let uniones: Vec<(u64, UnionDeOrigen)> = []
+
+    // La misma publicación o la misma pieza.
+    let quienes: std.Map<str, Vec<u64>> = std.Map.new()
+    for n in 0..cuantas {
+        for pieza in piezas[citadas[n]] {
+            let lista = quienes.get_cloned(pieza) ?? []
+            lista.push(n)
+            quienes.insert(pieza.clone(), lista)
+        }
+    }
+    for pieza in quienes.keys_view() {
+        let lista = quienes.get_cloned(pieza) ?? []
+        if lista.len() < 2 || !juntas.unir(lista) { continue }
+        let propias = true
+        for n in lista { propias = propias && piezas[citadas[n]][0] == pieza }
+        let motivo = if propias { "Son la misma publicación: $pieza" } else { "Llevan a la misma pieza: $pieza" }
+        uniones.push((lista[0], origenes_union(lista, citadas, fuentes, motivo, "teselarify")))
+    }
+
+    // El texto casi idéntico.
+    let copias = juntas_de(cuantas)
+    for a in 0..cuantas {
+        for b in a + 1..cuantas {
+            if fuentes[citadas[a]].huella is .Some(una) && fuentes[citadas[b]].huella is .Some(otra) {
+                if huella_casi_igual(una, otra) { let _ = copias.unir([a, b]) }
+            }
+        }
+    }
+    let por_copia: Vec<Vec<u64>> = Vec.filled(cuantas, [])
+    for n in 0..cuantas { por_copia[copias.grupo(n)].push(n) }
+    for lista in por_copia {
+        if lista.len() < 2 || !juntas.unir(lista) { continue }
+        uniones.push((lista[0], origenes_union(lista, citadas, fuentes, "Su texto es casi idéntico.", "teselarify")))
+    }
+
+    // Lo que propone el agente se enseña siempre, aunque ya estuvieran unidas.
+    for p in propuestas {
+        let lista: Vec<u64> = []
+        for n in 0..cuantas { if p.puestos.contains(citadas[n]) { lista.push(n) } }
+        if lista.len() < 2 { continue }
+        let _ = juntas.unir(lista)
+        uniones.push((lista[0], origenes_union(lista, citadas, fuentes, std.text.join(p.motivos, " "), "agente")))
+    }
+
+    let miembros: Vec<Vec<u64>> = Vec.filled(cuantas, [])
+    for n in 0..cuantas { miembros[juntas.grupo(n)].push(n) }
+    let grupos: Vec<GrupoDeOrigen> = []
+    let sitios: Vec<Vec<u64>> = []
+    for jefe in 0..cuantas {
+        if miembros[jefe].is_empty() { continue }
+        let g = GrupoDeOrigen { fuentes: [], uniones: [], sin_confirmar: "" }
+        let sitio: Vec<u64> = []
+        for n in miembros[jefe] {
+            sitio.push(citadas[n])
+            g.fuentes.push(fuentes[citadas[n]].numero)
+        }
+        for (n, u) in uniones { if juntas.grupo(n) == jefe { g.uniones.push(u.clone()) } }
+        grupos.push(g)
+        sitios.push(sitio)
+    }
+    let sin_confirmar = origenes_confirmar(mut grupos, sitios, fuentes)
+    let origenes = grupos.len().to_i64()
+    Recuento { menciones: cuantas.to_i64(), origenes, sin_confirmar, explicacion: origenes_explicar(origenes, sin_confirmar), grupos }
+}
+
+priv fn origenes_union(lista: Vec<u64>, citadas: Vec<u64>, fuentes: Vec<Comparable>, motivo: str, por: str) -> UnionDeOrigen {
+    let numeros: Vec<i64> = []
+    for n in lista { numeros.push(fuentes[citadas[n]].numero) }
+    UnionDeOrigen { fuentes: numeros, motivo: motivo.clone(), propuesta_por: por.clone() }
+}
+
+/// Marca los grupos que no se han podido comparar bien con los demás y dice cuántos son. Uno se da
+/// por comparado si alguna de sus fuentes tiene texto suficiente, en el idioma más común, y
+/// enlaces conocidos, y ninguna es de un autor que ya esté en otro grupo.
+priv fn origenes_confirmar(mut grupos: Vec<GrupoDeOrigen>, sitios: Vec<Vec<u64>>, fuentes: Vec<Comparable>) -> i64 {
+    let idiomas: std.Map<str, i64> = std.Map.new()
+    let comun = ""
+    let veces: i64 = 0
+    for sitio in sitios {
+        let suyos: std.Set<str> = std.Set.new()
+        for p in sitio {
+            let idioma = origenes_idioma(fuentes[p])
+            if idioma.is_empty() || !suyos.insert(idioma.clone()) { continue }
+            let suma = (idiomas.get_cloned(idioma) ?? 0) + 1
+            idiomas.insert(idioma.clone(), suma)
+            if suma > veces { comun = idioma; veces = suma }
+        }
+    }
+    let autores: std.Set<str> = std.Set.new()
+    let cuantos: i64 = 0
+    for g in 0..grupos.len() {
+        let motivo = ""
+        let comparada = false
+        let repetido = false
+        for p in sitios[g] {
+            let f = fuentes[p]
+            let falta = origenes_falta(f, comun)
+            if falta.is_empty() { comparada = true } else if motivo.is_empty() { motivo = falta }
+            repetido = repetido || autores.contains(origenes_autor(f))
+        }
+        if comparada { motivo = if repetido { "es del mismo autor que otro de estos orígenes" } else { "" } }
+        for p in sitios[g] { let _ = autores.insert(origenes_autor(fuentes[p])) }
+        if !motivo.is_empty() { cuantos += 1 }
+        grupos[g].sin_confirmar = motivo
+    }
+    cuantos
+}
+
+/// Lo que impide comparar bien una fuente con las demás, o nada.
+priv fn origenes_falta(f: Comparable, comun: str) -> str {
+    if !huella_basta(f.huella ?? []) { return "su texto es demasiado corto para compararlo" }
+    let idioma = origenes_idioma(f)
+    if idioma.is_empty() { return "no se sabe en qué idioma está, y una traducción no se detecta" }
+    if idioma != comun { return "está en otro idioma, y una traducción no se detecta" }
+    if f.enlaces.is_none() { return "no se conocen los enlaces que lleva" }
+    if origenes_autor(f).is_empty() { return "no se sabe quién es su autor" }
+    ""
+}
+
+priv fn origenes_autor(f: Comparable) -> str { std.text.ascii_lower_str(f.autor.trim()) }
+
+/// `en-US` y `en` son el mismo. Algunos canales ponen «sin indicar».
+priv fn origenes_idioma(f: Comparable) -> str {
+    if youtube_idioma_valido(f.idioma) { youtube_idioma_base(f.idioma) } else { "" }
+}
+
+priv fn origenes_explicar(origenes: i64, sin_confirmar: i64) -> str {
+    let tope = if origenes == 1 { "Un solo origen" } else { "Hasta $origenes orígenes independientes" }
+    if origenes == 1 { return "$tope." }
+    if sin_confirmar == 0 { return "$tope: no se ha encontrado relación entre ellos, aunque eso no demuestra que no la haya." }
+    let verbo = if sin_confirmar == 1 { "lo sea" } else { "lo sean" }
+    "$tope; no se ha podido confirmar que $sin_confirmar $verbo."
+}
+
+priv fn origenes_uno_solo(r: Recuento) -> str {
+    let texto = "Sus ${r.menciones} fuentes comparten un solo origen, y un consenso necesita varios."
+    let uniones = r.grupos[0].uniones.clone()
+    for n in 0..std.num.min(uniones.len(), 5) {
+        let quien = if uniones[n].propuesta_por == "agente" { "lo propones tú" } else { "lo ha comprobado Teselarify" }
+        texto.push(" Fuentes ${origenes_numeros(uniones[n].fuentes)}: ${uniones[n].motivo} ($quien).")
+    }
+    texto.push(" Añade una fuente de otro origen o llévalo a la síntesis, diciendo que todo sale del mismo sitio.")
+    texto
+}
+
+/// Las primeras, para que mil fuentes no llenen la pantalla.
+pub fn origenes_numeros(fuentes: Vec<i64>) -> str {
+    let lista: Vec<str> = []
+    for n in 0..std.num.min(fuentes.len(), 20) { lista.push("${fuentes[n]}") }
+    let resto = if fuentes.len() > 20 { " y ${fuentes.len() - 20} más" } else { "" }
+    "${std.text.join(lista, ", ")}$resto"
+}

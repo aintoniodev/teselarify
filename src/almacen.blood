@@ -105,7 +105,7 @@ pub struct FalloAlmacen {
 
 /// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
 /// una entrada que ya se ha usado no se cambia.
-const MIGRACIONES: [str; 3] = [
+const MIGRACIONES: [str; 4] = [
     r#"CREATE TABLE investigaciones (
         id INTEGER PRIMARY KEY,
         tema TEXT NOT NULL,
@@ -159,6 +159,9 @@ const MIGRACIONES: [str; 3] = [
         creado_en TEXT NOT NULL,
         contenido TEXT NOT NULL
     )"#,
+    // Vacíos en lo guardado antes: no se sabe qué enlaces llevaba, y la huella se calcula al usarla.
+    r#"ALTER TABLE fuentes ADD COLUMN enlaces TEXT;
+    ALTER TABLE fuentes ADD COLUMN huella BLOB"#,
 ]
 
 /// Con uno de estos estados ya no cambia.
@@ -174,6 +177,8 @@ pub shareable service Almacen {
     fn fuentes(id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes fails { FalloAlmacen };
     /// El texto de una fuente. Sin tramos si no tiene.
     fn texto_de_fuente(id: i64, numero: i64) -> Vec<Tramo> fails { FalloAlmacen };
+    /// Lo que se compara de cada fuente para saber cuáles comparten origen, por número.
+    fn comparables(id: i64) -> Vec<Comparable> fails { FalloAlmacen };
     /// Dice si se ha cancelado ahora: no se puede si ya había terminado.
     fn cancelar(id: i64) -> bool fails { FalloAlmacen };
     /// Guarda el informe y completa la investigación, las dos cosas o ninguna. Da `false` si no
@@ -229,6 +234,10 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
 
     fn texto_de_fuente(id: i64, numero: i64) -> Vec<Tramo> fails { FalloAlmacen } {
         try { base.with { mut db => almacen_texto_de_fuente(mut db, id, numero)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn comparables(id: i64) -> Vec<Comparable> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_comparables(mut db, id)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn cancelar(id: i64) -> bool fails { FalloAlmacen } {
@@ -469,6 +478,28 @@ priv fn almacen_texto_de_fuente(mut db: bsqlite.Database, id: i64, numero: i64) 
     std.json.decode<Vec<Tramo>>(almacen_texto(filas, 0, 0)) ?? []
 }
 
+priv fn almacen_comparables(mut db: bsqlite.Database, id: i64) -> Vec<Comparable> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT numero, autor, idioma_texto, enlace, enlaces, huella FROM fuentes WHERE investigacion = ? ORDER BY numero", [.Int(id)])?
+    let lista: Vec<Comparable> = []
+    for i in 0..filas.len() {
+        let c = Comparable {
+            numero: almacen_entero(filas, i, 0),
+            autor: almacen_texto(filas, i, 1),
+            idioma: almacen_texto(filas, i, 2),
+            enlace: almacen_texto(filas, i, 3),
+            enlaces: .None,
+            huella: .None,
+        }
+        let enlaces = almacen_texto(filas, i, 4)
+        if !enlaces.is_empty() { c.enlaces = .Some(std.json.decode<Vec<str>>(enlaces) ?? []) }
+        if filas.cell(i, 5) is .Some(celda) {
+            if celda.as_blob() is .Some(bytes) { c.huella = .Some(huella_de_bytes(bytes)) }
+        }
+        lista.push(c)
+    }
+    lista
+}
+
 priv fn almacen_cancelar(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     db.exec_params("UPDATE investigaciones SET estado = 'cancelada' WHERE id = ? AND estado NOT IN $ESTADOS_FINALES", [.Int(id)])? > 0
 }
@@ -572,16 +603,19 @@ priv fn almacen_guardar_fuente(mut db: bsqlite.Database, id: i64, canal: str, c:
         .Hay { tipo, idioma, tramos } => (tipo.clone(), idioma.clone(), "", std.json.encode(tramos)),
         .Falta(motivo) => ("", "", motivo.clone(), "[]"),
     }
+    let huella = huella_a_bytes(match f.texto { .Hay { tramos, .. } => huella_de(tramos), .Falta(_) => [] })
     db.transaction_immediate { mut t =>
         let ultima = t.query_params("SELECT MAX(numero) FROM fuentes WHERE investigacion = ?", [.Int(id)])?
         let _ = t.exec_params(
-            "INSERT INTO fuentes (investigacion, numero, canal, titulo, autor, enlace, publicada_en, metricas, duracion_s, tipo_texto, idioma_texto, sin_texto, tramos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO fuentes (investigacion, numero, canal, titulo, autor, enlace, publicada_en, metricas, duracion_s, tipo_texto, idioma_texto, sin_texto, tramos, enlaces, huella) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 .Int(id), .Int(almacen_entero(ultima, 0, 0) + 1), .text(canal), .text(f.titulo), .text(f.autor), .text(c.enlace),
                 match f.publicada_en { .Some(fecha) => .text(fecha), .None => .Null },
                 .text(std.json.encode(f.metricas)),
                 match f.duracion_s { .Some(s) => .Int(s), .None => .Null },
                 .text(tipo), .text(idioma), .text(falta), .text(tramos),
+                match f.enlaces { .Some(lista) => .text(std.json.encode(lista)), .None => .Null },
+                .blob(huella.view_of()),
             ],
         )?
         let _ = t.exec_params("UPDATE candidatas SET estado = 'recogida', datos = '' WHERE investigacion = ? AND canal = ? AND clave = ?", [.Int(id), .text(canal), .text(c.clave)])?
