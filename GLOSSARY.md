@@ -8,6 +8,10 @@ Investigación de un tema a partir de fuentes recientes, con cada afirmación en
 Una ejecución completa sobre un tema, desde el plan hasta el informe.
 _Avoid_: Run, job, enjambre
 
+**Estudio**:
+La lectura de una sola fuente, dada por su dirección, para sacar sus notas y su guía. No lleva informe.
+_Avoid_: Investigación de una fuente
+
 **Canal**:
 Un lugar del que salen fuentes: X, YouTube, Reddit, TikTok, Instagram o papers.
 _Avoid_: Plataforma, proveedor

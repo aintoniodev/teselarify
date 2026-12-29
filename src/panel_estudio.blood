@@ -47,7 +47,7 @@ pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, p
         """)
         if !falta.is_empty() {
             partes.push(html"""
-        <p class="fallo">$falta</p>
+        <p><strong>Qué falta:</strong> $falta</p>
         """)
         }
         partes.push(html"""

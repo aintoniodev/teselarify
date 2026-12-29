@@ -2,7 +2,7 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. También puede [estudiar una sola dirección](#estudiar-una-sola-dirección), sin investigar un tema. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
 Es una herramienta local para una sola persona. Para TikTok e Instagram usa vías no oficiales, que incumplen las condiciones de esas redes. [Qué se puede leer de cada una](docs/redes.md).
 
@@ -69,6 +69,7 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
 | `obtener_guia` | Guía de lecciones de una fuente, o el encargo de escribirla con el texto por partes |
 | `entregar_guia` | Comprueba la guía y la guarda si todo está en la fuente; si no, da todos los errores |
+| `estudiar_url` | Lee una sola dirección y da el encargo de escribir su guía, o la guía si ya está |
 | `listar_guias_pedidas` | Guías pedidas desde el panel que faltan por escribir |
 | `listar_investigaciones` | Todas las guardadas |
 | `comprobar_programas` | Qué programas externos hay |
@@ -193,6 +194,26 @@ La escribe el agente y la comprueba Teselarify, con las mismas reglas de citas q
 
 Una guía guardada se devuelve sin escribir otra. Si pides rehacerla, la anterior se conserva hasta que haya una nueva válida.
 
+## Estudiar una sola dirección
+
+Para aprender de un vídeo, un paper o una publicación sin investigar un tema:
+
+- **Desde el panel**: pega la dirección en el inicio. Teselarify la lee y deja pedida su guía, que escribe tu agente.
+- **Al agente**: «estudia esta dirección con Teselarify: …». Usa `estudiar_url` y escribe la guía en la misma conversación.
+
+| Se admite | Qué se lee |
+|---|---|
+| Vídeos de YouTube, también `youtu.be`, Shorts y directos terminados | Subtítulos y, con clave de Gemini, notas de lo que sale en pantalla |
+| Papers de arXiv, por su resumen (`abs`), PDF o versión HTML | El resumen, no el texto completo, de la última versión |
+| Vídeos de TikTok | Descripción y transcripción, si TikTok la da |
+| Publicaciones y reels de Instagram | Solo la descripción |
+
+- X, Reddit, los enlaces cortos y cualquier otra web se rechazan con el motivo, sin hacer ninguna petición. Teselarify saca de la dirección el identificador de la publicación y construye otra: nunca descarga la que recibe.
+- Una dirección ya estudiada devuelve lo guardado, aunque esté escrita de otra forma. «Estudiar de nuevo», o `rehacer` en `estudiar_url`, la lee otra vez en un estudio nuevo y conserva el anterior.
+- Da igual cuándo se publicó. Gemini ve el vídeo si dura hasta 3 horas; con `ver_video: false` no se le envía nada.
+- Si falta la transcripción, el estudio dice qué hay y qué puede contar la guía con eso. Sin ningún texto no hay guía, aunque haya notas: la guía solo cita el texto.
+- Un estudio sale en la lista de investigaciones, marcado como «Estudio de una fuente». No lleva informe: termina «completa» cuando se ha leído la fuente.
+
 ## Seguridad
 
 Teselarify no pide contraseña: cualquier programa de tu ordenador puede usarlo. Desde fuera no se puede:
@@ -226,6 +247,7 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/acceso.blood` | Qué peticiones se aceptan |
 | `src/peticion.blood` | Qué se puede pedir en una investigación |
 | `src/recogida.blood` | Recoge, continúa, cancela y decide cuándo parar |
+| `src/estudio.blood` | Estudiar una sola dirección: cuáles se admiten y qué les falta |
 | `src/canales.blood` | Lista de canales y cómo añadir uno |
 | `src/youtube.blood` | El canal de YouTube |
 | `src/papers.blood` | El canal de papers: OpenAlex y arXiv |
@@ -249,15 +271,18 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/informe_visual.blood` | Los hallazgos visuales y su minuto |
 | `src/mcp_videos.blood` | Leer las notas de un vídeo |
 | `src/mcp_guia.blood` | Pedir y entregar guías |
+| `src/mcp_estudio.blood` | Estudiar una dirección desde un agente |
 | `src/panel.blood` | Páginas del panel |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
 | `src/panel_videos.blood` | Vídeos vistos, sus notas y los hallazgos visuales |
 | `src/panel_origenes.blood` | Menciones y orígenes en el panel |
 | `src/panel_guia.blood` | La guía en el panel |
 | `src/servidor_guia.blood` | Rutas de la guía, y dónde se iniciará un agente (#12) |
+| `src/panel_estudio.blood`, `src/servidor_estudio.blood` | El campo para pegar una dirección y la página de su estudio |
 | `src/almacen.blood` | Datos guardados, en SQLite |
 | `src/almacen_videos.blood` | Vídeos elegidos, notas y uso de Gemini |
 | `src/almacen_guia.blood` | Guías guardadas y pedidas |
+| `src/almacen_estudio.blood` | Encuentra el estudio de una dirección o crea otro |
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
 | `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
