@@ -31,7 +31,7 @@ pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, p
     // También mientras se espera la guía: aparece sola en cuanto el agente la entrega.
     let marca = if en_marcha || (pedida && !fuentes.is_empty()) { "si" } else { "no" }
     let partes: Vec<html.Html> = [html"""
-        <p data-en-marcha="$marca"><strong>$estado</strong> · Estudio de una fuente · <a href="${i.estudio}" rel="noreferrer">${i.estudio}</a> · <time datetime="${i.creada_en}">${i.creada_en}</time></p>
+        <p class="progreso" data-en-marcha="$marca"><strong role="status" class="chip" data-estado="${i.estado}">$estado</strong> <span class="estado">Estudio de una fuente</span> <a href="${i.estudio}" rel="noreferrer">${i.estudio}</a> ${panel_fecha(i.creada_en)}</p>
         """]
     if !i.motivo.is_empty() {
         partes.push(html"""

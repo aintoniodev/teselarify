@@ -1,0 +1,100 @@
+/// Lo que se lee de una vez para el inicio, la lista y el resumen de un informe.
+///
+/// Todas las pantallas cuentan desde aquí, así que sus cifras no pueden contradecirse.
+namespace teselarify
+
+pub struct Panorama {
+    /// De la más reciente a la más antigua. Van también los planes y los estudios.
+    pub filas: Vec<FilaDePanorama>
+    pub canales: Vec<FuentesDeCanal>
+    /// Cuándo se ha leído, en segundos desde 1970.
+    pub ahora: i64
+}
+
+pub struct FilaDePanorama {
+    pub id: i64
+    pub tema: str
+    pub estado: str
+    /// La dirección que se estudia. Vacía si es una investigación.
+    pub estudio: str
+    pub creada_en: str
+    /// Vacía si es un plan que no se ha iniciado.
+    pub iniciada_en: str
+    pub max_fuentes: i64
+    pub fuentes: i64
+    pub vistos: i64
+    pub guias: i64
+    pub con_informe: bool
+}
+
+/// Cuántas fuentes de un canal hay en una investigación.
+pub struct FuentesDeCanal {
+    pub investigacion: i64
+    pub canal: str
+    pub fuentes: i64
+}
+
+/// Lo que costó una investigación, según lo guardado.
+pub struct GastoDeInvestigacion {
+    pub iniciada_en: str
+    /// Peticiones a Gemini, también las rechazadas.
+    pub peticiones: i64
+    pub segundos: i64
+    pub tokens: i64
+    /// De cuántas peticiones se conocen los tokens.
+    pub con_tokens: i64
+}
+
+fn almacen_panorama(mut db: bsqlite.Database, ahora: i64) -> Panorama needs { std.sys.Fs } fails { bsqlite.Error } {
+    let canales: Vec<FuentesDeCanal> = []
+    let fuentes: std.Map<i64, i64> = std.Map.new()
+    let de_canales = db.query("SELECT investigacion, canal, COUNT(*) FROM candidatas WHERE estado = 'recogida' GROUP BY investigacion, canal")?
+    for n in 0..de_canales.len() {
+        let c = FuentesDeCanal { investigacion: almacen_entero(de_canales, n, 0), canal: almacen_texto(de_canales, n, 1), fuentes: almacen_entero(de_canales, n, 2) }
+        fuentes.insert(c.investigacion, (fuentes.get_cloned(c.investigacion) ?? 0) + c.fuentes)
+        canales.push(c)
+    }
+    let vistos = almacen_cuentas(mut db, "SELECT investigacion, COUNT(*) FROM videos WHERE estado = 'visto' GROUP BY investigacion")?
+    let guias = almacen_cuentas(mut db, "SELECT investigacion, COUNT(*) FROM guias GROUP BY investigacion")?
+    let informes = almacen_cuentas(mut db, "SELECT investigacion, 1 FROM informes")?
+    let filas: Vec<FilaDePanorama> = []
+    let leidas = db.query("SELECT id, tema, estado, creada_en, iniciada_en, peticion FROM investigaciones ORDER BY id DESC")?
+    for n in 0..leidas.len() {
+        let id = almacen_entero(leidas, n, 0)
+        let peticion = almacen_peticion(almacen_texto(leidas, n, 5))
+        filas.push(FilaDePanorama {
+            id,
+            tema: almacen_texto(leidas, n, 1),
+            estado: almacen_texto(leidas, n, 2),
+            estudio: peticion.estudio.clone(),
+            creada_en: almacen_texto(leidas, n, 3),
+            iniciada_en: almacen_texto(leidas, n, 4),
+            max_fuentes: peticion.max_fuentes,
+            fuentes: fuentes.get_cloned(id) ?? 0,
+            vistos: vistos.get_cloned(id) ?? 0,
+            guias: guias.get_cloned(id) ?? 0,
+            con_informe: informes.contains(id),
+        })
+    }
+    Panorama { filas, canales, ahora }
+}
+
+/// Un número por investigación.
+priv fn almacen_cuentas(mut db: bsqlite.Database, consulta: str) -> std.Map<i64, i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query(consulta)?
+    let cuentas: std.Map<i64, i64> = std.Map.new()
+    for n in 0..filas.len() { cuentas.insert(almacen_entero(filas, n, 0), almacen_entero(filas, n, 1)) }
+    cuentas
+}
+
+fn almacen_gasto(mut db: bsqlite.Database, id: i64) -> GastoDeInvestigacion needs { std.sys.Fs } fails { bsqlite.Error } {
+    let inicio = db.query_params("SELECT iniciada_en FROM investigaciones WHERE id = ?", [.Int(id)])?
+    let uso = db.query_params("SELECT COUNT(*), SUM(segundos), SUM(tokens_total), COUNT(tokens_total) FROM uso_de_gemini WHERE investigacion = ?", [.Int(id)])?
+    GastoDeInvestigacion {
+        iniciada_en: almacen_texto(inicio, 0, 0),
+        peticiones: almacen_entero(uso, 0, 0),
+        segundos: almacen_entero(uso, 0, 1),
+        tokens: almacen_entero(uso, 0, 2),
+        con_tokens: almacen_entero(uso, 0, 3),
+    }
+}

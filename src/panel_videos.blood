@@ -11,9 +11,9 @@ fn panel_videos(id: i64, v: VideosDeInvestigacion) -> html.Html {
         <li>${e.fuente}. <a href="/investigaciones/$id/fuentes/${e.fuente}#notas"><strong>${e.titulo}</strong></a> $resultado<br><span class="estado">${e.motivo} ${e.detalle}</span></li>
         """)
     }
-    let hasta = match v.espera_hasta { .Some(h) => html"<p>Seguirá después de <time datetime=\"$h\">$h</time>.</p>", .None => html.Html.empty() }
+    let hasta = match v.espera_hasta { .Some(h) => html"<p>Seguirá después de ${panel_fecha(h)}.</p>", .None => html.Html.empty() }
     html"""
-        <h2>Vídeos vistos</h2>
+        <h2 id="videos">Vídeos vistos</h2>
         <p>${v.aviso}</p>
         $hasta
         <ul class="lista">$filas</ul>
@@ -42,8 +42,10 @@ fn panel_notas(f: Fuente, n: NotasDeVideo, cita: Option<Cita>) -> html.Html {
 fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
     if lista.is_empty() {
         return html"""
+        <section id="visuales">
         <h2>Hallazgos visuales</h2>
         <p class="vacio">No se vio ningún vídeo o no mostró nada que destacar.</p>
+        </section>
         """
     }
     let partes: Vec<html.Html> = []
@@ -64,8 +66,10 @@ fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: 
         """)
     }
     html"""
+        <section id="visuales">
         <h2>Hallazgos visuales</h2>
         <p class="estado">Citan las notas de Gemini, que son su interpretación de lo que aparece en pantalla.</p>
         $partes
+        </section>
         """
 }

@@ -221,6 +221,9 @@ pub shareable service Almacen {
     /// que haya uno en marcha. Con `pedir_guia` deja pedida su guía, si no la tiene.
     fn estudiar(peticion: Peticion, rehacer: bool, pedir_guia: bool) -> EstudioPedido fails { FalloAlmacen };
     fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen };
+    /// Lo que hace falta para contar y listar todo lo guardado.
+    fn panorama() -> Panorama fails { FalloAlmacen };
+    fn gasto(id: i64) -> GastoDeInvestigacion fails { FalloAlmacen };
     /// Hasta `cuantas` fuentes, por número, a partir de `desde`.
     fn fuentes(id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes fails { FalloAlmacen };
     /// El texto de una fuente. Sin tramos si no tiene.
@@ -366,6 +369,15 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
 
     fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen } {
         try { base.with { mut db => almacen_investigacion(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn panorama() -> Panorama fails { FalloAlmacen } {
+        let ahora = std.sys.Clock.wall().ns / 1_000_000_000
+        try { base.with { mut db => almacen_panorama(mut db, ahora)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn gasto(id: i64) -> GastoDeInvestigacion fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_gasto(mut db, id)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn fuentes(id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes fails { FalloAlmacen } {

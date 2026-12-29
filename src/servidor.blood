@@ -24,6 +24,8 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/", RUTA_INICIO, .Worker {})?
         b.add_with_plan(.Get, "/estilo.css", RUTA_ESTILO, .Worker {})?
+        b.add_with_plan(.Get, "/tema.js", RUTA_TEMA, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones", RUTA_LISTA, .Worker {})?
         b.add_with_plan(.Get, "/panel.js", RUTA_GUION, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}", RUTA_INVESTIGACION, .Worker {})?
         b.add_with_plan(.Post, "/estudios", RUTA_ESTUDIAR, .Worker {})?
@@ -58,6 +60,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
 
     /// Solo llega aquí lo que no tiene ruta.
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if acceso_es_visita(req) { return .Reply(servidor_pagina(.Ok(.None))) }
         .Reply(http.unmatched_response(req) ?? http.Response.status(404))
     }
 }
@@ -66,11 +69,13 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
 pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, Imprenta, std.tasks.Tasks } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         .Reply(match meta.route_id {
-            RUTA_INICIO => servidor_inicio(),
+            RUTA_INICIO => servidor_pagina(try servidor_inicio(req)),
+            RUTA_LISTA => servidor_pagina(try servidor_lista(req)),
+            RUTA_TEMA => http.Response.text(200, PANEL_TEMA.clone()).with_content_type("text/javascript; charset=utf-8"),
             RUTA_ESTILO => http.Response.text(200, PANEL_ESTILO.clone()).with_content_type("text/css; charset=utf-8"),
             RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
             RUTA_INVESTIGACION => servidor_investigacion_o_plan(servidor_numero(req, 0), servidor_senalado(req)),
-            RUTA_PLAN_NUEVO => servidor_plan_nuevo(),
+            RUTA_PLAN_NUEVO => servidor_plan_nuevo(req),
             RUTA_CREAR_PLAN => servidor_guardar_plan(.None, req.body_bytes()),
             RUTA_PLAN => servidor_plan(servidor_numero(req, 0)),
             RUTA_CAMBIAR_PLAN => servidor_guardar_plan(.Some(servidor_numero(req, 0)), req.body_bytes()),
@@ -92,13 +97,6 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, Impre
     }
 }
 
-priv fn servidor_inicio() -> http.Response needs { Almacen } {
-    match try Almacen.investigaciones() {
-        .Ok(lista) => http.Response.html(200, panel_inicio(lista)),
-        .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
-    }
-}
-
 /// Un número de la dirección. Lo que no lo sea da 0, que no existe.
 priv fn servidor_numero(req: http.Request, posicion: u64) -> i64 {
     std.num.parse_i64(req.param(posicion) ?? "") ?? 0
@@ -117,7 +115,10 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
     if !i.estudio.is_empty() { return .Some(servidor_estudio(i)?) }
     let informe = match Almacen.informe(id)? {
-        .Some(g) => html.Html.concat([panel_exportar(id), panel_informe(i, g, Almacen.fuentes(id, 1, 1000)?.fuentes, senalado)]),
+        .Some(g) => {
+            let fuentes = Almacen.fuentes(id, 1, 1000)?.fuentes
+            html.Html.concat([panel_informe(i, g, fuentes, senalado), panel_exportar(id)])
+        }
         .None => html.Html.empty(),
     }
     .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe))

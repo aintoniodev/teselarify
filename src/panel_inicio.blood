@@ -1,0 +1,228 @@
+/// El inicio y la lista de todo lo guardado.
+namespace teselarify
+
+const RUTA_LISTA: u32 = 171
+const RUTA_TEMA: u32 = 172
+const LISTA_POR_PAGINA: u64 = 50
+
+pub fn servidor_inicio(req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    .Some(panel_inicio(inicio_leer()?, req.header("Host") ?? ""))
+}
+
+/// `anfitrion` es dónde escucha Teselarify.
+pub fn panel_inicio(i: Inicio, anfitrion: str) -> html.Html {
+    let contenido = if i.recientes.is_empty() {
+        html"""
+        <section class="tarjeta">
+        <h2>Todavía no hay investigaciones</h2>
+        <p>Escribe un tema arriba y revisa el plan. Teselarify recoge las fuentes, tu agente redacta el informe y aquí verás cómo va.</p>
+        <p>También puedes pedirlo desde tu agente. Se conecta una sola vez:</p>
+        <p><code>claude mcp add --transport http teselarify http://$anfitrion/mcp</code></p>
+        <p class="estado">Antes de empezar, mira en <a href="/programas">Programas</a> que no falte ninguno.</p>
+        </section>
+        """
+    } else {
+        html"""
+        <div class="dos">
+        ${panel_recientes(i)}
+        ${panel_sugerencias(i.sugerencias)}
+        </div>
+        ${panel_totales(i.totales)}
+        <div class="dos">
+        ${panel_volumen(i.volumen)}
+        ${panel_cobertura(i.cobertura, i.totales.fuentes)}
+        </div>
+        """
+    }
+    panel_pagina_de("/", "¿Qué quieres investigar?", html"""
+        ${panel_empezar()}
+        $contenido
+        """)
+}
+
+priv fn panel_empezar() -> html.Html {
+    html"""
+        <section class="empezar" aria-label="Empezar">
+        <form action="/planes/nuevo" class="tema-nuevo">
+        <label for="tema">Tema de la investigación</label>
+        <input id="tema" name="tema" required maxlength="500" autocomplete="off" placeholder="Baterías de sodio para guardar energía en casa" aria-describedby="que-pasa">
+        <button class="principal">Preparar el plan</button>
+        <p id="que-pasa" class="estado">No se inicia nada todavía: antes eliges canales y fuentes, y ves cuánto tardará.</p>
+        </form>
+        <div class="otras">
+        ${panel_estudio_campo("")}
+        <form class="estudiar" action="/buscar" role="search">
+        <label for="q">Buscar en lo guardado</label>
+        <input id="q" type="search" name="q" required maxlength="500" aria-describedby="donde-busca">
+        <button>Buscar</button>
+        <p id="donde-busca" class="estado">Mira en informes, guías, transcripciones y notas de vídeo.</p>
+        </form>
+        </div>
+        </section>
+        """
+}
+
+priv fn panel_recientes(i: Inicio) -> html.Html {
+    let marca = "no"
+    for f in i.recientes { if panel_en_marcha(f.estado) { marca = "si" } }
+    html"""
+        <section class="tarjeta" data-en-marcha="$marca">
+        <h2>Lo último</h2>
+        ${panel_filas(i.recientes)}
+        <p><a href="/investigaciones">Ver todo lo guardado (${i.guardadas})</a></p>
+        </section>
+        """
+}
+
+/// Se está recogiendo o viendo: su página y el inicio se ponen al día solos.
+fn panel_en_marcha(estado: str) -> bool { estado == "en cola" || estado == "recogiendo" || estado == "viendo vídeos" }
+
+priv fn panel_filas(lista: Vec<FilaDePanorama>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for f in lista {
+        let cuantas = if !f.estudio.is_empty() { "Estudio de una fuente" }
+            else if f.iniciada_en.is_empty() { "Plan de ${f.max_fuentes} fuentes" }
+            else { "${f.fuentes} de ${f.max_fuentes} fuentes" }
+        filas.push(html"""
+        <li data-clave="${f.id}"><a href="/investigaciones/${f.id}"><strong>${f.tema}</strong></a><br>${panel_chip(f.estado)} <span class="estado">$cuantas · ${panel_fecha(f.creada_en)}</span></li>
+        """)
+    }
+    html"""
+        <ul class="lista">$filas</ul>
+        """
+}
+
+priv fn panel_sugerencias(lista: Vec<Sugerencia>) -> html.Html {
+    if lista.is_empty() {
+        return html"""
+        <section class="tarjeta">
+        <h2>Para seguir</h2>
+        <p class="vacio">Aquí saldrán las investigaciones que propongan tus informes. Ahora no hay ninguna pendiente en los últimos.</p>
+        </section>
+        """
+    }
+    let filas: Vec<html.Html> = []
+    for s in lista {
+        filas.push(html"""
+        <li><a href="${inicio_ruta_de_plan(s.tema, s.motivo)}"><strong>${s.tema}</strong></a><br>${s.motivo}<br><span class="estado">Del informe <a href="/investigaciones/${s.investigacion}#siguientes">${s.de}</a></span></li>
+        """)
+    }
+    html"""
+        <section class="tarjeta">
+        <h2>Para seguir</h2>
+        <p class="estado">Lo proponen tus últimos informes. Al elegir una se rellena el plan, sin iniciarlo.</p>
+        <ul class="lista">$filas</ul>
+        </section>
+        """
+}
+
+priv fn panel_totales(t: Totales) -> html.Html {
+    let aparte: Vec<str> = []
+    if t.estudios > 0 { aparte.push(if t.estudios == 1 { "1 estudio de una fuente" } else { "${t.estudios} estudios de una fuente" }) }
+    if t.planes > 0 { aparte.push(if t.planes == 1 { "1 plan sin iniciar" } else { "${t.planes} planes sin iniciar" }) }
+    html"""
+        <section class="tarjeta">
+        <h2>En total</h2>
+        <dl class="cifras">
+        ${panel_cifra_grande("Investigaciones", panel_miles(t.investigaciones), if aparte.is_empty() { "" } else { "y ${std.text.join(aparte, ", ")}" })}
+        ${panel_cifra_grande("Informes", panel_miles(t.informes), "")}
+        ${panel_cifra_grande("Fuentes recogidas", panel_miles(t.fuentes), "")}
+        ${panel_cifra_grande("Vídeos vistos", panel_miles(t.vistos), "")}
+        ${panel_cifra_grande("Guías", panel_miles(t.guias), "")}
+        </dl>
+        </section>
+        """
+}
+
+priv fn panel_volumen(v: Volumen) -> html.Html {
+    let maximo: i64 = 0
+    for p in v.periodos { maximo = std.num.max(maximo, p.fuentes) }
+    let columnas: Vec<html.Html> = []
+    for p in v.periodos {
+        let valor = if p.fuentes == 0 { "" } else { panel_miles(p.fuentes) }
+        columnas.push(html"""
+        <li title="${p.etiqueta}: ${p.fuentes} fuentes"><span class="valor">$valor</span>${grafico_columna(p.fuentes, maximo)}<span class="etiqueta">${p.etiqueta}</span></li>
+        """)
+    }
+    let antes = if v.anteriores > 0 { " Antes de eso hay ${panel_miles(v.anteriores)} más." } else { "" }
+    html"""
+        <section class="tarjeta">
+        <h2>Fuentes por ${v.paso}</h2>
+        <p class="estado">Cuentan en la fecha en que se inició su investigación.$antes</p>
+        <ol class="columnas">$columnas</ol>
+        </section>
+        """
+}
+
+priv fn panel_cobertura(lista: Vec<CoberturaDeCanal>, total: i64) -> html.Html {
+    let maximo: i64 = 0
+    for c in lista { maximo = std.num.max(maximo, c.fuentes) }
+    let filas: Vec<html.Html> = []
+    for c in lista {
+        let detalle = if c.fuentes == 0 && canal_desactivado(c.canal).is_some() { "desactivado" }
+            else if c.fuentes == 0 { "sin fuentes" }
+            else { "${grafico_porcentaje(c.fuentes, total)} · en ${c.investigaciones}" }
+        filas.push(html"""
+        <tr><th scope="row">${canal_titulo(c.canal)}</th><td class="trazo">${grafico_barra(c.fuentes, maximo)}</td><td class="numero">${panel_miles(c.fuentes)}</td><td class="estado">$detalle</td></tr>
+        """)
+    }
+    html"""
+        <section class="tarjeta">
+        <h2>Fuentes por canal</h2>
+        <p class="estado">Cuántas ha dado cada uno, su parte del total y en cuántas investigaciones o estudios.</p>
+        <table class="barras"><thead class="solo-lectores"><tr><th scope="col">Canal</th><th scope="col">Gráfico</th><th scope="col">Fuentes</th><th scope="col">Parte del total e investigaciones</th></tr></thead><tbody>$filas</tbody></table>
+        </section>
+        """
+}
+
+// --- La lista ---
+
+pub fn servidor_lista(req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let texto = servidor_consulta(req, "texto")
+    let buscadas: Vec<str> = []
+    for trozo in std.text.split_whitespace(texto) {
+        let palabra = palabras_de(trozo).plano
+        if !palabra.is_empty() { buscadas.push(palabra) }
+    }
+    let todas = Almacen.panorama()?.filas
+    let elegidas: Vec<FilaDePanorama> = []
+    for f in todas {
+        let donde = palabras_de(f.tema).plano
+        let esta = true
+        for b in buscadas { esta = esta && donde.contains(b) }
+        if esta { elegidas.push(f.clone()) }
+    }
+    let paginas = std.num.max((elegidas.len() + LISTA_POR_PAGINA - 1) / LISTA_POR_PAGINA, 1)
+    let pedida = std.num.parse_i64(servidor_consulta(req, "pagina")) ?? 1
+    let pagina = std.num.min(std.num.max(pedida, 1).to_u64(), paginas)
+    let trozo: Vec<FilaDePanorama> = []
+    for n in (pagina - 1) * LISTA_POR_PAGINA..std.num.min(pagina * LISTA_POR_PAGINA, elegidas.len()) { trozo.push(elegidas[n].clone()) }
+    .Some(panel_lista(texto, todas.len(), elegidas.len(), trozo, pagina, paginas))
+}
+
+priv fn panel_lista(texto: str, hay: u64, casan: u64, filas: Vec<FilaDePanorama>, pagina: u64, paginas: u64) -> html.Html {
+    if hay == 0 {
+        return panel_pagina_de("/investigaciones", "Investigaciones", html"""
+        <p class="vacio">Todavía no hay investigaciones. <a href="/planes/nuevo">Prepara la primera</a>.</p>
+        """)
+    }
+    let ruta = "/investigaciones?"
+    std.url.push_query(mut ruta, "texto", texto)
+    let marca = "no"
+    for f in filas { if panel_en_marcha(f.estado) { marca = "si" } }
+    let cuantas = if texto.is_empty() { "$hay guardadas, con los planes y los estudios de una fuente." } else { "$casan de $hay con esas palabras en el tema." }
+    let lista = if filas.is_empty() { html"""
+        <p class="vacio">Ninguna. Para buscar dentro de informes y fuentes, usa <a href="/buscar">Buscar</a>.</p>
+        """ } else { panel_filas(filas) }
+    panel_pagina_de("/investigaciones", "Investigaciones", html"""
+        <form action="/investigaciones" class="filtros" role="search">
+        <label>Palabras del tema <input type="search" name="texto" value="$texto" maxlength="500"></label>
+        <button>Filtrar</button>
+        </form>
+        <div data-en-marcha="$marca">
+        <p class="estado">$cuantas</p>
+        $lista
+        </div>
+        ${panel_paginas(ruta, pagina, paginas)}
+        """)
+}

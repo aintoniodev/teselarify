@@ -1,0 +1,117 @@
+/// El JavaScript del panel. Todo funciona sin él: solo añade comodidades.
+namespace teselarify
+
+/// Va en la cabecera y sin esperar, para que la página no se pinte antes con el otro tema.
+pub const PANEL_TEMA: str = r#"try {
+  const t = localStorage.getItem("teselarify-tema");
+  if (t === "claro" || t === "oscuro") document.documentElement.dataset.tema = t;
+} catch { /* sin permiso para guardar: sigue el tema del sistema */ }
+"#
+
+/// Mientras algo lleve `data-en-marcha="si"`, pide la página otra vez y cambia solo lo que haya
+/// cambiado. El servidor ya la entrega escapada: aquí no se construye HTML.
+///
+/// - `data-clave` o `id` distinguen los elementos de una lista, para no confundir uno con otro.
+/// - `data-con-guion` marca lo que sin JavaScript no sirve: va oculto y aquí se enseña.
+/// - `data-descarga` marca dónde hay un formulario que da un archivo y no cambia de página.
+pub const PANEL_GUION: str = r#""use strict";
+const uno = (s) => document.querySelector(s);
+const enMarcha = () => uno('[data-en-marcha="si"]');
+const avisar = (texto) => { if (uno('#avisos').textContent !== texto) uno('#avisos').textContent = texto; };
+
+// Tema.
+const tema = uno('#apariencia'), raiz = document.documentElement;
+tema.value = raiz.dataset.tema || "sistema";
+tema.addEventListener("change", () => {
+  const elegido = tema.value === "sistema" ? null : tema.value;
+  if (elegido) raiz.dataset.tema = elegido; else delete raiz.dataset.tema;
+  try { elegido ? localStorage.setItem("teselarify-tema", elegido) : localStorage.removeItem("teselarify-tema"); } catch {}
+});
+
+// Lo que cambia respecto a la página tal como llega: fechas en la hora local y botones a la vista.
+const formato = new Intl.DateTimeFormat("es", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+const adaptar = (dentro) => {
+  for (const t of dentro.querySelectorAll('time[datetime*="T"]')) {
+    const fecha = new Date(t.getAttribute("datetime"));
+    if (!isNaN(fecha)) t.textContent = formato.format(fecha);
+  }
+  for (const e of dentro.querySelectorAll("[data-con-guion]")) e.hidden = false;
+};
+adaptar(document);
+
+// Actualizar sin perder el foco, lo escrito, lo desplegado ni la posición: los elementos que siguen
+// estando no se sustituyen, solo se retocan.
+const senas = (n) => n.nodeType !== 1 ? n.nodeName : [n.nodeName, n.id, n.dataset.clave, n.getAttribute("action")].join("|");
+const mio = (e, atributo) => atributo === "aria-busy" || (atributo === "open" && e.nodeName === "DETAILS");
+function igualar(antes, ahora) {
+  if (antes.isEqualNode(ahora)) return;
+  if (antes.nodeType !== 1) { antes.nodeValue = ahora.nodeValue; return; }
+  for (const { name } of [...antes.attributes]) if (!ahora.hasAttribute(name) && !mio(antes, name)) antes.removeAttribute(name);
+  for (const { name, value } of ahora.attributes) if (antes.getAttribute(name) !== value && !mio(antes, name)) antes.setAttribute(name, value);
+  const a = [...antes.childNodes], b = [...ahora.childNodes], sa = a.map(senas), sb = b.map(senas);
+  // La lista común más larga dice cuáles siguen. largo[i][j] es la de a[i..] y b[j..].
+  const largo = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      largo[i][j] = sa[i] === sb[j] ? largo[i + 1][j + 1] + 1 : Math.max(largo[i + 1][j], largo[i][j + 1]);
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && sa[i] === sb[j]) igualar(a[i++], b[j++]);
+    else if (j < b.length && (i === a.length || largo[i][j + 1] >= largo[i + 1][j])) antes.insertBefore(document.importNode(b[j++], true), a[i] ?? null);
+    else a[i++].remove();
+  }
+}
+let fallos = 0;
+async function actualizar() {
+  try {
+    const respuesta = await fetch(location.href);
+    if (!respuesta.ok) throw new Error(respuesta.status);
+    const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html");
+    adaptar(nueva);
+    const main = uno("main"), dentro = main.contains(document.activeElement);
+    igualar(main, nueva.querySelector("main"));
+    document.title = nueva.title;
+    // Si el botón que tenía el foco ya no está, el teclado sigue desde el contenido.
+    if (dentro && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
+    if (fallos) avisar("");
+    fallos = 0;
+  } catch {
+    // Un corte suelto es un reinicio: se avisa si dura.
+    if (++fallos > 1) avisar("No se puede leer el avance. Comprueba que Teselarify sigue en marcha: se vuelve a probar solo.");
+  }
+  if (enMarcha()) setTimeout(actualizar, fallos ? 4000 : 1500);
+}
+if (enMarcha()) setTimeout(actualizar, 1500);
+
+// Al enviar: que se note, y que pulsar dos veces no lo pida dos veces.
+document.addEventListener("submit", (suceso) => {
+  const f = suceso.target;
+  if (f.closest("[data-descarga]")) {
+    avisar("Se está preparando el archivo. El navegador lo descargará en cuanto esté; el PDF puede tardar.");
+    setTimeout(() => avisar(""), 20000);
+    return;
+  }
+  if (f.getAttribute("aria-busy") === "true") { suceso.preventDefault(); return; }
+  f.setAttribute("aria-busy", "true");
+  setTimeout(() => { if (f.getAttribute("aria-busy") === "true") avisar("Un momento…"); }, 400);
+});
+// Al volver atrás, el navegador enseña la página tal como quedó.
+addEventListener("pageshow", () => {
+  for (const f of document.querySelectorAll('form[aria-busy]')) f.removeAttribute("aria-busy");
+  avisar("");
+});
+
+// Una cita puede estar plegada cuando se llega a ella.
+const desplegar = () => {
+  const destino = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  const plegado = destino?.closest("details:not([open])");
+  if (plegado) { plegado.open = true; destino.scrollIntoView(); }
+};
+addEventListener("hashchange", desplegar);
+desplegar();
+uno('#abrir-citas')?.addEventListener("click", (suceso) => {
+  const boton = suceso.currentTarget, abrir = boton.getAttribute("aria-pressed") !== "true";
+  boton.setAttribute("aria-pressed", abrir);
+  for (const d of document.querySelectorAll("details.plegadas")) d.open = abrir;
+});
+"#

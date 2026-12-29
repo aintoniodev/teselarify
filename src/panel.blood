@@ -1,42 +1,20 @@
 /// Páginas HTML del panel. Las plantillas `html"..."` escapan todo lo que se inserta.
 namespace teselarify
 
-pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
-    let contenido = if lista.investigaciones.is_empty() {
-        html"""
-        <p class="vacio">Todavía no hay investigaciones.</p>
-        """
-    } else {
-        let filas: Vec<html.Html> = []
-        for i in lista.investigaciones {
-            filas.push(html"""
-        <li><a href="/investigaciones/${i.id}"><strong>${i.tema}</strong></a> <span class="estado">${if i.estudio.is_empty() { "" } else { "Estudio de una fuente · " }}${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
-        """)
-        }
-        html"""
-        <ul class="lista">$filas</ul>
-        """
-    }
-    panel_pagina("Investigaciones", html"""
-        ${panel_estudio_campo("")}
-        $contenido
-        """)
-}
-
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
 /// `informe` va vacío mientras no lo haya.
 pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html) -> html.Html {
-    let en_marcha = i.estado == "en cola" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
+    let en_marcha = panel_en_marcha(i.estado)
     let cancelable = en_marcha || i.estado == "redactando"
     let partes: Vec<html.Html> = []
     if !i.objetivo.is_empty() {
         partes.push(html"""
-        <p>${i.objetivo}</p>
+        <p class="objetivo">${i.objetivo}</p>
         """)
     }
     let marca = if en_marcha { "si" } else { "no" }
     partes.push(html"""
-        <p data-en-marcha="$marca"><strong>${panel_estado(i.estado)}</strong> · <progress max="${i.max_fuentes}" value="${i.fuentes}"></progress> ${i.fuentes} de ${i.max_fuentes} fuentes · <time datetime="${i.creada_en}">${i.creada_en}</time></p>
+        <p class="progreso" data-en-marcha="$marca"><span role="status">${panel_chip(i.estado)}</span> <progress max="${i.max_fuentes}" value="${i.fuentes}" aria-label="Fuentes recogidas"></progress> <span>${i.fuentes} de ${i.max_fuentes} fuentes</span> ${panel_fecha(i.creada_en)}</p>
         """)
     if !i.motivo.is_empty() {
         partes.push(html"""
@@ -80,6 +58,9 @@ priv fn panel_estado(estado: str) -> str {
     }
 }
 
+/// El estado, con una pieza de color delante. El texto lo dice todo sin ella.
+fn panel_chip(estado: str) -> html.Html { html"<strong class='chip' data-estado='$estado'>${panel_estado(estado)}</strong>" }
+
 priv fn panel_canales(canales: Vec<CanalDeInvestigacion>) -> html.Html {
     let filas: Vec<html.Html> = []
     for c in canales {
@@ -91,13 +72,13 @@ priv fn panel_canales(canales: Vec<CanalDeInvestigacion>) -> html.Html {
         """)
     }
     html"""
-        <h2>Canales</h2>
+        <h2 id="canales">Canales</h2>
         <ul class="lista">$filas</ul>
         """
 }
 
 priv fn panel_ficha(f: Fuente) -> html.Html {
-    let fecha = f.publicada_en ?? "fecha desconocida"
+    let fecha = match f.publicada_en { .Some(dia) => panel_dia(dia), .None => html"fecha desconocida" }
     let texto = if f.tipo_texto.is_empty() { f.sin_texto.clone() } else { "${f.tipo_texto} (${f.idioma_texto})" }
     html"""
         <span class="estado">${canal_titulo(f.canal)} · ${f.autor} · $fecha · ${panel_metricas(f)} · $texto · <a href="${f.enlace}" rel="noreferrer">Ver original</a></span>
@@ -111,7 +92,7 @@ priv fn panel_metricas(f: Fuente) -> str {
 }
 
 priv fn panel_cifra(n: Option<i64>) -> str {
-    match n { .Some(v) => "$v", .None => "?" }
+    match n { .Some(v) => panel_miles(v), .None => "?" }
 }
 
 priv fn panel_faltan(faltan: Vec<Falta>) -> html.Html {
@@ -122,7 +103,7 @@ priv fn panel_faltan(faltan: Vec<Falta>) -> html.Html {
         """)
     }
     html"""
-        <h2>No se pudo recoger</h2>
+        <h2 id="faltan">No se pudo recoger</h2>
         <ul class="lista">$filas</ul>
         """
 }
@@ -136,13 +117,15 @@ pub fn panel_fuente(f: Fuente, tramos: Vec<Tramo>, notas: NotasDeVideo, cita: Op
         <p dir="auto"><span class="estado">${panel_minuto(tramos[n].inicio_ms)}</span> ${panel_tramo(tramos[n].texto, n, if visual { .None } else { cita })}</p>
         """)
     }
+    let sin_texto = if filas.is_empty() { html"<p class='vacio'>Esta fuente no tiene texto guardado.</p>" } else { html.Html.empty() }
     let destino = if vuelta.contains("/guia#") { "guía" } else { "investigación" }
     panel_pagina(f.titulo, html"""
-        <p><a href="$vuelta">Volver a la $destino</a></p>
+        <p class="volver"><a href="$vuelta">Volver a la $destino</a></p>
         <p>${panel_ficha(f)}</p>
         $guia
         ${panel_notas(f, notas, if visual { cita } else { .None })}
-        <div lang="${f.idioma_texto}">$filas</div>
+        $sin_texto
+        <div class="texto" lang="${f.idioma_texto}">$filas</div>
         """)
 }
 
@@ -158,23 +141,40 @@ fn panel_minuto(ms: Option<i64>) -> str {
 pub fn panel_programas(lista: ListaDeProgramas) -> html.Html {
     let filas: Vec<html.Html> = []
     for p in lista.programas {
-        let estado = if p.disponible { "Disponible" } else { "No disponible" }
+        let (estado, color) = if p.disponible { ("Disponible", "completa") } else { ("No disponible", "fallida") }
         filas.push(html"""
-        <li><strong>${p.nombre}</strong> $estado: <span class="estado">${p.detalle}</span></li>
+        <li><strong>${p.nombre}</strong> <span class="chip" data-estado="$color">$estado</span><br><span class="estado">${p.detalle}</span></li>
         """)
     }
-    panel_pagina("Programas externos", html"""
+    panel_pagina_de("/programas", "Programas externos", html"""
+        <p>Teselarify los usa para recoger y ver las fuentes. Si falta uno, funciona todo lo que no depende de él.</p>
         <ul class="lista">$filas</ul>
         """)
 }
 
 pub fn panel_aviso(titulo: str, texto: str) -> html.Html {
-    panel_pagina(titulo, html"""
-        <p>$texto</p>
+    panel_pagina_de("", titulo, html"""
+        <p class="aviso">$texto</p>
+        <p><a href="/">Ir al inicio</a></p>
         """)
 }
 
-priv fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html {
+/// Las secciones del menú.
+const PANEL_MENU: [(str, str); 5] = [("/", "Inicio"), ("/investigaciones", "Investigaciones"), ("/planes/nuevo", "Nueva investigación"), ("/buscar", "Buscar"), ("/programas", "Programas")]
+
+/// Una página que cuelga de la lista de investigaciones.
+fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html { panel_pagina_de("/investigaciones", titulo, contenido) }
+
+/// `seccion` es la dirección del menú a la que pertenece.
+fn panel_pagina_de(seccion: str, titulo: str, contenido: html.Html) -> html.Html {
+    let menu: Vec<html.Html> = []
+    for (ruta, nombre) in PANEL_MENU {
+        menu.push(if ruta == seccion { html"""
+<a href="$ruta" aria-current="true">$nombre</a>
+""" } else { html"""
+<a href="$ruta">$nombre</a>
+""" })
+    }
     html"""
 <!DOCTYPE html>
 <html lang="es">
@@ -182,69 +182,23 @@ priv fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>$titulo · Teselarify</title>
+<script src="/tema.js"></script>
 <link rel="stylesheet" href="/estilo.css">
 <script src="/panel.js" defer></script>
 </head>
 <body>
-<header><a class="marca" href="/">Teselarify</a> <nav><a href="/">Investigaciones</a> <a href="/planes/nuevo">Nueva investigación</a> <a href="/buscar">Buscar</a> <a href="/programas">Programas</a></nav></header>
-<main>
+<a class="saltar" href="#contenido">Ir al contenido</a>
+<header class="cabecera"><div>
+<a class="marca" href="/"><svg viewBox="0 0 28 28" aria-hidden="true"><path class="dato" d="M0 0h8v8H0zM10 0h8v8h-8zM20 0h8v8h-8zM10 10h8v8h-8zM10 20h8v8h-8z"/><path class="dato-suave" d="M0 10h8v8H0zM20 10h8v8h-8zM0 20h8v8H0zM20 20h8v8h-8z"/></svg>Teselarify</a>
+<nav aria-label="Principal">$menu</nav>
+<label class="apariencia" data-con-guion hidden>Tema <select id="apariencia"><option value="sistema">Del sistema</option><option value="claro">Claro</option><option value="oscuro">Oscuro</option></select></label>
+</div></header>
+<main id="contenido" tabindex="-1">
 <h1>$titulo</h1>
 $contenido
 </main>
+<div id="avisos" role="status"></div>
 </body>
 </html>
 """
 }
-
-/// Mientras una investigación está en marcha, pide la página otra vez y cambia su contenido.
-/// El servidor ya la entrega escapada: aquí no se construye HTML.
-pub const PANEL_GUION: str = r#"const enMarcha = () => document.querySelector('[data-en-marcha="si"]');
-async function actualizar() {
-  try {
-    const respuesta = await fetch(location.href);
-    if (respuesta.ok) {
-      const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html");
-      const antes = document.querySelector("main"), ahora = nueva.querySelector("main");
-      // Si nada ha cambiado no se toca, para no perder lo que se esté leyendo o copiando.
-      if (!antes.isEqualNode(ahora)) antes.replaceWith(ahora);
-    }
-  } catch { /* el servidor se está reiniciando: se prueba otra vez */ }
-  if (enMarcha()) setTimeout(actualizar, 1500);
-}
-if (enMarcha()) setTimeout(actualizar, 1500);
-"#
-
-pub const PANEL_ESTILO: str = r#":root { color-scheme: light dark; }
-body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
-header, main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
-header { display: flex; gap: 1.5rem; align-items: baseline; }
-.marca { font-weight: 700; text-decoration: none; color: inherit; }
-.lista { list-style: none; padding: 0; }
-.lista li { padding: .75rem 0; border-top: 1px solid #8884; }
-.fallo { border-left: .25rem solid #c33; padding-left: .75rem; }
-.estado, .vacio, time { color: GrayText; }
-.informe h3 { margin-bottom: 0; }
-.informe p { margin: .25rem 0; }
-.citas { margin: .5rem 0 1.25rem; padding-left: .75rem; border-left: .125rem solid #8888; list-style: none; font-size: .875rem; }
-.citas li:target { background: #fd06; }
-.estudiar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-.estudiar label, .estudiar p { flex-basis: 100%; margin: 0; }
-.estudiar label { font-weight: 700; }
-.estudiar input { flex: 1 1 16rem; min-width: 0; font: inherit; padding: .375rem .5rem; }
-.estudiar button { font: inherit; padding: .375rem .75rem; }
-.filtros { margin: 1rem 0; display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; }
-.filtros input[type=search] { min-width: min(22rem, 80vw); }
-.paginas { display: flex; gap: 1rem; padding: 1rem 0; }
-.momentos a { margin-right: 1rem; }
-mark { scroll-margin-top: 30vh; }
-.plan label { display: block; margin: .75rem 0; }
-.plan label.usar { font-weight: 700; margin: 0; }
-.plan input:not([type=checkbox], [type=radio]), .plan textarea { display: block; box-sizing: border-box; width: 100%; font: inherit; }
-.plan .varios { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; align-items: start; }
-.plan fieldset { margin: 1rem 0; border: 1px solid #8886; }
-fieldset.opciones label { display: inline-block; margin: 0 1.25rem 0 0; }
-.botones { display: flex; gap: .75rem; }
-button { font: inherit; padding: .4rem .9rem; }
-table { border-collapse: collapse; }
-th, td { padding: .3rem 1rem .3rem 0; text-align: left; vertical-align: top; border-top: 1px solid #8884; }
-"#

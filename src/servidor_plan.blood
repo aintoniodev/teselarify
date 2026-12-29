@@ -9,9 +9,10 @@ priv fn servidor_investigacion_o_plan(id: i64, senalado: Option<Senalado>) -> ht
     servidor_pagina(try servidor_investigacion(id, senalado))
 }
 
-priv fn servidor_plan_nuevo() -> http.Response needs { Almacen } {
+/// `tema` y `objetivo` pueden venir en la dirección: rellenan el formulario y nada más.
+priv fn servidor_plan_nuevo(req: http.Request) -> http.Response needs { Almacen } {
     match try estimacion_cuotas() {
-        .Ok(cuotas) => http.Response.html(200, panel_plan_nuevo(cuotas)),
+        .Ok(cuotas) => http.Response.html(200, panel_plan_nuevo(cuotas, texto_recortar(texto_en_una_linea(servidor_consulta(req, "tema")), TEMA_MAXIMO), texto_recortar(servidor_consulta(req, "objetivo"), OBJETIVO_MAXIMO))),
         .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
     }
 }
