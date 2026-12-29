@@ -495,6 +495,7 @@ class LanzarPlan(ConAgentes, Informes):
         self.assertIn("Papers", r[0]["content"][0]["text"])
         self.assertIn("Nadie lo ha estudiado", pagina)
         self.assertIn("Hay talleres que lo enseñan", pagina)
+        self.assertNotIn("El agente dice: Desactivado", pagina)
         self.assertNotIn('name="usar-instagram" value="si" checked', pagina)
         self.assertEqual(self.servidor.usar("estimar_investigacion", id=1)["peticion"]["canales"], ["youtube"])
         # Lo que no se usa se ve antes y después de recoger, con su motivo.

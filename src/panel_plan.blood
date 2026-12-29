@@ -229,8 +229,12 @@ priv fn panel_plan_canal(campos: Vec<(str, str)>, canal: str) -> html.Html {
     }
     let motivo = formulario_valor(campos, "sin-usar-$canal")
     let dicho = if usado || motivo.is_empty() { html.Html.empty() } else {
+        // Si el motivo es de Teselarify, ya lo dice la nota del canal.
+        let suyo = if motivo == estimacion_sin_uso(Peticion {}, canal) { html.Html.empty() } else {
+            html"<p class=\"aviso\">El agente dice: $motivo</p>"
+        }
         html"""
-        <p class="aviso">El agente dice: $motivo</p><input type="hidden" name="sin-usar-$canal" value="$motivo">
+        $suyo<input type="hidden" name="sin-usar-$canal" value="$motivo">
         """
     }
     html"""
