@@ -292,8 +292,8 @@ class Idioma(Informes):
         self.servidor.usar("entregar_informe", id=numero, **informe())
         panel = self.servidor.ver(f"/investigaciones/{numero}").texto
         self.assertIn('<section class="informe" lang="pt-BR">', panel)
-        self.assertIn('<q lang="es">el Sodio es mucho más barato que el litio</q>', panel)
-        self.assertIn('<q lang="en">Sodium cells keep working at minus twenty</q>', panel)
+        self.assertIn('<q dir="auto" lang="es">el Sodio es mucho más barato que el litio</q>', panel)
+        self.assertIn('<q dir="auto" lang="en">Sodium cells keep working at minus twenty</q>', panel)
 
     def test_sin_pedir_idioma_va_en_espanol_y_se_rechaza_lo_que_no_es_un_codigo(self):
         numero = self.recogida()

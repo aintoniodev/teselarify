@@ -100,7 +100,7 @@ priv fn panel_citas(id: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>) -> html.Htm
         }
         let minuto = panel_minuto(c.inicio_ms)
         filas.push(html"""
-        <li id="cita-${c.numero}"><q lang="$idioma">${c.texto}</q> <a href="/investigaciones/$id/fuentes/${c.fuente}?cita=${c.numero}#cita">Fuente ${c.fuente}: $titulo $minuto</a></li>
+        <li id="cita-${c.numero}"><q dir="auto" lang="$idioma">${c.texto}</q> <a href="/investigaciones/$id/fuentes/${c.fuente}?cita=${c.numero}#cita">Fuente ${c.fuente}: $titulo $minuto</a></li>
         """)
     }
     html"""

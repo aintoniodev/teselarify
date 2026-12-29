@@ -124,7 +124,7 @@ pub fn panel_fuente(id: i64, f: Fuente, tramos: Vec<Tramo>, cita: Option<Cita>) 
     let filas: Vec<html.Html> = []
     for n in 0..tramos.len() {
         filas.push(html"""
-        <p><span class="estado">${panel_minuto(tramos[n].inicio_ms)}</span> ${panel_tramo(tramos[n].texto, n, cita)}</p>
+        <p dir="auto"><span class="estado">${panel_minuto(tramos[n].inicio_ms)}</span> ${panel_tramo(tramos[n].texto, n, cita)}</p>
         """)
     }
     let vuelta = match cita { .Some(c) => "#cita-${c.numero}", .None => "" }
