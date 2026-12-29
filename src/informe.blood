@@ -102,12 +102,12 @@ pub struct Parte {
 /// Pasa por todas las listas de citas, en el orden en que se leen.
 pub fn informe_recorrer(mut i: Informe, visitar: (Parte, mut Vec<Cita>) -> ()) {
     visitar(Parte { seccion: "veredicto" }, mut i.veredicto.citas)
-    for n in 0..i.acciones.len() { visitar(informe_parte("acciones", n.clone()), mut i.acciones[n].citas) }
-    for n in 0..i.playbook.len() { visitar(informe_parte("playbook", n.clone()), mut i.playbook[n].citas) }
-    for n in 0..i.consenso.len() { visitar(informe_parte("consenso", n.clone()), mut i.consenso[n].citas) }
-    for n in 0..i.contrarias.len() { visitar(informe_parte("contrarias", n.clone()), mut i.contrarias[n].citas) }
+    for n in 0..i.acciones.len() { visitar(informe_parte("acciones", n), mut i.acciones[n].citas) }
+    for n in 0..i.playbook.len() { visitar(informe_parte("playbook", n), mut i.playbook[n].citas) }
+    for n in 0..i.consenso.len() { visitar(informe_parte("consenso", n), mut i.consenso[n].citas) }
+    for n in 0..i.contrarias.len() { visitar(informe_parte("contrarias", n), mut i.contrarias[n].citas) }
     for n in 0..i.sintesis.len() {
-        visitar(informe_parte("sintesis", n.clone()), mut i.sintesis[n].citas)
+        visitar(informe_parte("sintesis", n), mut i.sintesis[n].citas)
         for p in 0..i.sintesis[n].puntos.len() {
             visitar(informe_punto(n, p), mut i.sintesis[n].puntos[p].citas)
         }
@@ -250,7 +250,7 @@ priv fn informe_revisar_textos(i: Informe) -> Vec<ErrorDeInforme> {
         let a = i.acciones[n]
         informe_exigir(mut errores, informe_parte("acciones", n), [("titulo", a.titulo.clone()), ("recomendacion", a.recomendacion.clone()), ("impacto_esperado", a.impacto_esperado.clone())])
         if !(a.prioridad == "alta" || a.prioridad == "media" || a.prioridad == "baja") {
-            errores.push(informe_error(informe_parte("acciones", n.clone()), "«prioridad» tiene que ser alta, media o baja."))
+            errores.push(informe_error(informe_parte("acciones", n), "«prioridad» tiene que ser alta, media o baja."))
         }
     }
     informe_exigir_elementos(mut errores, "playbook", i.playbook.len())
@@ -264,7 +264,7 @@ priv fn informe_revisar_textos(i: Informe) -> Vec<ErrorDeInforme> {
         let varias = false
         for cita in c.citas { varias = varias || cita.fuente != c.citas[0].fuente }
         if !varias && !c.citas.is_empty() {
-            errores.push(informe_error(informe_parte("consenso", n.clone()), "Un consenso necesita citas de al menos dos fuentes distintas. Si solo lo dice una, llévalo a otra sección."))
+            errores.push(informe_error(informe_parte("consenso", n), "Un consenso necesita citas de al menos dos fuentes distintas. Si solo lo dice una, llévalo a otra sección."))
         }
     }
     for n in 0..i.contrarias.len() {

@@ -21,7 +21,8 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
 }
 
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
-pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes) -> html.Html {
+/// `informe` va vacío mientras no lo haya.
+pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes, informe: html.Html) -> html.Html {
     let en_marcha = i.estado == "planificada" || i.estado == "recogiendo"
     let cancelable = en_marcha || i.estado == "redactando"
     let partes: Vec<html.Html> = []
@@ -44,6 +45,7 @@ pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes) -> ht
         <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar</button></form>
         """)
     }
+    partes.push(informe.clone())
     partes.push(panel_canales(i.canales))
     if !lista.fuentes.is_empty() { partes.push(panel_fuentes(i.id, lista)) }
     if !i.faltan.is_empty() { partes.push(panel_faltan(i.faltan)) }
@@ -117,17 +119,19 @@ priv fn panel_faltan(faltan: Vec<Falta>) -> html.Html {
         """
 }
 
-pub fn panel_fuente(id: i64, f: Fuente, tramos: Vec<Tramo>) -> html.Html {
+/// Si se llega desde una cita del informe, la señala en el texto.
+pub fn panel_fuente(id: i64, f: Fuente, tramos: Vec<Tramo>, cita: Option<Cita>) -> html.Html {
     let filas: Vec<html.Html> = []
-    for t in tramos {
+    for n in 0..tramos.len() {
         filas.push(html"""
-        <p><span class="estado">${panel_minuto(t.inicio_ms)}</span> ${t.texto}</p>
+        <p><span class="estado">${panel_minuto(tramos[n].inicio_ms)}</span> ${panel_tramo(tramos[n].texto, n, cita)}</p>
         """)
     }
+    let vuelta = match cita { .Some(c) => "#cita-${c.numero}", .None => "" }
     panel_pagina(f.titulo, html"""
-        <p><a href="/investigaciones/$id">Volver a la investigación</a></p>
+        <p><a href="/investigaciones/$id$vuelta">Volver a la investigación</a></p>
         <p>${panel_ficha(f)}</p>
-        $filas
+        <div lang="${f.idioma_texto}">$filas</div>
         """)
 }
 
@@ -206,4 +210,9 @@ header { display: flex; gap: 1.5rem; align-items: baseline; }
 .lista li { padding: .75rem 0; border-top: 1px solid #8884; }
 .fallo { border-left: .25rem solid #c33; padding-left: .75rem; }
 .estado, .vacio, time { color: GrayText; }
+.informe h3 { margin-bottom: 0; }
+.informe p { margin: .25rem 0; }
+.citas { margin: .5rem 0 1.25rem; padding-left: .75rem; border-left: .125rem solid #8888; list-style: none; font-size: .875rem; }
+.citas li:target { background: #fd06; }
+mark { scroll-margin-top: 30vh; }
 "#
