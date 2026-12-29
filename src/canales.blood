@@ -33,6 +33,7 @@ pub fn canal_titulo(canal: str) -> str {
 }
 
 pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    if !e.peticion.estudio.is_empty() { return estudio_buscar(e)? }
     if canal == "papers" { return papers_buscar(e)? }
     let candidatas = match canal {
         "youtube" => youtube_buscar(e)?,
@@ -45,7 +46,7 @@ pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Programas, std.s
 
 pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
     match canal {
-        "youtube" => youtube_leer(c, e)?,
+        "youtube" => estudio_lectura(e, youtube_leer(c, e)?)?,
         "papers" => papers_leer(c, e)?,
         "tiktok" => tiktok_leer(c, e)?,
         "instagram" => instagram_leer(c, e)?,

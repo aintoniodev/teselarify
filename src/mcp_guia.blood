@@ -113,23 +113,30 @@ priv fn mcp_obtener_guia(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Alma
     let a = llamada.decode<ArgumentosObtenerGuia>()?
     let fuente = mcp_fuente_con_texto(a.id, a.numero)?
     let guardada = Almacen.guia(a.id, a.numero)?
-    if !a.rehacer && guardada is .Some(g) {
-        return mcp.Tool.Result.structured(GuiaLeida {
-            rehacer_pedida: Almacen.guia_pedida(a.id, a.numero)?,
-            creada_en: g.creada_en.clone(),
-            fuente,
-            guia: g.guia.clone(),
-        })?
+    if !a.rehacer && guardada is .Some(g) { return mcp.Tool.Result.structured(mcp_guia_leida(a.id, fuente, g)?)? }
+    mcp.Tool.Result.structured(mcp_encargo_de_guia(a.id, fuente, a.desde, guardada.is_some())?)?
+}
+
+priv fn mcp_guia_leida(id: i64, fuente: Fuente, g: GuiaGuardada) -> GuiaLeida needs { Almacen } fails { FalloAlmacen } {
+    GuiaLeida {
+        rehacer_pedida: Almacen.guia_pedida(id, fuente.numero)?,
+        creada_en: g.creada_en.clone(),
+        fuente: fuente.clone(),
+        guia: g.guia.clone(),
     }
-    let parte = mcp_leer_fuente(ArgumentosLeerFuente { id: a.id, numero: a.numero, desde: a.desde })?
-    mcp.Tool.Result.structured(EncargoDeGuia {
-        idioma: mcp_consultar(a.id)?.idioma.clone(),
-        rehacer: guardada.is_some(),
-        fuente,
+}
+
+/// El encargo de escribir la guía, con el texto a partir del tramo `desde`.
+priv fn mcp_encargo_de_guia(id: i64, fuente: Fuente, desde: i64, rehacer: bool) -> EncargoDeGuia needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let parte = mcp_leer_fuente(ArgumentosLeerFuente { id, numero: fuente.numero, desde })?
+    EncargoDeGuia {
+        idioma: mcp_consultar(id)?.idioma.clone(),
+        rehacer,
+        fuente: fuente.clone(),
         tramos: parte.tramos.clone(),
         total: parte.total,
         siguiente: parte.siguiente,
-    })?
+    }
 }
 
 /// La guía llega en los mismos argumentos que los números. O se guarda entera o no se guarda.

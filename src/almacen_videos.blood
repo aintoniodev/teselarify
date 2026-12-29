@@ -144,7 +144,10 @@ fn almacen_avisar_videos(mut db: bsqlite.Database, id: i64, aviso: str, espera_h
 /// Cierra el paso. Los vídeos que queden pendientes pasan a «sin ver».
 fn almacen_terminar_videos(mut db: bsqlite.Database, id: i64, estado: str, motivo: str, aviso: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate { mut t =>
-        let hecho = t.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ? AND estado = 'viendo vídeos'", [.text(estado), .text(motivo), .Int(id)])? > 0
+        // Un estudio no espera ningún informe.
+        let es_estudio = !almacen_peticion(almacen_texto(t.query_params("SELECT peticion FROM investigaciones WHERE id = ?", [.Int(id)])?, 0, 0)).estudio.is_empty()
+        let final = if es_estudio && estado == "redactando" { "completa" } else { estado.clone() }
+        let hecho = t.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ? AND estado = 'viendo vídeos'", [.text(final), .text(motivo), .Int(id)])? > 0
         if hecho {
             let _ = t.exec_params("INSERT OR IGNORE INTO pasos_de_video (investigacion) VALUES (?)", [.Int(id)])?
             let _ = t.exec_params("UPDATE pasos_de_video SET aviso = ?, espera_hasta = 0 WHERE investigacion = ?", [.text(aviso), .Int(id)])?

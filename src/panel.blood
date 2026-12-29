@@ -10,14 +10,17 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
         let filas: Vec<html.Html> = []
         for i in lista.investigaciones {
             filas.push(html"""
-        <li><a href="/investigaciones/${i.id}"><strong>${i.tema}</strong></a> <span class="estado">${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
+        <li><a href="/investigaciones/${i.id}"><strong>${i.tema}</strong></a> <span class="estado">${if i.estudio.is_empty() { "" } else { "Estudio de una fuente · " }}${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
         """)
         }
         html"""
         <ul class="lista">$filas</ul>
         """
     }
-    panel_pagina("Investigaciones", contenido)
+    panel_pagina("Investigaciones", html"""
+        ${panel_estudio_campo("")}
+        $contenido
+        """)
 }
 
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
@@ -227,6 +230,11 @@ header { display: flex; gap: 1.5rem; align-items: baseline; }
 .informe p { margin: .25rem 0; }
 .citas { margin: .5rem 0 1.25rem; padding-left: .75rem; border-left: .125rem solid #8888; list-style: none; font-size: .875rem; }
 .citas li:target { background: #fd06; }
+.estudiar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.estudiar label, .estudiar p { flex-basis: 100%; margin: 0; }
+.estudiar label { font-weight: 700; }
+.estudiar input { flex: 1 1 16rem; min-width: 0; font: inherit; padding: .375rem .5rem; }
+.estudiar button { font: inherit; padding: .375rem .75rem; }
 .momentos a { margin-right: 1rem; }
 mark { scroll-margin-top: 30vh; }
 "#
