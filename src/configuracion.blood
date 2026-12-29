@@ -16,6 +16,11 @@ pub struct Configuracion {
     pub espera_ms: u64
     /// Lo que se espera entre dos peticiones a la misma red.
     pub pausa_ms: u64
+    pub clave_gemini: OrigenClave
+    /// Uno de `GEMINI_MODELOS`.
+    pub modelo_gemini: str
+    /// Segundos hasta volver a probar con la cuota diaria agotada. Vacío, hasta que se renueve.
+    pub espera_gemini_s: Option<i64>
 }
 
 pub struct ConfiguracionNoValida {
@@ -45,7 +50,24 @@ pub fn Configuracion.leer() -> Configuracion needs { std.sys.Env } fails { Confi
             fail ConfiguracionNoValida { motivo: "TESELARIFY_PAUSA tiene que ser un número de milisegundos, de 0 a 60000" }
         }
     }
+    let modelo = std.sys.Env.var_non_empty("TESELARIFY_GEMINI_MODELO") ?? GEMINI_MODELOS[0].clone()
+    let gratuito = false
+    for m in GEMINI_MODELOS { gratuito = gratuito || m == modelo }
+    if !gratuito {
+        fail ConfiguracionNoValida { motivo: "TESELARIFY_GEMINI_MODELO tiene que ser un modelo con nivel gratuito: ${std.text.join(GEMINI_MODELOS.to_vec(), ", ")}" }
+    }
+    let espera_gemini: Option<i64> = .None
+    if std.sys.Env.var_non_empty("TESELARIFY_GEMINI_ESPERA") is .Some(texto) {
+        let segundos = std.num.parse_i64(texto) ?? 0
+        if segundos < 1 || segundos > 86_400 {
+            fail ConfiguracionNoValida { motivo: "TESELARIFY_GEMINI_ESPERA tiene que ser un número de segundos, de 1 a 86400" }
+        }
+        espera_gemini = .Some(segundos)
+    }
     Configuracion {
+        clave_gemini: OrigenClave { archivo: archivo_de_la_clave(), entorno: std.sys.Env.var_non_empty(CLAVE_VARIABLE) ?? "" },
+        modelo_gemini: modelo,
+        espera_gemini_s: espera_gemini,
         puerto,
         datos: carpeta_de_datos()?,
         programas: std.sys.Env.var_non_empty("TESELARIFY_PROGRAMAS"),
@@ -59,4 +81,11 @@ priv fn carpeta_de_datos() -> str needs { std.sys.Env } fails { ConfiguracionNoV
     if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(base) { return std.path.join(base, "teselarify") }
     if std.sys.Env.var_non_empty("HOME") is .Some(casa) { return std.path.join(casa, ".local/share/teselarify") }
     fail ConfiguracionNoValida { motivo: "indica en TESELARIFY_DATOS la carpeta donde guardar los datos" }
+}
+
+priv fn archivo_de_la_clave() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("TESELARIFY_GEMINI_CLAVE") is .Some(ruta) { return ruta.clone() }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(base) { return std.path.join(base, "teselarify/gemini.clave") }
+    if std.sys.Env.var_non_empty("HOME") is .Some(casa) { return std.path.join(casa, ".config/teselarify/gemini.clave") }
+    ""
 }

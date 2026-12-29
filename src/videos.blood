@@ -1,0 +1,372 @@
+/// El paso «viendo vídeos»: elige cuáles merece la pena ver, se los pasa a Gemini de uno en uno y
+/// guarda lo que ve. Va en su propia tarea, así que no para la recogida de otras investigaciones.
+///
+/// Como en la recogida, todo se guarda antes de seguir: tras un reinicio no se vuelve a elegir ni a
+/// ver nada, y una espera de cuota continúa.
+namespace teselarify
+
+/// Lo que se ve si no se pide un número. Pocos: Google no publica cuántas peticiones gratuitas
+/// admite al día cada modelo.
+const VIDEOS_EN_AUTOMATICO: u64 = 4
+const VIDEOS_AUTOMATICO_CADA_UNO_S: i64 = 3600
+const VIDEOS_AUTOMATICO_TOTAL_S: i64 = 7200
+/// Lo más largo que admiten los modelos.
+const VIDEOS_CADA_UNO_S: i64 = 10_800
+/// Lo único que Google publica del nivel gratuito: 8 horas de vídeo de YouTube al día.
+const VIDEOS_AL_DIA_S: i64 = 28_800
+const VIDEOS_FALLOS_SEGUIDOS: u64 = 3
+const VIDEOS_INTENTOS_POR_MINUTO: u64 = 5
+const VIDEOS_INTENTOS_PASAJEROS: u64 = 3
+
+pub const VIDEOS_MAXIMOS: i64 = 25
+
+pub struct Videos {
+    /// Carpeta para archivos de paso, distinta de la de la recogida.
+    pub carpeta: str
+    pub clave: OrigenClave
+    pub modelo: str
+    pub espera_ms: u64
+    pub pausa_ms: u64
+    /// Segundos hasta volver a probar con la cuota diaria agotada. Vacío, hasta que se renueve.
+    pub espera_diaria_s: Option<i64>
+}
+
+pub fn videos_atender(v: Videos) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        let visto = Almacen.avisos()
+        match try Almacen.siguiente_con_videos(videos_ahora()) {
+            .Ok(.Some(p)) => videos_vigilar(p, v),
+            .Ok(.None) => videos_descansar(visto),
+            .Err(fallo) => {
+                std.sys.Stdio.eprintln("teselarify: no se pueden ver vídeos: ${fallo.motivo}")
+                videos_descansar(visto)
+            }
+        }
+    }
+}
+
+/// Hasta que cambie algo o pasen cinco segundos: puede haber acabado una espera de cuota.
+priv fn videos_descansar(visto: u64) needs { Almacen, std.tasks.Tasks } {
+    let vueltas: u64 = 0
+    while vueltas < 50 && visto == Almacen.avisos() && videos_dormir(100) { vueltas += 1 }
+}
+
+/// Da `false` si se ha cancelado la tarea.
+priv fn videos_dormir(ms: i64) -> bool needs { std.tasks.Tasks } {
+    (try std.tasks.sleep(std.time.Duration { ns: ms * 1_000_000 })).is_ok()
+}
+
+priv fn videos_ahora() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Corta el paso en cuanto alguien cancela la investigación.
+priv fn videos_vigilar(p: Pendiente, v: Videos) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let tarea = fork { videos_completo(p, v) }
+        let visto: u64 = 0
+        while !tarea.is_finished() && videos_dormir(100) {
+            let ahora = Almacen.avisos()
+            if ahora == visto { continue }
+            visto = ahora
+            if !(Almacen.sigue_viendo(p.id) ?? true) { break }
+        }
+        std.tasks.Task.cancel(move tarea)
+    }
+}
+
+priv fn videos_completo(p: Pendiente, v: Videos) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    try {
+        videos_ver(p, v)?
+    } catch {
+        FalloAlmacen { motivo } => {
+            std.sys.Stdio.eprintln("teselarify: no se pudieron ver los vídeos de la investigación ${p.id}: $motivo")
+            let _ = try Almacen.terminar_videos(p.id, "redactando", "", "No se pudo guardar lo visto: $motivo")
+            let _ = videos_dormir(1000)
+        }
+    }
+}
+
+priv fn videos_ver(p: Pendiente, v: Videos) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
+    if p.peticion.videos is .Some(0) {
+        Almacen.terminar_videos(p.id, "redactando", "", "")?
+        return
+    }
+    let clave = match try v.clave.leer() {
+        .Ok(c) => c,
+        .Err(fallo) => {
+            Almacen.terminar_videos(p.id, "redactando", "", fallo.motivo)?
+            return
+        }
+    }
+    if !Almacen.videos_elegidos(p.id)? { Almacen.elegir_videos(p.id, videos_elegir(p)?)? }
+    let seguidos: u64 = 0
+    loop {
+        let .Some(f) = Almacen.siguiente_video(p.id)? else {
+            Almacen.terminar_videos(p.id, "redactando", "", videos_aviso_final(p)?)?
+            return
+        }
+        let duracion = f.duracion_s ?? 0
+        let ahora = videos_ahora()
+        if Almacen.segundos_vistos(videos_dia(ahora))? + duracion > VIDEOS_AL_DIA_S {
+            videos_sin_cuota(p, v, "No caben más vídeos en las 8 horas de YouTube al día del nivel gratuito de Gemini")?
+            return
+        }
+        match try videos_ver_uno(p, v, clave, f) {
+            .Ok(visto) => {
+                let detalle = if visto.descartadas > 0 { "Se descartaron ${visto.descartadas} notas con un tiempo que no cabe en el vídeo." } else if visto.notas.is_empty() { "Gemini no vio en pantalla nada útil para el tema." } else { "" }
+                videos_cerrar(p.id, f, "visto", detalle, v.modelo, visto.notas)?
+                seguidos = 0
+            }
+            .Err(.Almacen(motivo)) => fail FalloAlmacen { motivo },
+            .Err(.Gemini(fallo)) => match fallo {
+                .Cancelado => return,
+                .Diario => {
+                    videos_sin_cuota(p, v, "Se acabó la cuota diaria gratuita de Gemini")?
+                    return
+                }
+                .Parar(motivo) => {
+                    Almacen.terminar_videos(p.id, "redactando", "", motivo)?
+                    return
+                }
+                .PorMinuto(_) => {
+                    videos_cerrar(p.id, f, "fallido", "Gemini siguió limitando las peticiones por minuto. Puede que el vídeo sea demasiado largo para la cuota gratuita.", v.modelo, [])?
+                    seguidos += 1
+                }
+                .Fallo { motivo, .. } => {
+                    videos_cerrar(p.id, f, "fallido", motivo, v.modelo, [])?
+                    seguidos += 1
+                }
+            },
+        }
+        if seguidos >= VIDEOS_FALLOS_SEGUIDOS {
+            Almacen.terminar_videos(p.id, "redactando", "", "Fallaron $VIDEOS_FALLOS_SEGUIDOS vídeos seguidos y no se insistió.")?
+            return
+        }
+    }
+}
+
+priv enum FalloVideo {
+    Gemini { fallo: FalloGemini }
+    Almacen { motivo: str }
+}
+
+/// Ve un vídeo. Ante un límite por minuto o un fallo pasajero, espera y repite unas pocas veces.
+priv fn videos_ver_uno(p: Pendiente, v: Videos, clave: str, f: Fuente) -> GeminiVisto needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloVideo } {
+    let g = GeminiEncargo {
+        modelo: v.modelo.clone(),
+        clave: clave.clone(),
+        video: f.enlace.clone(),
+        duracion_s: f.duracion_s ?? 0,
+        tema: p.tema.clone(),
+        objetivo: p.peticion.objetivo.clone(),
+        idioma: p.peticion.idioma.clone(),
+        carpeta: v.carpeta.clone(),
+        limite_ms: v.espera_ms * 10,
+    }
+    let por_minuto: u64 = 0
+    let pasajeros: u64 = 0
+    loop {
+        videos_guardado(try videos_preparar_carpeta(v.carpeta))?
+        let intento = try gemini_ver(g)
+        let uso = UsoDeGemini { momento: videos_ahora(), modelo: v.modelo.clone(), investigacion: p.id, fuente: f.numero, segundos: 0, gasto: GeminiGasto {}, resultado: "fallido" }
+        let espera_ms: i64 = 0
+        let fallo = match intento {
+            .Ok(visto) => {
+                uso.segundos = g.duracion_s
+                uso.gasto = visto.gasto.clone()
+                uso.resultado = "visto"
+                videos_guardado(try Almacen.apuntar_uso(uso))?
+                return visto.clone()
+            }
+            .Err(e) => e.clone(),
+        }
+        match fallo {
+            .Cancelado => fail .Gemini { fallo: .Cancelado },
+            .Parar(_) => (),
+            .Diario => uso.resultado = "límite diario",
+            .PorMinuto(espera_s) => {
+                uso.resultado = "límite por minuto"
+                por_minuto += 1
+                if por_minuto < VIDEOS_INTENTOS_POR_MINUTO { espera_ms = std.num.max(1, std.num.min(espera_s ?? 60, 300)) * 1000 }
+            }
+            .Fallo { pasajero, contado, .. } => {
+                if contado { uso.segundos = g.duracion_s }
+                pasajeros += 1
+                if pasajero && pasajeros < VIDEOS_INTENTOS_PASAJEROS { espera_ms = v.pausa_ms.to_i64() * pasajeros.to_i64() * 3 + 1 }
+            }
+        }
+        videos_guardado(try Almacen.apuntar_uso(uso))?
+        if espera_ms == 0 { fail .Gemini { fallo } }
+        if fallo is .PorMinuto(_) {
+            videos_guardado(try Almacen.avisar_videos(p.id, "Gemini limita las peticiones por minuto: se sigue en ${espera_ms / 1000} segundos.", 0))?
+        }
+        if !videos_dormir(espera_ms) { fail .Gemini { fallo: .Cancelado } }
+        videos_guardado(try Almacen.avisar_videos(p.id, "", 0))?
+    }
+}
+
+priv fn videos_guardado(r: Result<(), FalloAlmacen>) fails { FalloVideo } {
+    if r is .Err(e) { fail .Almacen { motivo: e.motivo.clone() } }
+}
+
+priv fn videos_cerrar(id: i64, f: Fuente, estado: str, detalle: str, modelo: str, notas: Vec<Tramo>) needs { Almacen } fails { FalloAlmacen } {
+    Almacen.cerrar_video(id, VideoDeInvestigacion {
+        fuente: f.numero, titulo: "", motivo: "", estado: estado.clone(), detalle: detalle.clone(), modelo: modelo.clone(), notas: 0,
+    }, notas)?
+}
+
+/// Sin cuota por hoy: espera a que se renueve o termina incompleta, según lo pedido.
+priv fn videos_sin_cuota(p: Pendiente, v: Videos, motivo: str) needs { Almacen, std.sys.Clock } fails { FalloAlmacen } {
+    let ahora = videos_ahora()
+    if p.peticion.cuota_agotada == "esperar" {
+        let hasta = match v.espera_diaria_s {
+            .Some(s) => ahora + s,
+            // Un minuto de margen. Si la acaban de renovar y sigue igual, se prueba en una hora.
+            .None => if ahora - videos_dia(ahora) < 3600 { ahora + 3600 } else { videos_dia_siguiente(ahora) + 60 },
+        }
+        Almacen.avisar_videos(p.id, "$motivo. La investigación espera y sigue sola cuando se renueve.", hasta)?
+        return
+    }
+    let vistos: u64 = 0
+    let total: u64 = 0
+    if Almacen.investigacion(p.id)? is .Some(i) {
+        total = i.videos.elegidos.len()
+        for e in i.videos.elegidos { if e.estado == "visto" { vistos += 1 } }
+    }
+    Almacen.terminar_videos(p.id, "incompleta", "$motivo: se vieron $vistos de $total vídeos elegidos. El informe se puede redactar con lo recogido.", "$motivo.")?
+}
+
+priv fn videos_aviso_final(p: Pendiente) -> str needs { Almacen } fails { FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(p.id)? else { return "" }
+    let elegidos = i.videos.elegidos.len().to_i64()
+    if elegidos == 0 { return "Ningún vídeo recogido se puede ver: hacen falta vídeos de YouTube con duración conocida, de hasta ${videos_tope(p.peticion) / 60} minutos." }
+    let pedidos = p.peticion.videos ?? 0
+    if elegidos < pedidos { return "Se pidieron $pedidos vídeos y solo $elegidos se podían ver." }
+    ""
+}
+
+priv fn videos_preparar_carpeta(carpeta: str) needs { std.sys.Fs } fails { FalloAlmacen } {
+    try {
+        if std.sys.Fs.exists(carpeta)? { std.sys.Fs.remove_tree(carpeta)? }
+        std.sys.Fs.make_dir_all(carpeta)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede usar la carpeta de paso ($kind)" }
+    }
+}
+
+// --- Elegir ---
+
+priv struct VideoCandidato {
+    fuente: Fuente
+    /// Palabras del tema que aparecen en su título o en lo que se dice.
+    palabras: Vec<str>
+    puntos: f64
+}
+
+priv fn videos_tope(p: Peticion) -> i64 { if p.videos is .Some(_) { VIDEOS_CADA_UNO_S } else { VIDEOS_AUTOMATICO_CADA_UNO_S } }
+
+/// Los de más señal, del mejor al peor. La mitad de la nota es la relación con el tema; el resto,
+/// las vistas (en escala logarítmica) y cuánta gente reacciona.
+priv fn videos_elegir(p: Pendiente) -> Vec<VideoElegido> needs { Almacen } fails { FalloAlmacen } {
+    let buscadas = videos_palabras(p.tema)
+    let candidatos: Vec<VideoCandidato> = []
+    for f in Almacen.fuentes(p.id, 1, 1000)?.fuentes {
+        let duracion = f.duracion_s ?? 0
+        if f.canal != "youtube" || duracion < 1 || duracion > videos_tope(p.peticion) { continue }
+        candidatos.push(videos_puntuar(f, buscadas, Almacen.texto_de_fuente(p.id, f.numero)?))
+    }
+    candidatos.sort_by_key { c => std.f64.round(c.puntos * -1_000_000.0).to_i64() }
+    let cuantos = match p.peticion.videos { .Some(n) => n.to_u64(), .None => VIDEOS_EN_AUTOMATICO }
+    let elegidos: Vec<VideoElegido> = []
+    let total: i64 = 0
+    for n in 0..candidatos.len() {
+        if elegidos.len() >= cuantos { break }
+        let duracion = candidatos[n].fuente.duracion_s ?? 0
+        if p.peticion.videos is .None && total + duracion > VIDEOS_AUTOMATICO_TOTAL_S { continue }
+        total += duracion
+        elegidos.push(VideoElegido { fuente: candidatos[n].fuente.numero, motivo: videos_motivo(candidatos[n], n + 1, candidatos.len()) })
+    }
+    elegidos
+}
+
+priv fn videos_puntuar(f: Fuente, buscadas: Vec<str>, tramos: Vec<Tramo>) -> VideoCandidato {
+    let titulo = std.text.lower(f.titulo)
+    let dicho = std.text.Builder.new()
+    for t in tramos { dicho.push_str(" "); dicho.push_str(std.text.lower(t.texto)) }
+    let transcripcion = std.text.Builder.finish(move dicho)
+    let palabras: Vec<str> = []
+    let relacion: f64 = 0.0
+    for b in buscadas {
+        let vale: f64 = if titulo.contains(b) { 1.0 } else if transcripcion.contains(b) { 0.6 } else { 0.0 }
+        if vale > 0.0 { palabras.push(b.clone()) }
+        relacion += vale / buscadas.len().to_f64()
+    }
+    let vistas = std.num.max(f.metricas.vistas ?? 0, 0)
+    let reacciones = std.num.max(f.metricas.me_gusta ?? 0, 0) + std.num.max(f.metricas.comentarios ?? 0, 0)
+    // Diez millones de vistas o una reacción por cada veinte vistas dan la nota más alta.
+    let alcance = videos_hasta_uno(std.f64.log10((vistas + 1).to_f64()) / 7.0)
+    let interes = videos_hasta_uno(reacciones.to_f64() * 20.0 / (vistas + 1).to_f64())
+    VideoCandidato { fuente: f.clone(), palabras, puntos: relacion * 0.5 + alcance * 0.35 + interes * 0.15 }
+}
+
+priv fn videos_hasta_uno(x: f64) -> f64 { if x > 1.0 { 1.0 } else { x } }
+
+/// Las palabras del tema que dicen algo: sin repetir y de cuatro letras o más, o con cifras.
+priv fn videos_palabras(tema: str) -> Vec<str> {
+    let limpio = ""
+    for c in std.text.lower(tema).chars() { limpio.push(if std.text.is_alphanumeric(c) { std.text.from_scalar(c) } else { " " }) }
+    let palabras: Vec<str> = []
+    for palabra in std.text.split_whitespace(limpio) {
+        let con_cifras = false
+        for i in 0..palabra.len() { con_cifras = con_cifras || std.text.is_ascii_digit(palabra.byte(i)) }
+        if palabra.char_count() < 4 && !con_cifras { continue }
+        let vacia = false
+        for v in ["para", "como", "cómo", "sobre", "desde", "entre", "with", "from", "that", "what", "about"] { vacia = vacia || v == palabra }
+        for ya in palabras { vacia = vacia || ya == palabra }
+        if !vacia { palabras.push(palabra.clone()) }
+    }
+    palabras
+}
+
+priv fn videos_motivo(c: VideoCandidato, puesto: u64, total: u64) -> str {
+    let m = c.fuente.metricas
+    let cifras: Vec<str> = []
+    if m.vistas is .Some(n) { cifras.push("$n vistas") }
+    if m.me_gusta is .Some(n) { cifras.push("$n me gusta") }
+    if m.comentarios is .Some(n) { cifras.push("$n comentarios") }
+    let metricas = if cifras.is_empty() { "no se conocen sus métricas" } else { "tiene ${std.text.join(cifras, ", ")}" }
+    let citadas: Vec<str> = []
+    for p in c.palabras { citadas.push("«$p»") }
+    let relacion = if citadas.is_empty() { "no usa las palabras del tema" } else { "habla de ${std.text.join(citadas, ", ")}" }
+    let s = c.fuente.duracion_s ?? 0
+    let cero = if s % 60 < 10 { "0" } else { "" }
+    "Puesto $puesto de $total por señal: $metricas; $relacion; dura ${s / 60}:$cero${s % 60}, que cabe en la cuota."
+}
+
+// --- El día de la cuota: empieza a medianoche en la hora del Pacífico ---
+
+/// Cuándo empezó, en segundos desde 1970.
+priv fn videos_dia(ahora: i64) -> i64 { videos_medianoche((ahora - videos_desfase(ahora)) / 86_400) }
+
+priv fn videos_dia_siguiente(ahora: i64) -> i64 { videos_medianoche((ahora - videos_desfase(ahora)) / 86_400 + 1) }
+
+/// El cambio de hora es a las 2, así que a medianoche todavía rige la de antes.
+priv fn videos_medianoche(dia: i64) -> i64 {
+    let con_verano = dia * 86_400 + 7 * 3600
+    if videos_desfase(con_verano) == 7 * 3600 { con_verano } else { con_verano + 3600 }
+}
+
+/// Segundos que va por detrás de UTC: 7 horas del segundo domingo de marzo al primero de
+/// noviembre, y 8 el resto del año.
+priv fn videos_desfase(momento: i64) -> i64 {
+    let ano = std.time.utc(std.time.Timestamp { ns: momento * 1_000_000_000 }).date.year
+    let empieza = videos_domingo("$ano-03-08") * 86_400 + 10 * 3600
+    let acaba = videos_domingo("$ano-11-01") * 86_400 + 9 * 3600
+    if momento >= empieza && momento < acaba { 7 * 3600 } else { 8 * 3600 }
+}
+
+/// El primer domingo desde esa fecha, en días desde 1970, que fue jueves.
+priv fn videos_domingo(fecha: str) -> i64 {
+    let .Ok(f) = try std.time.parse_date(fecha) else { return 0 }
+    let dia = std.time.days_from_civil(f)
+    dia + (7 - (dia + 4) % 7) % 7
+}
