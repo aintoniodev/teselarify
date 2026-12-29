@@ -423,90 +423,28 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 
 ## Dónde está cada cosa
 
-| Archivo | Qué hace |
+El principio de cada archivo de `src/` dice qué hace. El nombre empieza por la parte a la que pertenece:
+
+| Archivos | Qué hacen |
 |---|---|
-| `src/principal.blood` | Arranque y parada |
-| `src/configuracion.blood` | Variables de entorno |
-| `src/servidor.blood` | Rutas HTTP |
-| `src/acceso.blood` | Qué peticiones se aceptan |
-| `src/peticion.blood` | Qué se puede pedir en una investigación |
-| `src/plan.blood` | El plan: completarlo, comprobarlo, repartirlo e iniciarlo |
-| `src/filtros.blood` | Qué fuentes se descartan, en qué orden se leen y qué no puede cumplir cada canal |
-| `src/estimacion.blood` | Tiempo, cuota y avisos de un plan |
-| `src/recogida.blood` | Recoge, continúa, cancela y decide cuándo parar |
-| `src/estudio.blood` | Estudiar una sola dirección: cuáles se admiten y qué les falta |
-| `src/canales.blood` | Lista de canales y cómo añadir uno |
-| `src/youtube.blood` | El canal de YouTube |
-| `src/papers.blood` | El canal de papers: OpenAlex y arXiv |
-| `src/tiktok.blood` | El canal de TikTok |
-| `src/instagram.blood` | El canal de Instagram |
-| `src/elegidas.blood` | Cuentas y enlaces concretos de una petición |
-| `src/descarga.blood` | Páginas por HTTPS, con curl |
-| `src/videos.blood` | Elige los vídeos, los ve y espera la cuota |
-| `src/gemini.blood` | Una petición a Gemini y sus errores |
-| `src/clave.blood` | Lee la clave de Gemini y la tacha de cualquier texto |
-| `src/desactivados.blood` | Canales desactivados y su motivo |
-| `src/citas.blood` | Busca una cita en el texto de su fuente |
-| `src/informe.blood` | Secciones del informe y cuándo se acepta |
-| `src/origenes.blood` | Une las fuentes que comparten origen y las cuenta |
-| `src/enlaces.blood` | Qué enlaces llevan a la misma pieza |
-| `src/huella.blood` | Reconoce textos casi idénticos |
-| `src/guia.blood` | Partes de una guía y cuándo se acepta |
-| `src/cifras.blood` | Comprueba que una cifra está en su cita |
-| `src/buscables.blood` | En qué tipos de contenido se busca, y cómo añadir uno |
-| `src/buscador.blood` | El índice de palabras y cómo se consulta |
-| `src/palabras.blood` | Parte un texto en palabras sin tildes, mayúsculas ni signos |
-| `src/explorador.blood` | Filtra las fuentes y decide cuáles parecen ruido |
-| `src/parecidas.blood` | Cuándo un tema ya está investigado |
-| `src/mcp.blood` | Herramientas para agentes |
-| `src/mcp_plan.blood` | Planificar, estimar e iniciar |
-| `src/mcp_busqueda.blood` | Buscar y explorar |
-| `src/mcp_informe.blood` | Entregar y leer el informe |
-| `src/informe_visual.blood` | Los hallazgos visuales y su minuto |
-| `src/mcp_videos.blood` | Leer las notas de un vídeo |
-| `src/mcp_guia.blood` | Pedir y entregar guías |
-| `src/mcp_estudio.blood` | Estudiar una dirección desde un agente |
-| `src/panel.blood` | El marco y las páginas comunes del panel |
-| `src/panel_estilo.blood`, `src/panel_guion.blood` | Su hoja de estilo, con las piezas reutilizables, y lo que añade JavaScript |
-| `src/inicio.blood`, `src/panel_inicio.blood` | Las cifras y sugerencias del inicio, y sus páginas |
-| `src/panel_resumen.blood`, `src/panel_grafico.blood` | El resumen de un informe, los gráficos y cómo se escriben las cifras |
-| `src/almacen_panel.blood` | Las consultas del inicio, la lista y el resumen |
-| `src/lanzador.blood` | Inicia los agentes que se piden desde el panel, los vigila y acaba con ellos |
-| `src/agente.blood` | Con qué órdenes se encierra a Claude Code y a Codex, qué cuentan y por qué fallan |
-| `src/encargo.blood` | Los textos con los que se les encarga el trabajo |
-| `src/mcp_encargo.blood`, `src/credencial.blood` | Lo que puede hacer un agente iniciado desde el panel, y su credencial |
-| `src/panel_agente.blood`, `src/servidor_agente.blood` | Elegir agente y ver cómo va, y sus rutas |
-| `src/almacen_lanzamiento.blood` | Los encargos guardados y la última elección |
-| `src/panel_plan.blood` | Formulario del plan y su estimación |
-| `src/panel_informe.blood` | El informe y sus citas en el panel |
-| `src/panel_buscar.blood` | El buscador en el panel, y cómo se señala lo encontrado |
-| `src/panel_explorar.blood` | Las fuentes y sus filtros en el panel |
-| `src/panel_videos.blood` | Vídeos vistos, sus notas y los hallazgos visuales |
-| `src/panel_origenes.blood` | Menciones y orígenes en el panel |
-| `src/panel_guia.blood` | La guía en el panel |
-| `src/servidor_guia.blood` | Rutas de la guía |
-| `src/exportar.blood` | Qué lleva un informe exportado, también lo que se buscó y se descartó, y qué no puede salir |
-| `src/exportar_html.blood`, `src/exportar_markdown.blood`, `src/exportar_pdf.blood` | Los tres formatos |
-| `src/servidor_exportar.blood`, `src/panel_exportar.blood`, `src/mcp_exportar.blood` | La descarga, su formulario y su herramienta |
-| `src/panel_estudio.blood`, `src/servidor_estudio.blood` | El campo para pegar una dirección y la página de su estudio |
-| `src/almacen.blood` | Datos guardados, en SQLite |
-| `src/servidor_plan.blood` | Rutas del formulario del plan |
-| `src/almacen_plan.blood` | Planes, tiempos medidos y cuota vista |
-| `src/almacen_videos.blood` | Vídeos elegidos, notas y uso de Gemini |
-| `src/almacen_guia.blood` | Guías guardadas y pedidas |
-| `src/almacen_estudio.blood` | Encuentra el estudio de una dirección o crea otro |
-| `src/programas.blood` | La única pieza que lanza programas externos |
-| `pruebas/arnes.py` | Servidor de prueba y programas falsos |
-| `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
-| `pruebas/navegador.py` | Un Chromium de verdad para abrir el panel y lo exportado |
-| `pruebas/medir_panel.py` | Mide el panel con 200 investigaciones y una de 1.000 fuentes |
-| `pruebas/medir_exportar.py` | Mide la exportación con 1.000 fuentes |
-| `pruebas/medir_buscador.py` | Mide el buscador con 1.000 fuentes largas |
-| `pruebas/agente_falso.py` | El Claude Code y el Codex de las pruebas |
-| `pruebas/real_agente.py` | Comprobación con Claude Code o Codex de verdad |
-| `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
-| `pruebas/real_gemini.py` | Una comprobación con YouTube y Gemini de verdad |
-| `pruebas/gemini_falso.py` | El `curl` de las pruebas de Gemini |
-| `pruebas/papers_falso.py` | El `curl` de las pruebas de papers |
-| `pruebas/redes_falsas.py` | Páginas inventadas de TikTok e Instagram |
-| `pruebas/redes_curl_falso.py`, `pruebas/chromium_falso.py` | El curl y el Chromium de las pruebas |
+| `principal`, `configuracion` | Arranque, parada y variables de entorno |
+| `servidor*`, `acceso` | Rutas HTTP y qué peticiones se aceptan |
+| `panel*`, `inicio` | Las páginas, y las cifras y sugerencias del inicio. `panel_estilo` tiene las piezas reutilizables, y `panel_guion`, el JavaScript |
+| `mcp*`, `credencial` | Las herramientas para agentes. `mcp_encargo` y `credencial` limitan lo que puede hacer uno iniciado desde el panel |
+| `peticion`, `opciones`, `plan`, `filtros`, `estimacion`, `parecidas` | Qué se pide, cómo se reparte, qué se descarta, cuánto tarda y si ya está hecho |
+| `recogida`, `estados`, `tareas` | La recogida de principio a fin, los estados de una investigación y lo común de las tareas de fondo |
+| `canales`, `elegidas`, `desactivados` | Lista de canales y en qué se diferencian, cuentas y enlaces concretos, y canales que no se usan |
+| `youtube`, `papers`, `tiktok`, `instagram`, `descarga` | Cada canal, y las páginas que se bajan con `curl` |
+| `videos`, `gemini`, `clave` | Elegir y ver vídeos, y la clave de Gemini |
+| `informe*`, `guia`, `citas`, `cifras` | Cuándo se acepta un informe o una guía |
+| `origenes`, `enlaces`, `huella` | Menciones y orígenes independientes |
+| `buscador`, `buscables`, `palabras`, `explorador` | Buscar en lo guardado y filtrar fuentes |
+| `estudio` | Estudiar una sola dirección |
+| `exportar*` | El informe en HTML, PDF y Markdown |
+| `lanzador`, `agente`, `encargo` | Iniciar a Claude Code o Codex, vigilarlos y qué se les encarga |
+| `almacen*` | Datos guardados, en SQLite |
+| `programas` | La única pieza que lanza programas externos |
+
+En `pruebas/`, los `test_*.py` son las pruebas; los `*_falso.py` y `redes_falsas.py`, los programas inventados que usan; los `medir_*.py` miden con muchos datos, y los `real_*.py` prueban con servicios de verdad y gastan cuota. `arnes.py` arranca el servidor y `navegador.py`, un Chromium. `datos/` guarda bases de versiones anteriores, hechas con `guardar_base.py`.
+
+Para cambiar el código, lee antes [cómo ampliarlo](docs/ampliar.md).

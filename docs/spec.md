@@ -77,10 +77,10 @@ La base iguala las funciones que describe el artículo de Eciton. Los addons, co
 
 - Una buena prueba usa Teselarify desde fuera y comprueba lo que recibe el usuario o el agente, no funciones internas.
 - **Un único punto de prueba**: la frontera HTTP y MCP del servidor, con los programas externos sustituidos por otros falsos que devuelven respuestas grabadas.
+- **La excepción**: lo que desde fuera no se puede provocar, como que pasen meses, datos de una versión anterior o un disco que falla, se prepara cambiando la base de datos. Solo se hace con `Servidor.guardado` y `Servidor.usar_datos_de`, en `pruebas/arnes.py`; lo que se comprueba sigue siendo la respuesta HTTP o MCP.
 - Con esos programas se prueban también cuota agotada, canal caído, salida cortada, programa colgado, cita inventada, texto con órdenes para el agente y reinicio a mitad de una investigación.
 - La exportación y el panel se comprueban en un navegador.
 - Las pruebas con servicios reales se lanzan a mano: dependen de cuotas y de webs que cambian.
-- No hay pruebas previas en este repo.
 
 ## Out of Scope
 

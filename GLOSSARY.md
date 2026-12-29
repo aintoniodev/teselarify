@@ -52,6 +52,10 @@ _Avoid_: Transcripción, fotograma
 Una afirmación del informe que se apoya en notas de vídeo y enlaza a su minuto.
 _Avoid_: Captura
 
+**Encargo**:
+El trabajo que se pide a un agente: proponer un plan, redactar un informe o escribir una guía.
+_Avoid_: Tarea, prompt, petición
+
 **Addon**:
 Una mejora opcional que se compara con la réplica base antes de adoptarse.
 _Avoid_: Plugin, modo
