@@ -8,6 +8,7 @@ import sqlite3
 import unittest
 
 from arnes import PruebaConServidor, con_subtitulos, video
+from redes_falsas import poner_red, tiktok_clave, tiktok_cuenta, tiktok_video
 
 HILO = "https://x.com/inventada/status/1790000000000000001"
 
@@ -131,6 +132,30 @@ class MismaPieza(Origenes):
         numero = self.recogida(fuente(1), fuente(2, enlaces=f"Original: https://youtu.be/{clave(1)}?si=abc"), fuente(3))
         [c] = self.contar(numero, consenso(1, 2, 3))
         self.assertEqual(self.grupos(c), [[1, 2], [3]])
+
+    def test_tambien_entre_canales_distintos(self):
+        post = tiktok_clave()
+        descripcion = f"Resumo en un minuto lo que cuenta este hilo {HILO}"
+        poner_red(self.servidor.programas, {**tiktok_cuenta("sodio", [(post, descripcion)]), **tiktok_video("sodio", post, descripcion)})
+        self.servidor.programas.youtube([fuente(1, enlaces=HILO), fuente(2)])
+        numero = self.servidor.investigar(
+            max_fuentes=3, canales=["tiktok", "youtube"], cuentas=[{"canal": "tiktok", "cuenta": "@sodio"}]
+        )
+        self.servidor.esperar_estado(numero, "redactando")
+        numeros = {f["canal"] + f["titulo"][-1]: f["numero"] for f in self.servidor.usar("listar_fuentes", id=numero)["fuentes"]}
+        [tiktok] = [n for t, n in numeros.items() if t.startswith("tiktok")]
+        uno, dos = numeros["youtube1"], numeros["youtube2"]
+        citas = [
+            {"fuente": tiktok, "texto": "Resumo en un minuto lo que cuenta"},
+            {"fuente": uno, "texto": frase(1)},
+            {"fuente": dos, "texto": frase(2)},
+        ]
+        resto = informe()
+        cuerpo = json.loads(json.dumps(resto).replace(json.dumps(cita(1)), json.dumps(citas[1])))
+        cuerpo["consenso"] = [{"afirmacion": "a", "explicacion": "b", "citas": citas}]
+        self.servidor.usar("entregar_informe", id=numero, **cuerpo)
+        [c] = self.servidor.usar("leer_informe", id=numero)["informe"]["consenso"]
+        self.assertEqual(self.grupos(c["recuento"]), [[tiktok, uno], [dos]])
 
     def test_lo_que_se_repite_en_muchas_descripciones_no_une(self):
         generico = " ".join(
