@@ -376,6 +376,7 @@ class LanzarInforme(ConAgentes, Informes):
         self.agente([usar("listar_fuentes", id=numero), usar("leer_fuente", id=numero, numero=1), usar("leer_fuente", id=numero, numero=3), usar("entregar_informe", id=numero, **informe())])
         self.encargar(f"/investigaciones/{numero}/agente")
         self.servidor.esperar_estado(numero, "completa")
+        self.assertTrue(esperar_a(lambda: len(self.apuntes("usado")) == 4, 15))
         lista, fuente, vacia, _ = [x["respuesta"]["result"] for x in self.apuntes("usado")]
         self.assertNotIn("structuredContent", lista)
         texto = lista["content"][0]["text"]

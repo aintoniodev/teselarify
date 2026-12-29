@@ -6,7 +6,7 @@ import sys
 import time
 import unittest
 
-from arnes import RAIZ, PruebaConServidor, video
+from arnes import RAIZ, PruebaConServidor, esperar_a, video
 
 
 def dia(hace_dias):
@@ -358,9 +358,7 @@ class ConOtrosCanales(ConPapers):
         self.papers([de_openalex(1)], modo_arxiv="sin red")
         self.servidor.programas.retener("aaaaaaaaa01")
         numero = self.servidor.investigar(max_fuentes=10, canales=["papers", "youtube"])
-        tope = time.monotonic() + 10
-        while not self.servidor.programas.veces_leido("aaaaaaaaa01") and time.monotonic() < tope:
-            time.sleep(0.02)
+        self.assertTrue(esperar_a(lambda: self.servidor.programas.veces_leido("aaaaaaaaa01"), 20))
         self.servidor.parar()
         self.servidor.programas.soltar("aaaaaaaaa01")
         self.servidor.arrancar()

@@ -1,9 +1,8 @@
 """Cuánto tardará, qué cuota usará y de qué se avisa."""
 
-import time
 import unittest
 
-from arnes import PruebaConServidor, video
+from arnes import PruebaConServidor, esperar_a, video
 from test_gemini import DIARIO, DOS, GRAFICA, UNO, ConGemini, notas
 from test_papers import de_openalex, poner_papers
 
@@ -84,11 +83,10 @@ class CuotaDeOpenAlex(ConEstimacion):
         poner_papers(
             self.servidor.programas,
             [de_openalex(n) for n in range(1, 12)],
-            cuota=("0.002", "0.1", "5"),
+            cuota=("0.002", "0.1", "3600"),
         )
         numero = self.servidor.investigar(canales=["papers"], max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
-        visto = time.monotonic()
         e = self.estimar(canales=["papers"], por_canal=[{"canal": "papers", "busquedas": [f"b{n}" for n in range(9)]}])
         c = self.cuota("OpenAlex", e)
         self.assertEqual((c["cuota"]["restante"], c["cuota"]["limite"], c["cabe"]), (2, 100, False))
@@ -99,9 +97,10 @@ class CuotaDeOpenAlex(ConEstimacion):
         [suya] = [c for c in self.servidor.usar("consultar_cuota")["cuotas"] if c["servicio"] == "OpenAlex"]
         self.assertEqual(suya["restante"], 2)
 
-        # Cuando se renueva, lo que dijo ya no vale.
-        time.sleep(max(0, 6 - (time.monotonic() - visto)))
-        self.assertIn("no se conoce cuánta queda", self.servidor.ver("/planes/nuevo").texto)
+    def test_cuando_se_renueva_lo_que_dijo_openalex_ya_no_vale(self):
+        poner_papers(self.servidor.programas, [de_openalex(n) for n in range(1, 12)], cuota=("0.002", "0.1", "1"))
+        self.servidor.esperar_estado(self.servidor.investigar(canales=["papers"], max_fuentes=10), "redactando")
+        self.assertTrue(esperar_a(lambda: "no se conoce cuánta queda" in self.servidor.ver("/planes/nuevo").texto, 15))
 
 
 class CuotaDeGemini(ConEstimacion, ConGemini):

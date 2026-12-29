@@ -1,7 +1,5 @@
 """Qué dice Teselarify cuando no puede arrancar."""
 
-import contextlib
-import sqlite3
 import subprocess
 import unittest
 
@@ -67,7 +65,7 @@ class Arranque(unittest.TestCase):
         self.servidor.arrancar()
         self.servidor.parar()
         archivo = self.servidor.datos / "teselarify.db"
-        with contextlib.closing(sqlite3.connect(archivo)) as base:
+        with self.servidor.guardado(reiniciar=False) as base:
             base.execute("PRAGMA user_version = 99")
         antes = archivo.read_bytes()
         r = self.intentar()

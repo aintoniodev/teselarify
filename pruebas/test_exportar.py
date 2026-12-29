@@ -6,7 +6,6 @@ import html
 import pathlib
 import re
 import shutil
-import sqlite3
 import subprocess
 import time
 import unittest
@@ -128,12 +127,9 @@ class EnHtml(ConInforme):
         self.assertNotIn("unsafe", politica[1])
 
     def test_una_direccion_que_no_es_web_no_se_enlaza(self):
-        self.servidor.parar()
-        with sqlite3.connect(self.servidor.datos / "teselarify.db") as db:
+        with self.servidor.guardado() as db:
             db.execute("UPDATE fuentes SET enlace = 'javascript:window.malo=1' WHERE numero = 2")
             db.execute("UPDATE candidatas SET enlace = 'data:text/html,malo' WHERE estado = 'fallida'")
-        db.close()
-        self.servidor.arrancar()
         for formato in ("html", "markdown"):
             texto = self.exportar(formato).texto
             self.assertNotIn("javascript:window", texto)

@@ -1,7 +1,5 @@
 """Repetir un tema: cuándo se ofrece el informe que ya hay y cuándo se investiga de nuevo."""
 
-import contextlib
-import sqlite3
 import unittest
 import urllib.parse
 
@@ -32,14 +30,11 @@ class Repetir(PruebaConServidor):
 
     def envejecer(self, numero, dias):
         """Cambia la fecha del informe: es la única forma de no esperar días."""
-        self.servidor.parar()
-        with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
+        with self.servidor.guardado() as base:
             base.execute(
                 "UPDATE informes SET creado_en = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) WHERE investigacion = ?",
                 (f"-{dias} days", numero),
             )
-            base.commit()
-        self.servidor.arrancar()
 
     def test_un_tema_igual_devuelve_el_informe_que_ya_hay_y_no_inicia_nada(self):
         numero = self.completa("Las baterías de sodio")
@@ -135,7 +130,9 @@ class Repetir(PruebaConServidor):
         numero = self.completa("Baterías de sodio")
         self.envejecer(numero, 6)
         self.assertEqual(self.iniciar("Baterías de sodio")["id"], numero)
-        self.assertNotEqual(self.iniciar("Baterías de sodio", reciente_dias=5)["id"], numero)
+        otra = self.iniciar("Baterías de sodio", reciente_dias=5)["id"]
+        self.assertNotEqual(otra, numero)
+        self.servidor.usar("cancelar_investigacion", id=otra)
         self.envejecer(numero, 8)
         self.assertEqual(self.iniciar("Baterías de sodio", reciente_dias=9)["id"], numero)
         self.assertNotEqual(self.iniciar("Baterías de sodio")["id"], numero)

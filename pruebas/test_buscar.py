@@ -1,10 +1,8 @@
 """El buscador: qué encuentra en fuentes e informes, y adónde lleva cada resultado."""
 
-import contextlib
 import html
 import json
 import re
-import sqlite3
 import unittest
 import urllib.parse
 
@@ -376,16 +374,9 @@ class VideosVistos(test_gemini.ConGemini):
         self.assertEqual([f["fuente"]["numero"] for f in self.servidor.usar("explorar_fuentes", id=numero, texto="sueldan")["fuentes"]], [2])
 
     def test_las_notas_guardadas_antes_del_buscador_se_indexan_al_actualizar(self):
-        self.completa()
+        """La versión 6 de los datos ya tenía notas y todavía no tenía buscador."""
         self.servidor.parar()
-        with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
-            # Deshace la migración del buscador y las que van detrás.
-            for tabla in ["indice", "trozos", "indexados", "por_indexar", "tiempos", "cuotas", "lanzamientos", "ajustes"]:
-                base.execute(f"DROP TABLE {tabla}")
-            base.execute("DROP INDEX candidatas_por_estado")
-            base.execute("ALTER TABLE investigaciones DROP COLUMN iniciada_en")
-            base.execute("PRAGMA user_version = 6")
-            base.commit()
+        self.servidor.usar_datos_de(6)
         self.servidor.arrancar()
         self.assertTrue(esperar_a(lambda: self.servidor.usar("buscar", texto="sodio")["sin_indexar"] == 0))
         self.assertEqual(marcado(self.encontrar("operario suelda", "notas")[1]), "operario suelda")
@@ -415,7 +406,7 @@ class BaseAnterior(ConBiblioteca):
         self.servidor.datos.mkdir()
         tramos = [{"texto": "Aquí se dice que el Sodio es"}, {"texto": "mucho más barato"}]
         informe = {"veredicto": {"texto": "El sodio compensa.", "citas": [{"numero": 1, "fuente": 1, "texto": "el Sodio es"}]}}
-        with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
+        with self.servidor.guardado(reiniciar=False) as base:
             base.executescript(ESQUEMA_ANTERIOR)
             base.execute("INSERT INTO investigaciones (tema, estado, creada_en) VALUES ('Antigua', 'completa', '2026-01-01T00:00:00Z')")
             base.execute("INSERT INTO informes VALUES (1, '2026-01-01T00:00:00Z', ?)", (json.dumps(informe),))
@@ -424,7 +415,6 @@ class BaseAnterior(ConBiblioteca):
                     "INSERT INTO fuentes VALUES (NULL, 1, ?, 'youtube', ?, 'Ana', 'https://www.youtube.com/', NULL, '{}', NULL, 'subtítulos', 'es', '', ?)",
                     (n, f"Fuente {n}", json.dumps(tramos)),
                 )
-            base.commit()
 
     def test_lo_guardado_antes_de_que_hubiera_buscador_se_indexa_al_actualizar(self):
         self.assertTrue(esperar_a(lambda: self.buscar("sodio")["sin_indexar"] == 0))

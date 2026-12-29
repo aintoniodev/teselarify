@@ -1,6 +1,5 @@
 """Planificar una investigación: guardar, corregir, iniciar, repartir y buscar varias cosas."""
 
-import time
 import unittest
 import urllib.parse
 
@@ -53,7 +52,8 @@ class Plan(ConPlan):
         # No empieza sola, ni al guardarla ni tras un reinicio.
         self.servidor.parar()
         self.servidor.arrancar()
-        time.sleep(0.4)
+        # La cola ya ha avanzado: si fuera a empezar sola, iría delante.
+        self.servidor.esperar_estado(self.servidor.investigar("Otra", canales=["x"], max_fuentes=10), "fallida")
         self.assertEqual(self.servidor.usar("consultar_investigacion", id=plan["id"])["estado"], "planificada")
         self.assertEqual(self.servidor.programas.llamadas(), [])
 

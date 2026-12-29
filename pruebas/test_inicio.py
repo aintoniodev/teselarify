@@ -1,11 +1,9 @@
 """El inicio, la lista y el resumen de un informe: de dónde salen sus cifras y qué dicen si no hay."""
 
-import contextlib
 import datetime
 import html
 import json
 import re
-import sqlite3
 import unittest
 import urllib.parse
 
@@ -40,9 +38,8 @@ class Vacio(PruebaConServidor):
         self.assertIn("Todavía no hay investigaciones", self.servidor.ver("/investigaciones").texto)
 
     def test_si_no_se_puede_leer_lo_guardado_lo_dice(self):
-        with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
+        with self.servidor.guardado(reiniciar=False) as base:
             base.execute("ALTER TABLE investigaciones RENAME TO otra")
-            base.commit()
         for ruta in ("/", "/investigaciones"):
             with self.subTest(ruta=ruta):
                 r = self.servidor.ver(ruta)
@@ -74,14 +71,11 @@ class Inicio(Informes):
 
     def test_lo_antiguo_se_agrupa_por_meses_y_lo_que_no_cabe_se_dice(self):
         self.recogida(), self.recogida(tema="Otro"), self.recogida(tema="Tercero")
-        self.servidor.parar()
         hoy = datetime.datetime.now(datetime.timezone.utc)
-        with sqlite3.connect(self.servidor.datos / "teselarify.db") as db:
+        with self.servidor.guardado() as db:
             for numero, dias in ((1, 800), (2, 150)):
                 fecha = (hoy - datetime.timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 db.execute("UPDATE investigaciones SET iniciada_en = ? WHERE id = ?", (fecha, numero))
-        db.close()
-        self.servidor.arrancar()
         pagina = self.servidor.ver("/").texto
         self.assertIn("Fuentes por mes", pagina)
         self.assertIn("Antes de eso hay 3 más", pagina)
@@ -185,14 +179,11 @@ class ResumenConVideos(ConGemini):
 
     def entregar(self, numero, visual, vacio):
         # El vídeo inventado no tiene subtítulos: se guarda el informe como quedaría.
-        self.servidor.parar()
         citada = {**visual["citas"][0], "numero": 1}
         contenido = {"veredicto": {"texto": "x", "citas": []}, **vacio, "visuales": [{**visual, "citas": [citada]}]}
-        with sqlite3.connect(self.servidor.datos / "teselarify.db") as db:
+        with self.servidor.guardado() as db:
             db.execute("INSERT INTO informes VALUES (?, '2099-01-01T00:00:00Z', ?)", (numero, json.dumps(contenido)))
             db.execute("UPDATE investigaciones SET estado = 'completa' WHERE id = ?", (numero,))
-        db.close()
-        self.servidor.arrancar()
 
 
 def guia_corta(suya):

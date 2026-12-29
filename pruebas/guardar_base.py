@@ -3,7 +3,8 @@
     TESELARIFY_BINARIO=ruta/a/esa/version python3 pruebas/guardar_base.py
 
 La deja en pruebas/datos/version-N.db.gz, donde N es su versión de los datos. La 1 está completa y
-con informe. La 2 se cortó de golpe con una fuente leída y otra a medias.
+con informe. La 2 se cortó de golpe con una fuente leída y otra a medias. La de la versión 6 es otra: una
+completa con notas de vídeo, para probar que el buscador las encuentra.
 """
 
 import contextlib

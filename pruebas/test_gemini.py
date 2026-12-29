@@ -322,7 +322,8 @@ class Cuota(ConGemini):
         self.servidor.arrancar()
         i = self.servidor.usar("consultar_investigacion", id=numero)
         self.assertEqual((i["estado"], bool(i["videos"]["espera_hasta"])), ("viendo vídeos", True))
-        time.sleep(0.5)
+        # Quien ve los vídeos ya ha dado otra vuelta.
+        self.recoger("redactando", videos=0)
         self.assertEqual(len(self.peticiones()), pedidas)
         self.assertEqual(self.servidor.usar("cancelar_investigacion", id=numero)["estado"], "cancelada")
 

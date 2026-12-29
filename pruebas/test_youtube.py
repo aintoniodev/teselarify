@@ -1,7 +1,6 @@
 """Una investigación con YouTube: qué recoge, qué falla y cómo sigue."""
 
 import signal
-import time
 import unittest
 import urllib.parse
 
@@ -349,7 +348,6 @@ class Seguir(PruebaConServidor):
     def test_el_avance_se_ve_mientras_recoge_y_no_ocupa_a_los_demas(self):
         numero = self.empezar_y_parar_en("aaaaaaaaaa3")
         en_cola = [self.servidor.investigar(f"Otro {n}", max_fuentes=10) for n in range(5)]
-        antes = time.monotonic()
         i = self.servidor.usar("consultar_investigacion", id=numero)
         self.assertEqual((i["estado"], i["fuentes"]), ("recogiendo", 2))
         self.assertEqual(i["canales"][0]["terminado"], False)
@@ -359,7 +357,8 @@ class Seguir(PruebaConServidor):
         self.assertIn('src="/panel.js"', panel)
         self.assertIn("data-en-marcha", self.servidor.ver("/panel.js").texto)
         self.assertEqual(self.servidor.usar("consultar_investigacion", id=en_cola[0])["estado"], "en cola")
-        self.assertLess(time.monotonic() - antes, 2)
+        # Todo se ha contestado con el vídeo aún sin leer.
+        self.assertEqual(self.servidor.usar("consultar_investigacion", id=numero)["fuentes"], 2)
 
         self.servidor.programas.soltar("aaaaaaaaaa3")
         self.servidor.esperar_estado(numero, "redactando")
@@ -377,7 +376,8 @@ class Seguir(PruebaConServidor):
 
         self.servidor.parar()
         self.servidor.arrancar()
-        time.sleep(0.5)
+        # La cola ya ha avanzado: si la cancelada fuera a seguir, iría delante.
+        self.servidor.esperar_estado(self.servidor.investigar("Otro", max_fuentes=10), "redactando")
         i = self.servidor.usar("consultar_investigacion", id=numero)
         self.assertEqual((i["estado"], i["fuentes"]), ("cancelada", 2))
         self.assertEqual(self.servidor.programas.veces_leido("aaaaaaaaaa4"), 0)

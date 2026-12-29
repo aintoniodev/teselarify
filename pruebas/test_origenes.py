@@ -1,10 +1,8 @@
 """Cuántos orígenes hay detrás de cada consenso, quién ha unido las fuentes y qué no se sabe."""
 
-import contextlib
 import html
 import json
 import random
-import sqlite3
 import unittest
 
 from arnes import PruebaConServidor, con_subtitulos, video
@@ -328,14 +326,12 @@ class DatosAnteriores(Origenes):
         numero = self.recogida(fuente(1, DISTINTOS[0]), fuente(2, DISTINTOS[0]), fuente(3, DISTINTOS[1]))
         cerrado = self.recogida(fuente(1), fuente(2))
         self.contar(cerrado, consenso(1, 2))
-        self.servidor.parar()
-        with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as db, db:
+        with self.servidor.guardado() as db:
             db.execute("UPDATE fuentes SET enlaces = NULL, huella = NULL")
             [viejo] = db.execute("SELECT contenido FROM informes").fetchone()
             viejo = json.loads(viejo)
             del viejo["consenso"][0]["recuento"], viejo["origenes_comunes"]
             db.execute("UPDATE informes SET contenido = ?", [json.dumps(viejo)])
-        self.servidor.arrancar()
         self.assertIn("anterior al recuento", self.servidor.ver(f"/investigaciones/{cerrado}").texto)
         [c] = self.contar(numero, consenso(1, 2, 3))
         self.assertEqual(self.grupos(c), [[1, 2], [3]])

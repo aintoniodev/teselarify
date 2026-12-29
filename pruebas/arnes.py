@@ -4,6 +4,7 @@ Cada Servidor usa un puerto libre, una carpeta de datos temporal y una carpeta
 de programas falsos, así que las pruebas pueden correr a la vez.
 """
 
+import contextlib
 import gzip
 import http.client
 import json
@@ -14,6 +15,7 @@ import select
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -168,6 +170,20 @@ class Servidor:
             archivo.unlink()
         guardada = RAIZ / "pruebas" / "datos" / f"version-{version}.db.gz"
         (self.datos / "teselarify.db").write_bytes(gzip.decompress(guardada.read_bytes()))
+
+    @contextlib.contextmanager
+    def guardado(self, reiniciar=True):
+        """Abre lo guardado para cambiarlo a mano y vuelve a arrancar.
+
+        Es la excepción a probar solo por HTTP y MCP: para lo que desde fuera no se puede provocar,
+        como que pasen meses, datos de una versión anterior o un disco que falla.
+        """
+        if reiniciar:
+            self.parar()
+        with contextlib.closing(sqlite3.connect(self.datos / "teselarify.db")) as base, base:
+            yield base
+        if reiniciar:
+            self.arrancar()
 
     def errores(self):
         return (self.temporal / "errores.txt").read_text(errors="replace")
