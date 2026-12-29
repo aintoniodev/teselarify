@@ -94,7 +94,8 @@ priv fn cifras_parecido(a: Numero, b: Numero) -> u64 {
 priv fn cifras_idioma_conocido(idioma: str) -> bool { cifras_es(idioma, "es") || cifras_es(idioma, "en") }
 
 priv fn cifras_es(idioma: str, codigo: str) -> bool {
-    let i = std.text.ascii_lower_str(idioma)
+    // TikTok los da con tres letras: «eng-US».
+    let i = std.text.ascii_lower_str(idioma).replace("eng-", "en-").replace("spa-", "es-")
     i == codigo || i.starts_with("$codigo-")
 }
 

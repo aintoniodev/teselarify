@@ -331,6 +331,12 @@ class Cifras(Guias):
             ],
         )
 
+    def test_entiende_los_codigos_de_idioma_de_tiktok(self):
+        self.comprobar(
+            "eng-US",
+            [("20 %", "it grew by twenty percent", "bien"), ("1.500 celdas", "it has 1,500 cells", "bien")],
+        )
+
     def test_basta_con_que_este_en_una_de_sus_citas(self):
         numero = self.recogida()
         doble = {**cifra("30 % y 1,5 millones", BARATO["texto"])}

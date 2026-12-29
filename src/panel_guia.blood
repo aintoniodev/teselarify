@@ -64,7 +64,7 @@ pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada
 priv fn panel_guia_espera(anfitrion: str, hay_otra: bool) -> html.Html {
     let mientras = if hay_otra { "Mientras tanto, abajo sigue la anterior." } else { "Aparecerá aquí en cuanto la entregue." }
     html"""
-        <div class="fallo" data-en-marcha="si">
+        <div data-en-marcha="si">
         <p><strong>Guía pedida.</strong> La escribe tu agente, y Teselarify comprueba sus citas. $mientras</p>
         <ol>
         <li>Conecta tu agente, si no lo has hecho antes:<br><code>claude mcp add --transport http teselarify http://$anfitrion/mcp</code><br><code>codex mcp add teselarify --url http://$anfitrion/mcp</code></li>
