@@ -6,6 +6,7 @@ import re
 import unittest
 
 from arnes import PruebaConServidor, con_subtitulos, video
+from test_papers import ConPapers, de_openalex
 
 
 def cita(texto):
@@ -467,6 +468,27 @@ class Panel(Guias):
         r = self.servidor.pedir("POST", f"/investigaciones/{numero}/fuentes/1/guia", cuerpo=b"", cabeceras=ajena)
         self.assertEqual(r.estado, 403)
         self.assertEqual(self.pedidas(), [])
+
+
+class OtrosCanales(ConPapers):
+    def test_un_paper_tambien_tiene_guia_y_sus_citas_no_llevan_minuto(self):
+        resumen = "Sodium cells kept ninety percent of their capacity after 2,000 cycles in our tests."
+        self.papers(openalex=[de_openalex(1, resumen=resumen)])
+        numero = self.servidor.investigar(tema="sodium battery", canales=["papers"], max_fuentes=1)
+        self.servidor.esperar_estado(numero, "redactando")
+        frase = "ninety percent of their capacity after 2,000 cycles"
+        contenido = guia(
+            idea_central={"texto": "x", "citas": [cita(frase)]},
+            lecciones=[leccion(1, citas=[cita(frase)])],
+            por_que_menos="Solo hay un resumen.",
+            cifras=[cifra("90 %", frase), cifra("2.000 ciclos", frase)],
+            trampas=[],
+        )
+        entregada = self.servidor.usar("entregar_guia", id=numero, numero=1, **contenido)
+        self.assertEqual(entregada["avisos"], [])
+        pagina = self.servidor.ver(f"/investigaciones/{numero}/fuentes/1/guia").texto
+        self.assertIn("Solo hay un resumen.", pagina)
+        self.assertNotIn("Vídeo en", pagina)
 
 
 class TextoDeTerceros(PruebaConServidor):

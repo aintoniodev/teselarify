@@ -3,6 +3,7 @@ namespace teselarify
 
 const PUERTO_NORMAL: u16 = 7373
 const ESPERA_NORMAL: u64 = 60
+const PAUSA_NORMAL: u64 = 2000
 
 pub struct Configuracion {
     /// Puerto en 127.0.0.1. Con 0, el sistema elige uno libre.
@@ -13,6 +14,8 @@ pub struct Configuracion {
     pub programas: Option<str>
     /// Tiempo límite de cada programa al recoger fuentes.
     pub espera_ms: u64
+    /// Lo que se espera entre dos peticiones a la misma red.
+    pub pausa_ms: u64
 }
 
 pub struct ConfiguracionNoValida {
@@ -35,11 +38,19 @@ pub fn Configuracion.leer() -> Configuracion needs { std.sys.Env } fails { Confi
             fail ConfiguracionNoValida { motivo: "TESELARIFY_ESPERA tiene que ser un número de segundos, de 1 a 3600" }
         }
     }
+    let pausa = PAUSA_NORMAL
+    if std.sys.Env.var_non_empty("TESELARIFY_PAUSA") is .Some(texto) {
+        pausa = std.num.parse_u64(texto) ?? 60_001
+        if pausa > 60_000 {
+            fail ConfiguracionNoValida { motivo: "TESELARIFY_PAUSA tiene que ser un número de milisegundos, de 0 a 60000" }
+        }
+    }
     Configuracion {
         puerto,
         datos: carpeta_de_datos()?,
         programas: std.sys.Env.var_non_empty("TESELARIFY_PROGRAMAS"),
         espera_ms: espera * 1000,
+        pausa_ms: pausa,
     }
 }
 

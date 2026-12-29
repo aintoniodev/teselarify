@@ -1,0 +1,307 @@
+/// Instagram sin cuenta: temas con Chromium sin ventana, y cuentas y enlaces con curl.
+///
+/// Los reels no traen subtítulos y aquí no se transcriben: entran con su descripción. Lo que se
+/// puede leer y lo que no está en `docs/redes.md`.
+namespace teselarify
+
+const INSTAGRAM_CERRADO: str = "Instagram pide iniciar sesión, limita las peticiones o muestra un reto, y eso no se elude."
+const INSTAGRAM_MAX_SALIDA: u64 = 16 * 1024 * 1024
+
+@derive(std.Json)
+priv struct InstagramContexto {
+    context: Option<InstagramCuenta> = .None
+    gql_data: Option<InstagramMedioSuelto> = .None
+}
+
+@derive(std.Json)
+priv struct InstagramCuenta { graphql_media: Option<Vec<InstagramMedioSuelto>> = .None }
+
+@derive(std.Json)
+priv struct InstagramMedioSuelto { shortcode_media: Option<InstagramMedio> = .None }
+
+@derive(std.Json)
+priv struct InstagramMedio {
+    shortcode: Option<str> = .None
+    is_video: Option<bool> = .None
+    video_duration: Option<f64> = .None
+    video_view_count: Option<std.json.Value> = .None
+    edge_media_to_caption: Option<InstagramTextos> = .None
+    edge_media_to_comment: Option<InstagramCuantos> = .None
+    edge_liked_by: Option<InstagramCuantos> = .None
+    owner: Option<InstagramAutor> = .None
+}
+
+@derive(std.Json)
+priv struct InstagramTextos { edges: Option<Vec<InstagramTexto>> = .None }
+
+@derive(std.Json)
+priv struct InstagramTexto { node: Option<InstagramNodo> = .None }
+
+@derive(std.Json)
+priv struct InstagramNodo { text: Option<str> = .None }
+
+@derive(std.Json)
+priv struct InstagramCuantos { count: Option<std.json.Value> = .None }
+
+@derive(std.Json)
+priv struct InstagramAutor { username: Option<str> = .None }
+
+// --- Buscar ---
+
+/// Primero los enlaces, luego las cuentas y después el tema.
+pub fn instagram_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+    let cuentas = elegidas_cuentas(e.peticion, "instagram")
+    let lista = elegidas_enlaces(e.peticion, "instagram")
+    let elegidas = !cuentas.is_empty() || !lista.is_empty()
+    let listas: Vec<Vec<Candidata>> = []
+    for cuenta in cuentas {
+        match try instagram_listar(cuenta, e) {
+            .Ok(publicaciones) => listas.push(publicaciones.clone()),
+            .Err(.Fallo { motivo }) => listas.push([elegidas_aviso("@$cuenta", "La cuenta @$cuenta", "https://www.instagram.com/$cuenta/", motivo)]),
+            .Err(otro) => fail otro.clone(),
+        }
+    }
+    for c in elegidas_por_turnos(listas) { lista.push(c.clone()) }
+    // Va delante para que se diga siempre, aunque lo demás baste.
+    let primero: Vec<Candidata> = []
+    match try instagram_buscar_tema(e) {
+        .Ok(reels) => for c in reels { lista.push(c.clone()) },
+        .Err(fallo) => match fallo {
+            .Desactivado(motivo) => {
+                if !elegidas { fail .Desactivado { motivo: "$motivo Instálalo o indica «cuentas» o «enlaces» de Instagram." } }
+                primero.push(instagram_tema_fallido(e, "$motivo Solo se leen las cuentas y los enlaces indicados."))
+            }
+            .Fallo(motivo) => {
+                if !elegidas { fail .Fallo { motivo: motivo.clone() } }
+                primero.push(instagram_tema_fallido(e, motivo))
+            }
+            otro => fail otro.clone(),
+        },
+    }
+    for c in lista { primero.push(c.clone()) }
+    primero
+}
+
+priv fn instagram_tema_fallido(e: Encargo, motivo: str) -> Candidata {
+    elegidas_aviso("tema", "La búsqueda por tema", instagram_direccion_tema(e.tema), motivo)
+}
+
+/// Las publicaciones que enseña la página para incrustar una cuenta.
+priv fn instagram_listar(cuenta: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    let pagina = descargar("https://www.instagram.com/$cuenta/embed/", e)?.pagina("Instagram")?
+    let contexto = instagram_contexto(pagina, "La cuenta no existe o no es pública.")?
+    let .Some(medios) = (contexto.context ?? InstagramCuenta {}).graphql_media else {
+        fail .Fallo { motivo: "Instagram no enseña las publicaciones de esta cuenta." }
+    }
+    let lista: Vec<Candidata> = []
+    for m in medios {
+        let medio = m.shortcode_media ?? InstagramMedio {}
+        let clave = (medio.shortcode ?? "").clone()
+        if instagram_interesa(clave, e) {
+            lista.push(Candidata { clave, titulo: pagina_titulo(instagram_descripcion(medio), "Publicación de @$cuenta"), enlace: instagram_enlace(clave) })
+        }
+    }
+    lista.sort_by_key({ c => -(instagram_fecha(c.clave) ?? 0) })
+    lista
+}
+
+/// Abre la página pública de un tema, una vez. Desactivado si no hay Chromium.
+priv fn instagram_buscar_tema(e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+    descarga_pausa(e)?
+    let resultado = try instagram_abrir(instagram_direccion_tema(e.tema), e)
+    // Con las cookies que haya dejado Instagram: no se conservan entre una visita y otra.
+    instagram_borrar_perfil(e)
+    let salida = match resultado {
+        .Ok(s) => s,
+        .Err(fallo) => fail fallo.clone(),
+    }
+    let texto = std.text.from_utf8_lossy(salida.view_of())
+    let lista: Vec<Candidata> = []
+    let hay = false
+    let primero = true
+    for trozo in texto.split("href=\"/reel/") {
+        if primero { primero = false; continue }
+        let clave = ""
+        for parte in trozo.split("/") { clave = parte.clone(); break }
+        if instagram_fecha(clave) is .None { continue }
+        hay = true
+        if instagram_interesa(clave, e) {
+            // Las repetidas no estorban: el almacén guarda cada clave una vez.
+            lista.push(Candidata { clave, titulo: instagram_enlace(clave), enlace: instagram_enlace(clave) })
+        }
+    }
+    if hay { return lista }
+    if !texto.contains("href=\"https://www.instagram.com/popular/") { fail .Parar { motivo: INSTAGRAM_CERRADO.clone() } }
+    fail .Fallo { motivo: "Instagram no enseñó ningún reel de este tema." }
+}
+
+priv fn instagram_abrir(direccion: str, e: Encargo) -> std.bytes.Bytes needs { Programas } fails { FalloCanal } {
+    let orden = Orden {
+        programa: "chromium",
+        argumentos: [
+            "--headless", "--user-data-dir=navegador", "--disable-extensions", "--disable-sync",
+            "--disable-background-networking", "--disable-breakpad", "--password-store=basic",
+            "--no-first-run", "--virtual-time-budget=15000", "--dump-dom", direccion.clone(),
+        ],
+        limite_ms: e.espera_ms,
+        max_salida: INSTAGRAM_MAX_SALIDA,
+        carpeta: e.carpeta.clone(),
+        casa: std.path.join(e.carpeta, "casa"),
+    }
+    match try Programas.ejecutar(orden) {
+        .Ok(s) => {
+            if !(s.fin is .Code(0)) { fail .Fallo { motivo: "Chromium falló al abrir la página del tema." } }
+            s.salida.clone()
+        }
+        .Err(fallo) => match fallo {
+            .Cancelado => fail .Cancelado,
+            .NoInstalado => fail .Desactivado { motivo: "Para buscar por tema en Instagram hace falta Chromium, y Chromium no está instalado." },
+            _ => fail .Fallo { motivo: "Chromium ${fallo.explicar()}." },
+        },
+    }
+}
+
+/// Si se cortó Chromium, sus procesos pueden tardar un instante en soltar los archivos. Lo que
+/// quede lo borra `recogida.blood` antes de la siguiente llamada.
+priv fn instagram_borrar_perfil(e: Encargo) needs { std.sys.Fs, std.tasks.Tasks } {
+    for nombre in ["navegador", "casa"] {
+        let ruta = std.path.join(e.carpeta, nombre)
+        for _ in 0..10 {
+            if !(std.sys.Fs.exists(ruta) ?? false) { break }
+            if (try std.sys.Fs.remove_tree(ruta)).is_ok() { break }
+            let _ = try std.tasks.sleep(std.time.Duration { ns: 50_000_000 })
+        }
+    }
+}
+
+/// `https://www.instagram.com/popular/baterias-de-sodio/`: en minúsculas, con guiones y sin tildes.
+priv fn instagram_direccion_tema(tema: str) -> str {
+    let palabras = ""
+    let pendiente = false
+    for c in tema.chars() {
+        let letra = instagram_letra(c)
+        if letra.is_empty() {
+            pendiente = !palabras.is_empty()
+            continue
+        }
+        // El corte evita direcciones enormes; un tema tan largo no tiene página propia.
+        if palabras.len() + letra.len() > 100 { break }
+        if pendiente { palabras.push("-") }
+        pendiente = false
+        palabras.push(letra)
+    }
+    let direccion = "https://www.instagram.com/popular/"
+    std.enc.push_percent(mut direccion, palabras, .Component)
+    direccion.push("/")
+    direccion
+}
+
+/// Una letra o cifra para la dirección, o nada si separa palabras.
+priv fn instagram_letra(c: u32) -> str {
+    for (con_marca, sin_marca) in [("áàäâãÁÀÄÂÃ", "a"), ("éèëêÉÈËÊ", "e"), ("íìïîÍÌÏÎ", "i"), ("óòöôõÓÒÖÔÕ", "o"), ("úùüûÚÙÜÛ", "u"), ("ñÑ", "n"), ("çÇ", "c")] {
+        for m in con_marca.chars() {
+            if m == c { return sin_marca.clone() }
+        }
+    }
+    let texto = std.text.from_scalar(c)
+    if c < 128 { return if std.text.is_ascii_alnum(c.to_u8()) { std.text.ascii_lower_str(texto) } else { "" } }
+    // Signos como ¿, ¡, «, — y las comillas tipográficas.
+    if c < 192 || (c >= 0x2000 && c < 0x2070) || (c >= 0x3000 && c < 0x3003) { "" } else { texto }
+}
+
+// --- Códigos ---
+
+/// El código de una publicación es un número en base 64 que lleva en sus bits altos cuándo se
+/// creó. Da esa fecha en segundos desde 1970, o nada si no parece un código.
+priv fn instagram_fecha(clave: str) -> Option<i64> {
+    if clave.len() < 10 || clave.len() > 11 { return .None }
+    let n: i64 = 0
+    for i in 0..clave.len() {
+        let b = clave.byte(i).to_i64()
+        let valor = if b >= 65 && b <= 90 { b - 65 } else if b >= 97 && b <= 122 { b - 71 } else if b >= 48 && b <= 57 { b + 4 } else if b == 45 { 62 } else if b == 95 { 63 } else { -1 }
+        if valor < 0 { return .None }
+        let .Ok(corrido) = try n.checked_mul(64) else { return .None }
+        n = corrido + valor
+    }
+    .Some(((n >> 23) + 1_314_220_021_721) / 1000)
+}
+
+priv fn instagram_interesa(clave: str, e: Encargo) -> bool {
+    let .Some(fecha) = instagram_fecha(clave) else { return false }
+    if e.desde is .Some(limite) { fecha >= limite } else { true }
+}
+
+priv fn instagram_enlace(clave: str) -> str { "https://www.instagram.com/p/$clave/" }
+
+/// `/p/CÓDIGO`, `/reel/CÓDIGO` o `/reels/CÓDIGO`, con o sin la cuenta delante.
+pub fn instagram_pieza(ruta: Vec<str>) -> Option<Candidata> {
+    if ruta.len() != 2 && ruta.len() != 3 { return .None }
+    let tipo = ruta[ruta.len() - 2].clone()
+    let clave = ruta[ruta.len() - 1].clone()
+    if (tipo != "p" && tipo != "reel" && tipo != "reels") || instagram_fecha(clave) is .None { return .None }
+    .Some(Candidata { clave, titulo: "", enlace: instagram_enlace(clave) })
+}
+
+// --- Leer una publicación ---
+
+pub fn instagram_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    elegidas_comprobar(c)?
+    let pagina = descargar("${c.enlace}embed/captioned/", e)?.pagina("Instagram")?
+    let contexto = instagram_contexto(pagina, "La publicación está borrada o no es pública.")?
+    let medio = (contexto.gql_data ?? InstagramMedioSuelto {}).shortcode_media ?? InstagramMedio {}
+    if (medio.shortcode ?? "") != c.clave { fail .Fallo { motivo: "Instagram contestó sin los datos de esta publicación." } }
+    let descripcion = instagram_descripcion(medio)
+    let tramos = pagina_lineas(descripcion)
+    let es_video = medio.is_video ?? false
+    let fecha = instagram_fecha(c.clave) ?? 0
+    let duracion = medio.video_duration ?? -1.0
+    .Fuente {
+        fuente: FuenteNueva {
+            titulo: pagina_titulo(descripcion, c.titulo),
+            autor: "@${texto_en_una_linea((medio.owner ?? InstagramAutor {}).username ?? "")}",
+            publicada_en: .Some(std.time.format_rfc3339(std.time.Timestamp { ns: fecha * 1_000_000_000 })),
+            metricas: Metricas {
+                vistas: pagina_cuenta(medio.video_view_count),
+                me_gusta: pagina_cuenta((medio.edge_liked_by ?? InstagramCuantos {}).count),
+                comentarios: pagina_cuenta((medio.edge_media_to_comment ?? InstagramCuantos {}).count),
+            },
+            duracion_s: if duracion >= 0.0 && duracion < 1_000_000.0 { .Some(duracion.to_i64()) } else { .None },
+            texto: if tramos.is_empty() {
+                .Falta { motivo: if es_video { "La publicación no tiene descripción, y los reels no se transcriben todavía." } else { "La publicación no tiene descripción." } }
+            } else {
+                .Hay { tipo: if es_video { "descripción, sin transcripción" } else { "descripción" }, idioma: "sin indicar", tramos }
+            },
+        },
+        parar: .None,
+    }
+}
+
+priv fn instagram_descripcion(m: InstagramMedio) -> str {
+    if m.edge_media_to_caption is .Some(textos) {
+        if textos.edges is .Some(lista) {
+            if lista.is_empty() { return "" }
+            if lista[0].node is .Some(nodo) { return (nodo.text ?? "").clone() }
+        }
+    }
+    ""
+}
+
+/// Los datos de una página para incrustar: un JSON dentro de un texto JSON. Es `null` cuando lo
+/// pedido no existe, y no está cuando Instagram enseña otra cosa.
+priv fn instagram_contexto(pagina: std.bytes.Bytes, si_no_existe: str) -> InstagramContexto fails { FalloCanal } {
+    let todo = pagina.view_of()
+    let marca = "\"contextJSON\":"
+    let donde = std.bytes.find(todo, 0, todo.len, std.bytes.of_str(marca))
+    if donde == todo.len { fail .Parar { motivo: INSTAGRAM_CERRADO.clone() } }
+    let inicio = donde + marca.len()
+    if inicio < todo.len && todo[inicio] == 110 { fail .Fallo { motivo: si_no_existe.clone() } }
+    let .Ok(contexto) = try instagram_leer_contexto(todo, inicio) else {
+        fail .Fallo { motivo: "Los datos llegaron cortados o con un formato que no se entiende." }
+    }
+    contexto
+}
+
+priv fn instagram_leer_contexto(todo: [u8], desde: u64) -> InstagramContexto fails { std.json.Bad } {
+    let donde = desde
+    std.json.decode<InstagramContexto>(std.json.get_str(todo, mut donde)?)?
+}

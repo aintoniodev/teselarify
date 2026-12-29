@@ -63,7 +63,7 @@ class Recoger(PruebaConServidor):
                 "autor": "Canal inventado",
                 "enlace": "https://www.youtube.com/watch?v=aaaaaaaaaa1",
                 "publicada_en": "2099-01-02",
-                "metricas": {"vistas": 1200, "me_gusta": 34, "comentarios": 5},
+                "metricas": {"vistas": 1200, "me_gusta": 34, "comentarios": 5, "citas": None},
                 "duracion_s": 61,
                 "tipo_texto": "subtítulos",
                 "idioma_texto": "es",

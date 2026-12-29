@@ -18,7 +18,7 @@ pub enum RespuestaMcp {
 priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
     mcp.Catalog.new(mcp.Catalog.Spec {
         tools: [
-            mcp.Tool.new("iniciar_investigacion", "Inicia una investigación sobre un tema y devuelve su número sin esperar a que termine. Recoge vídeos recientes de YouTube con sus métricas y su transcripción. X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: su parte de fuentes pasa a los demás canales.", mcp.Schema.parse(MCP_INICIAR)?)
+            mcp.Tool.new("iniciar_investigacion", "Inicia una investigación sobre un tema y devuelve su número sin esperar a que termine. Recoge vídeos recientes de YouTube con sus métricas y su transcripción, papers de OpenAlex y arXiv con su resumen (canal «papers»), reels de Instagram sobre el tema, y publicaciones de las cuentas y los enlaces de TikTok e Instagram que se indiquen. Casi todos los papers están en inglés: para ellos conviene un tema corto y en inglés. TikTok no se puede buscar por tema: sin cuentas ni enlaces suyos queda desactivado. X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: su parte de fuentes pasa a los demás canales.", mcp.Schema.parse(MCP_INICIAR)?)
                 .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(true) }),
             mcp_de_lectura_con("consultar_investigacion", "Da el estado de una investigación, cuántas fuentes lleva, cómo va cada canal y qué no se pudo recoger. Estados: planificada, recogiendo, redactando (ya hay fuentes y falta el informe), completa (ya tiene informe), fallida y cancelada.", MCP_ID)?,
             mcp.Tool.new("cancelar_investigacion", "Cancela una investigación que no ha terminado. Lo ya recogido se conserva.", mcp.Schema.parse(MCP_ID)?)
@@ -29,7 +29,7 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
                 .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(false) }),
             mcp_de_lectura_con("leer_informe", "Lee el informe de una investigación completa, con el lugar exacto de cada cita en su fuente.", MCP_ID)?,
             mcp_de_lectura("listar_investigaciones", "Lista todas las investigaciones guardadas, de la más reciente a la más antigua, con su tema y su estado."),
-            mcp_de_lectura("comprobar_programas", "Dice qué programas externos puede usar Teselarify (yt-dlp, curl, claude y codex), con su versión o el motivo por el que no están disponibles."),
+            mcp_de_lectura("comprobar_programas", "Dice qué programas externos puede usar Teselarify (yt-dlp, curl, chromium, claude y codex), con su versión o el motivo por el que no están disponibles."),
             mcp_de_lectura_con("obtener_guia", MCP_OBTENER_GUIA_DESCRIPCION, MCP_OBTENER_GUIA)?,
             mcp_herramienta_entregar_guia()?,
             mcp_de_lectura("listar_guias_pedidas", MCP_LISTAR_GUIAS_DESCRIPCION),
@@ -37,7 +37,7 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
     })?
 }
 
-const MCP_INICIAR: str = r#"{"type":"object","properties":{"tema":{"type":"string","description":"Qué se quiere investigar. Se usa como búsqueda."},"objetivo":{"type":"string","description":"Para qué se investiga."},"max_fuentes":{"type":"integer","minimum":1,"maximum":1000,"default":180},"antiguedad":{"type":"string","enum":["24h","7d","30d","90d","365d","todo"],"default":"30d","description":"Lo más antiguo que se admite."},"canales":{"type":"array","items":{"type":"string"},"description":"Canales de los que recoger, en orden. Si no se indica, todos."},"idioma":{"type":"string","default":"es","description":"Idioma del informe, como código: es, en, pt-BR. Las citas quedan siempre en el idioma de su fuente."}},"required":["tema"],"additionalProperties":false}"#
+const MCP_INICIAR: str = r#"{"type":"object","properties":{"tema":{"type":"string","description":"Qué se quiere investigar. Se usa como búsqueda."},"objetivo":{"type":"string","description":"Para qué se investiga."},"max_fuentes":{"type":"integer","minimum":1,"maximum":1000,"default":180},"antiguedad":{"type":"string","enum":["24h","7d","30d","90d","365d","todo"],"default":"30d","description":"Lo más antiguo que se admite."},"canales":{"type":"array","items":{"type":"string"},"description":"Canales de los que recoger, en orden. Si no se indica, todos."},"cuentas":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"canal":{"type":"string","enum":["tiktok","instagram"],"description":"La red de la cuenta."},"cuenta":{"type":"string","description":"Su nombre, con o sin @."}},"required":["canal","cuenta"],"additionalProperties":false},"description":"Cuentas de las que recoger sus publicaciones recientes."},"enlaces":{"type":"array","maxItems":200,"items":{"type":"string"},"description":"Enlaces completos a publicaciones de TikTok o Instagram. Se recogen primero y aunque sean antiguas."},"idioma":{"type":"string","default":"es","description":"Idioma del informe, como código: es, en, pt-BR. Las citas quedan siempre en el idioma de su fuente."}},"required":["tema"],"additionalProperties":false}"#
 
 const MCP_ID: str = r#"{"type":"object","properties":{"id":{"type":"integer","description":"Número de la investigación."}},"required":["id"],"additionalProperties":false}"#
 
@@ -53,6 +53,8 @@ priv struct ArgumentosIniciar {
     antiguedad: str = "30d"
     /// Vacío, todos.
     canales: Vec<str> = []
+    cuentas: Vec<Cuenta> = []
+    enlaces: Vec<str> = []
     idioma: str = "es"
 }
 
@@ -82,7 +84,7 @@ const MCP_PARTE: u64 = 20_000
 priv struct ErrorDeUso { motivo: str }
 
 priv fn mcp_iniciar(a: ArgumentosIniciar) -> DetalleInvestigacion needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
-    let peticion = Peticion { objetivo: a.objetivo.trim().clone(), max_fuentes: a.max_fuentes, antiguedad: a.antiguedad.clone(), canales: a.canales.clone(), idioma: a.idioma.clone() }
+    let peticion = Peticion { objetivo: a.objetivo.trim().clone(), max_fuentes: a.max_fuentes, antiguedad: a.antiguedad.clone(), canales: a.canales.clone(), cuentas: a.cuentas.clone(), enlaces: a.enlaces.clone(), idioma: a.idioma.clone() }
     if peticion.canales.is_empty() {
         for canal in CANALES { peticion.canales.push(canal.clone()) }
     }

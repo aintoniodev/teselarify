@@ -215,8 +215,13 @@ pub shareable service Almacen {
     /// Cierra la recogida con ese estado.
     fn terminar_recogida(id: i64, estado: str, motivo: str) -> () fails { FalloAlmacen };
     fn canales_pendientes(id: i64) -> Vec<CanalPendiente> fails { FalloAlmacen };
-    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>) -> () fails { FalloAlmacen };
+    /// `aviso` queda por delante del motivo con el que termine el canal.
+    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>, aviso: str) -> () fails { FalloAlmacen };
+    /// Con un motivo, el canal no puede dar más: sus candidatas pendientes se olvidan.
     fn terminar_canal(id: i64, canal: str, estado: str, motivo: str) -> () fails { FalloAlmacen };
+    /// Si faltan fuentes, las reparte entre los canales que terminaron y aún tienen candidatas, y
+    /// los reabre. Dice si ha reabierto alguno.
+    fn repartir_lo_que_falta(id: i64) -> bool fails { FalloAlmacen };
     fn siguiente_candidata(id: i64, canal: str) -> Option<Candidata> fails { FalloAlmacen };
     /// `estado` es «descartada» o «fallida».
     fn cerrar_candidata(id: i64, canal: str, clave: str, estado: str, motivo: str) -> () fails { FalloAlmacen };
@@ -316,12 +321,16 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
         try { base.with { mut db => almacen_canales_pendientes(mut db, id)? } } catch { e => fail almacen_fallo(e) }
     }
 
-    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>) -> () fails { FalloAlmacen } {
-        try { base.with { mut db => almacen_guardar_candidatas(mut db, id, canal, pedidas, lista)? } } catch { e => fail almacen_fallo(e) }
+    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>, aviso: str) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_guardar_candidatas(mut db, id, canal, pedidas, lista, aviso)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn terminar_canal(id: i64, canal: str, estado: str, motivo: str) -> () fails { FalloAlmacen } {
         try { base.with { mut db => almacen_terminar_canal(mut db, id, canal, estado, motivo)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn repartir_lo_que_falta(id: i64) -> bool fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_repartir_lo_que_falta(mut db, id)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn siguiente_candidata(id: i64, canal: str) -> Option<Candidata> fails { FalloAlmacen } {
@@ -576,7 +585,7 @@ priv fn almacen_canales_pendientes(mut db: bsqlite.Database, id: i64) -> Vec<Can
     lista
 }
 
-priv fn almacen_guardar_candidatas(mut db: bsqlite.Database, id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>) needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn almacen_guardar_candidatas(mut db: bsqlite.Database, id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>, aviso: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate { mut t =>
         for c in lista {
             let _ = t.exec_params(
@@ -584,16 +593,38 @@ priv fn almacen_guardar_candidatas(mut db: bsqlite.Database, id: i64, canal: str
                 [.Int(id), .text(canal), .text(c.clave), .text(c.titulo), .text(c.enlace), .text(c.datos)],
             )?
         }
-        let _ = t.exec_params("UPDATE canales SET pedidas = ?, buscado = 1 WHERE investigacion = ? AND canal = ?", [.Int(pedidas), .Int(id), .text(canal)])?
+        let _ = t.exec_params("UPDATE canales SET pedidas = ?, buscado = 1, motivo = ? WHERE investigacion = ? AND canal = ?", [.Int(pedidas), .text(aviso), .Int(id), .text(canal)])?
     }?
 }
 
 priv fn almacen_terminar_canal(mut db: bsqlite.Database, id: i64, canal: str, estado: str, motivo: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     if !almacen_sigue_recogiendo(mut db, id)? { return }
-    let _ = db.exec_params(
-        "UPDATE canales SET estado = ?, motivo = ?, terminado = 1 WHERE investigacion = ? AND canal = ?",
-        [.text(estado), .text(motivo), .Int(id), .text(canal)],
-    )?
+    db.transaction_immediate { mut t =>
+        let _ = t.exec_params(
+            "UPDATE canales SET estado = ?, motivo = TRIM(motivo || ' ' || ?), terminado = 1 WHERE investigacion = ? AND canal = ?",
+            [.text(estado), .text(motivo), .Int(id), .text(canal)],
+        )?
+        if !motivo.is_empty() {
+            let _ = t.exec_params("UPDATE candidatas SET estado = 'olvidada' WHERE investigacion = ? AND canal = ? AND estado = 'pendiente'", [.Int(id), .text(canal)])?
+        }
+    }?
+}
+
+priv fn almacen_repartir_lo_que_falta(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !almacen_sigue_recogiendo(mut db, id)? { return false }
+    let .Some(i) = almacen_investigacion(mut db, id)? else { return false }
+    let filas = db.query_params("SELECT canal FROM candidatas WHERE investigacion = ? AND estado = 'pendiente' GROUP BY canal ORDER BY MIN(id)", [.Int(id)])?
+    let faltan = i.max_fuentes - i.fuentes
+    if faltan <= 0 || filas.is_empty() { return false }
+    db.transaction_immediate { mut t =>
+        for n in 0..filas.len() {
+            let quedan = (filas.len() - n).to_i64()
+            let parte = (faltan + quedan - 1) / quedan
+            faltan -= parte
+            let _ = t.exec_params("UPDATE canales SET pedidas = pedidas + ?, terminado = 0 WHERE investigacion = ? AND canal = ?", [.Int(parte), .Int(id), .text(almacen_texto(filas, n, 0))])?
+        }
+    }?
+    true
 }
 
 priv fn almacen_siguiente_candidata(mut db: bsqlite.Database, id: i64, canal: str) -> Option<Candidata> needs { std.sys.Fs } fails { bsqlite.Error } {

@@ -1,0 +1,273 @@
+/// TikTok, con curl y sin cuenta: solo cuentas y enlaces concretos.
+///
+/// No hay búsqueda por tema porque pide resolver un captcha. No se usa yt-dlp porque resuelve por
+/// su cuenta un reto de la web, y aquí los retos no se eluden. Ver `docs/redes.md`.
+namespace teselarify
+
+@derive(std.Json)
+priv struct TiktokListado { videoList: Option<Vec<TiktokResumen>> = .None }
+
+@derive(std.Json)
+priv struct TiktokResumen {
+    id: Option<str> = .None
+    desc: Option<str> = .None
+    privateItem: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct TiktokDetalle {
+    statusCode: Option<i64> = .None
+    itemInfo: Option<TiktokInfo> = .None
+}
+
+@derive(std.Json)
+priv struct TiktokInfo { itemStruct: Option<TiktokVideo> = .None }
+
+@derive(std.Json)
+priv struct TiktokVideo {
+    id: Option<str> = .None
+    desc: Option<str> = .None
+    author: Option<TiktokAutor> = .None
+    stats: Option<TiktokCifras> = .None
+    video: Option<TiktokMedio> = .None
+}
+
+@derive(std.Json)
+priv struct TiktokAutor {
+    uniqueId: Option<str> = .None
+    nickname: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct TiktokCifras {
+    playCount: Option<std.json.Value> = .None
+    diggCount: Option<std.json.Value> = .None
+    commentCount: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+priv struct TiktokMedio {
+    duration: Option<std.json.Value> = .None
+    subtitleInfos: Option<Vec<TiktokSubtitulo>> = .None
+}
+
+@derive(std.Json)
+priv struct TiktokSubtitulo {
+    LanguageCodeName: Option<str> = .None
+    Format: Option<str> = .None
+    Source: Option<str> = .None
+    Url: Option<str> = .None
+}
+
+const TIKTOK_RETO: str = "TikTok no enseñó los datos: puede ser un reto o un captcha, y no se eluden."
+
+// --- Buscar ---
+
+pub fn tiktok_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    let cuentas = elegidas_cuentas(e.peticion, "tiktok")
+    let lista = elegidas_enlaces(e.peticion, "tiktok")
+    if cuentas.is_empty() && lista.is_empty() {
+        fail .Desactivado { motivo: "TikTok solo se puede leer por cuentas o vídeos concretos, porque su búsqueda pide resolver un captcha. Indica «cuentas» o «enlaces» de TikTok." }
+    }
+    let listas: Vec<Vec<Candidata>> = []
+    for cuenta in cuentas {
+        match try tiktok_listar(cuenta, e) {
+            .Ok(videos) => listas.push(videos.clone()),
+            .Err(.Fallo { motivo }) => listas.push([elegidas_aviso("@$cuenta", "La cuenta @$cuenta", "https://www.tiktok.com/@$cuenta", motivo)]),
+            .Err(otro) => fail otro.clone(),
+        }
+    }
+    for c in elegidas_por_turnos(listas) { lista.push(c.clone()) }
+    lista
+}
+
+/// Los vídeos de una cuenta que caben en la antigüedad pedida, del más reciente al más antiguo.
+/// La página pone delante los fijados.
+priv fn tiktok_listar(cuenta: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    let pagina = descargar("https://www.tiktok.com/embed/@$cuenta", e)?.pagina("TikTok")?
+    let .Some(bloque) = pagina_bloque(pagina, "__FRONTITY_CONNECT_STATE__") else { fail .Parar { motivo: TIKTOK_RETO.clone() } }
+    let .Ok(listado) = try tiktok_leer_listado(bloque) else {
+        fail .Fallo { motivo: "Los datos de la cuenta llegaron cortados o con un formato que no se entiende." }
+    }
+    let .Some(videos) = listado.videoList else { fail .Fallo { motivo: "TikTok no enseña los vídeos de esta cuenta." } }
+    let lista: Vec<Candidata> = []
+    for v in videos {
+        let clave = (v.id ?? "").clone()
+        let .Some(fecha) = tiktok_fecha(clave) else { continue }
+        if v.privateItem ?? false { continue }
+        if e.desde is .Some(limite) { if fecha < limite { continue } }
+        lista.push(Candidata { clave, titulo: pagina_titulo(v.desc ?? "", "Vídeo de @$cuenta"), enlace: tiktok_enlace(cuenta, clave) })
+    }
+    lista.sort_by_key({ c => -(tiktok_fecha(c.clave) ?? 0) })
+    lista
+}
+
+/// Los vídeos cuelgan de una clave con el nombre de la cuenta: se busca la que los lleva.
+priv fn tiktok_leer_listado(bloque: std.bytes.Bytes) -> TiktokListado fails { std.json.Bad } {
+    let datos = std.json.Cursor.new(bloque.view_of()).field("source")?.field("data")?
+    while datos.next_field()? is .Some(campo) {
+        if !(campo.value.kind()? is .Object) { continue }
+        if campo.value.get_field("videoList")? is .Some(_) { return campo.value.decode<TiktokListado>()? }
+    }
+    TiktokListado {}
+}
+
+/// El número de un vídeo lleva en sus 32 bits altos cuándo se creó, en segundos desde 1970.
+/// Nada si no parece el número de un vídeo.
+priv fn tiktok_fecha(clave: str) -> Option<i64> {
+    if clave.len() < 15 || clave.len() > 19 { return .None }
+    for i in 0..clave.len() {
+        if clave.byte(i) < 48 || clave.byte(i) > 57 { return .None }
+    }
+    let leido: Option<i64> = try std.num.parse_i64(clave)
+    let .Some(n) = leido else { return .None }
+    .Some(n >> 32)
+}
+
+priv fn tiktok_enlace(cuenta: str, clave: str) -> str { "https://www.tiktok.com/@$cuenta/video/$clave" }
+
+/// `/@cuenta/video/NÚMERO`.
+pub fn tiktok_pieza(ruta: Vec<str>) -> Option<Candidata> {
+    if ruta.len() != 3 || !ruta[0].starts_with("@") || ruta[1] != "video" { return .None }
+    let cuenta = Cuenta { canal: "tiktok", cuenta: ruta[0].clone() }.nombre()
+    if !(elegidas_cuenta_vale("tiktok", cuenta) ?? false) || tiktok_fecha(ruta[2]) is .None { return .None }
+    .Some(Candidata { clave: ruta[2].clone(), titulo: "", enlace: tiktok_enlace(cuenta, ruta[2]) })
+}
+
+// --- Leer un vídeo ---
+
+pub fn tiktok_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    elegidas_comprobar(c)?
+    let pagina = descargar(c.enlace, e)?.pagina("TikTok")?
+    let .Some(bloque) = pagina_bloque(pagina, "__UNIVERSAL_DATA_FOR_REHYDRATION__") else { fail .Parar { motivo: TIKTOK_RETO.clone() } }
+    let .Ok(detalle) = try tiktok_leer_detalle(bloque) else {
+        fail .Fallo { motivo: "Los datos del vídeo llegaron cortados o con un formato que no se entiende." }
+    }
+    let codigo = detalle.statusCode ?? 0
+    if codigo != 0 { fail .Fallo { motivo: "TikTok no enseña este vídeo: puede ser privado o estar borrado (código $codigo)." } }
+    let v = (detalle.itemInfo ?? TiktokInfo {}).itemStruct ?? TiktokVideo {}
+    if (v.id ?? "") != c.clave { fail .Fallo { motivo: "TikTok contestó con otro vídeo." } }
+    let fecha = tiktok_fecha(c.clave) ?? 0
+    if !elegidas_es(c) && e.desde is .Some(limite) {
+        if fecha < limite { return .Descartada { motivo: "Se publicó antes de lo pedido." } }
+    }
+    let autor = v.author ?? TiktokAutor {}
+    let cifras = v.stats ?? TiktokCifras {}
+    let medio = v.video ?? TiktokMedio {}
+    let (texto, parar) = tiktok_texto(pagina_lineas(v.desc ?? ""), medio.subtitleInfos ?? [], e)?
+    .Fuente {
+        fuente: FuenteNueva {
+            titulo: pagina_titulo(v.desc ?? "", if c.titulo.is_empty() { c.enlace } else { c.titulo }),
+            autor: "${texto_en_una_linea(autor.nickname ?? "")} (@${texto_en_una_linea(autor.uniqueId ?? "")})",
+            publicada_en: .Some(std.time.format_rfc3339(std.time.Timestamp { ns: fecha * 1_000_000_000 })),
+            metricas: Metricas {
+                vistas: pagina_cuenta(cifras.playCount),
+                me_gusta: pagina_cuenta(cifras.diggCount),
+                comentarios: pagina_cuenta(cifras.commentCount),
+            },
+            duracion_s: pagina_cuenta(medio.duration),
+            texto,
+        },
+        parar,
+    }
+}
+
+priv fn tiktok_leer_detalle(bloque: std.bytes.Bytes) -> TiktokDetalle fails { std.json.Bad } {
+    std.json.Cursor.new(bloque.view_of()).field("__DEFAULT_SCOPE__")?.field("webapp.video-detail")?.decode<TiktokDetalle>()?
+}
+
+// --- Subtítulos ---
+
+/// La descripción y, detrás, lo que se dice en el vídeo si TikTok lo ha transcrito.
+priv fn tiktok_texto(descripcion: Vec<Tramo>, subtitulos: Vec<TiktokSubtitulo>, e: Encargo) -> (Texto, Option<str>) needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    let falta = "el vídeo no tiene subtítulos"
+    let parar: Option<str> = .None
+    if tiktok_elegir(subtitulos) is .Some((direccion, idioma)) {
+        match try tiktok_bajar_subtitulos(direccion, e) {
+            .Ok(dichos) => {
+                let con_descripcion = !descripcion.is_empty()
+                let tramos = descripcion.clone()
+                for t in dichos { tramos.push(t.clone()) }
+                return (.Hay { tipo: if con_descripcion { "descripción y subtítulos automáticos" } else { "subtítulos automáticos" }, idioma, tramos }, .None)
+            }
+            .Err(fallo) => match fallo {
+                .Cancelado => fail .Cancelado,
+                .Parar(motivo) => { falta = motivo.clone(); parar = .Some(motivo.clone()) }
+                .Desactivado(motivo) => falta = motivo.clone(),
+                .Fallo(motivo) => falta = "no se pudieron leer los subtítulos: $motivo",
+            },
+        }
+    }
+    if descripcion.is_empty() { return (.Falta { motivo: "La publicación no tiene descripción, y $falta." }, parar) }
+    (.Hay { tipo: "descripción, sin transcripción", idioma: "sin indicar", tramos: descripcion.clone() }, parar)
+}
+
+/// Los que saca TikTok del audio, en el idioma en que se habla. Los traducidos no se usan nunca.
+/// La dirección viene en la página: solo vale si es de un dominio de TikTok.
+priv fn tiktok_elegir(subtitulos: Vec<TiktokSubtitulo>) -> Option<(str, str)> {
+    for s in subtitulos {
+        if (s.Source ?? "") != "ASR" || (s.Format ?? "") != "webvtt" { continue }
+        let direccion = (s.Url ?? "").clone()
+        let .Some(anfitrion) = descarga_anfitrion(direccion) else { continue }
+        for dominio in [".tiktok.com", ".tiktokcdn.com", ".tiktokcdn-eu.com", ".tiktokcdn-us.com"] {
+            if anfitrion.ends_with(dominio) { return .Some((direccion, texto_recortar(texto_en_una_linea(s.LanguageCodeName ?? ""), 20))) }
+        }
+    }
+    .None
+}
+
+priv fn tiktok_bajar_subtitulos(direccion: str, e: Encargo) -> Vec<Tramo> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    let pagina = descargar(direccion, e)?.pagina("TikTok")?
+    let texto = std.text.from_utf8_lossy(pagina.view_of())
+    if !texto.starts_with("WEBVTT") { fail .Fallo { motivo: "llegaron con un formato que no se entiende." } }
+    let tramos = webvtt_tramos(texto)
+    if tramos.is_empty() { fail .Fallo { motivo: "están vacíos." } }
+    tramos
+}
+
+/// Los tramos de un WebVTT: una línea de tiempos y, hasta la línea en blanco, su texto.
+priv fn webvtt_tramos(texto: str) -> Vec<Tramo> {
+    let tramos: Vec<Tramo> = []
+    let tiempos: Option<(i64, i64)> = .None
+    let junto = ""
+    for linea in "$texto\n\n".lines() {
+        if linea.contains(" --> ") {
+            let partes: Vec<str> = []
+            for parte in linea.split(" ") { partes.push(parte.clone()) }
+            if partes.len() >= 3 { tiempos = webvtt_tiempos(partes[0], partes[2]) }
+            junto = ""
+            continue
+        }
+        if !linea.trim().is_empty() {
+            junto.push("$linea ")
+            continue
+        }
+        if tiempos is .Some((inicio, fin)) {
+            let limpio = texto_en_una_linea(junto)
+            if !limpio.is_empty() { tramos.push(Tramo { inicio_ms: .Some(inicio), fin_ms: .Some(fin), texto: limpio }) }
+        }
+        tiempos = .None
+    }
+    tramos
+}
+
+priv fn webvtt_tiempos(inicio: str, fin: str) -> Option<(i64, i64)> {
+    let .Some(a) = webvtt_ms(inicio) else { return .None }
+    let .Some(b) = webvtt_ms(fin) else { return .None }
+    .Some((a, b))
+}
+
+/// `01:02:03.456` o `02:03.456`, en milisegundos.
+priv fn webvtt_ms(texto: str) -> Option<i64> {
+    if texto.len() < 9 || texto.len() > 12 { return .None }
+    let total: i64 = 0
+    let vistos: u64 = 0
+    for parte in texto.replace(".", ":").split(":") {
+        let leido: Option<u64> = try std.num.parse_u64(parte)
+        let .Some(n) = leido else { return .None }
+        vistos += 1
+        // El último trozo son milésimas; los demás van de 60 en 60.
+        total = if parte.len() == 3 { total * 1000 + n.to_i64() } else { total * 60 + n.to_i64() }
+    }
+    if vistos == 3 || vistos == 4 { .Some(total) } else { .None }
+}
