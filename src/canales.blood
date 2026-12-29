@@ -10,7 +10,7 @@
 namespace teselarify
 
 /// En el orden en que se recogen.
-pub const CANALES: [str; 3] = ["youtube", "x", "reddit"]
+pub const CANALES: [str; 4] = ["youtube", "papers", "x", "reddit"]
 
 pub fn canal_existe(canal: str) -> bool {
     for conocido in CANALES {
@@ -22,22 +22,26 @@ pub fn canal_existe(canal: str) -> bool {
 pub fn canal_titulo(canal: str) -> str {
     match canal {
         "youtube" => "YouTube",
+        "papers" => "Papers",
         "x" => "X",
         "reddit" => "Reddit",
         _ => canal.clone(),
     }
 }
 
-pub fn canal_buscar(canal: str, e: Encargo) -> Vec<Candidata> needs { Programas, std.sys.Fs } fails { FalloCanal } {
-    match canal {
+pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    if canal == "papers" { return papers_buscar(e)? }
+    let candidatas = match canal {
         "youtube" => youtube_buscar(e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
     }
+    Busqueda { candidatas }
 }
 
 pub fn canal_leer(canal: str, c: Candidata, e: Encargo) -> Lectura needs { Programas, std.sys.Fs } fails { FalloCanal } {
     match canal {
         "youtube" => youtube_leer(c, e)?,
+        "papers" => papers_leer(c, e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
     }
 }
@@ -54,6 +58,13 @@ pub struct Encargo {
     pub carpeta: str
     /// Tiempo límite de cada programa.
     pub espera_ms: u64
+}
+
+/// Lo que da un canal al buscar.
+pub struct Busqueda {
+    pub candidatas: Vec<Candidata>
+    /// Lo que falló sin impedir la búsqueda. Se enseña en el motivo del canal, acabe como acabe.
+    pub aviso: str = ""
 }
 
 pub struct Candidata {
@@ -100,6 +111,8 @@ pub struct Metricas {
     pub vistas: Option<i64> = .None
     pub me_gusta: Option<i64> = .None
     pub comentarios: Option<i64> = .None
+    /// Citas recibidas de otros papers.
+    pub citas: Option<i64> = .None
 }
 
 pub enum Texto {

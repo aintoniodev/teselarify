@@ -1,0 +1,52 @@
+/// Peticiones HTTPS con curl, para los canales que leen una API o una página.
+namespace teselarify
+
+pub struct Descargado {
+    /// El código de la respuesta: un 404 o un 429 no son un `FalloCanal`.
+    pub estado: i64
+    pub cuerpo: std.bytes.Bytes
+}
+
+/// Pide una dirección sin leer la configuración del usuario ni enviar sus cookies o claves.
+/// Solo por HTTPS, también al seguir una redirección. Si falta curl da `.Parar`: ninguna otra
+/// petición va a funcionar.
+pub fn descargar(direccion: str, e: Encargo, max_bytes: u64) -> Descargado needs { Programas } fails { FalloCanal } {
+    let orden = Orden {
+        programa: "curl",
+        argumentos: [
+            // Tiene que ir la primera.
+            "-q", "--silent", "--show-error",
+            "--proto", "=https", "--proto-redir", "=https",
+            "--location", "--max-redirs", "3", "--max-filesize", "$max_bytes",
+            // Sin esto, curl interpreta los corchetes y las llaves de la dirección.
+            "--globoff",
+            // Por la salida de errores, para no mezclarlo con el contenido.
+            "--write-out", "%{stderr}\\n%{http_code}",
+            "--url", direccion.clone(),
+        ],
+        limite_ms: e.espera_ms,
+        // --max-filesize no basta si el servidor no dice el tamaño en versiones antiguas de curl.
+        max_salida: max_bytes + 65_536,
+        carpeta: e.carpeta.clone(),
+    }
+    let salida = match try Programas.ejecutar(orden) {
+        .Ok(s) => s,
+        .Err(fallo) => match fallo {
+            .Cancelado => fail .Cancelado,
+            .NoInstalado => fail .Parar { motivo: "curl no está instalado." },
+            .TiempoAgotado(_) => fail .Fallo { motivo: "${fallo.explicar()}." },
+            _ => fail .Fallo { motivo: "curl ${fallo.explicar()}." },
+        },
+    }
+    let errores = std.text.from_utf8_lossy(salida.errores.view_of())
+    let codigo = ""
+    let error = "curl falló sin decir por qué."
+    for linea in errores.lines() {
+        codigo = linea.trim().clone()
+        if linea.starts_with("curl:") { error = texto_en_una_linea(linea) }
+    }
+    if !(salida.fin is .Code(0)) { fail .Fallo { motivo: error } }
+    let leido: Option<i64> = try std.num.parse_i64(codigo)
+    let .Some(estado) = leido else { fail .Fallo { motivo: "curl no dijo el código de la respuesta." } }
+    Descargado { estado, cuerpo: salida.salida.clone() }
+}

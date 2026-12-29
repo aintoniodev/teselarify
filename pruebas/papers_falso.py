@@ -1,0 +1,97 @@
+"""Un curl falso que contesta como OpenAlex y arXiv con lo que diga un archivo JSON.
+
+Se niega si falta una opción que hace segura la llamada, o si va a otro sitio.
+
+Uso: papers_falso.py GUION.json REGISTRO [argumentos de curl]
+"""
+
+import json
+import pathlib
+import sys
+import time
+import urllib.parse
+from xml.sax.saxutils import escape
+
+guion = json.loads(pathlib.Path(sys.argv[1]).read_text())
+argumentos = sys.argv[3:]
+
+
+def salir(mensaje, codigo):
+    print(mensaje, file=sys.stderr)
+    sys.exit(codigo)
+
+
+if argumentos == ["--version"]:
+    print("curl 99.0-falso")
+    sys.exit(0)
+
+
+def opcion(nombre):
+    if argumentos.count(nombre) != 1:
+        salir(f"falso: falta {nombre} o está repetida", 90)
+    return argumentos[argumentos.index(nombre) + 1]
+
+
+if argumentos[0] != "-q":
+    salir("falso: iba a leer la configuración del usuario", 91)
+if opcion("--proto") != "=https" or opcion("--proto-redir") != "=https":
+    salir("falso: solo HTTPS", 92)
+if not 0 < int(opcion("--max-redirs")) <= 5 or not 0 < int(opcion("--max-filesize")) <= 64 * 1024 * 1024:
+    salir("falso: sin límite de redirecciones o de tamaño", 93)
+
+url = urllib.parse.urlsplit(opcion("--url"))
+consulta = {k: v[0] for k, v in urllib.parse.parse_qs(url.query, strict_parsing=True).items()}
+with open(sys.argv[2], "a") as registro:
+    registro.write(
+        json.dumps({"argumentos": argumentos, "sitio": url.netloc, "consulta": consulta, "hora": time.time()}) + "\n"
+    )
+
+
+def feed_de_arxiv(entradas):
+    partes = []
+    for e in entradas:
+        doi = f"<arxiv:doi>{escape(e['doi'])}</arxiv:doi>" if e.get("doi") else ""
+        autores = "".join(f"<author><name>{escape(a)}</name></author>" for a in e.get("autores", []))
+        partes.append(
+            f"<entry><id>{escape(e['id'])}</id><title>{escape(e['titulo'])}</title><updated>2099-01-01T00:00:00Z</updated>"
+            f"<summary>{escape(e['resumen'])}</summary><published>{e['publicado']}</published>{doi}{autores}</entry>"
+        )
+    return (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        '<feed xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">'
+        "<id>https://arxiv.org/api/x</id><title>arXiv Query</title>" + "".join(partes) + "</feed>\n"
+    )
+
+
+if (url.scheme, url.netloc, url.path) == ("https", "api.openalex.org", "/works"):
+    parte = guion["openalex"]
+    cuantos, pagina = int(consulta["per_page"]), int(consulta["page"])
+    if cuantos > 100:
+        salir("falso: OpenAlex da 100 como mucho", 94)
+    cuerpo = json.dumps({"meta": {}, "results": parte["papers"][(pagina - 1) * cuantos : pagina * cuantos]})
+elif (url.scheme, url.netloc, url.path) == ("https", "export.arxiv.org", "/api/query"):
+    parte = guion["arxiv"]
+    cuerpo = feed_de_arxiv(parte["papers"][: int(consulta["max_results"])])
+else:
+    salir("falso: dirección desconocida", 95)
+
+modo = parte.get("modo", "")
+desde = parte.get("desde_pagina", 1)
+if int(consulta.get("page", 1)) < desde:
+    modo = ""
+codigo = 200
+if modo == "colgado":
+    time.sleep(300)
+elif modo == "cortado":
+    cuerpo = cuerpo[: len(cuerpo) // 2]
+elif modo == "sin red":
+    salir("curl: (6) Could not resolve host", 6)
+elif modo.startswith("http:"):
+    _, numero, cuerpo = modo.split(":", 2)
+    codigo = int(numero)
+sys.stdout.write(cuerpo)
+sys.stdout.flush()
+# Lo que curl escribiría con --write-out, si se le pidió el código por la salida de errores.
+if opcion("--write-out") != "%{stderr}\\n%{http_code}":
+    salir("falso: no se pidió el código de respuesta", 96)
+sys.stderr.write(f"\n{codigo}")
