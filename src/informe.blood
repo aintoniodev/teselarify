@@ -1,0 +1,296 @@
+/// El informe: qué secciones tiene y cuándo se acepta.
+///
+/// Se guarda entero como JSON. Una sección o un campo nuevo tiene que llevar valor inicial: así
+/// se siguen leyendo los informes que se guardaron sin él. Si la sección lleva citas, hay que
+/// añadirla también a `informe_recorrer`.
+namespace teselarify
+
+@derive(std.Json)
+pub struct Informe {
+    pub veredicto: Afirmacion = Afirmacion {}
+    pub acciones: Vec<Accion> = []
+    pub playbook: Vec<PasoDePlaybook> = []
+    pub consenso: Vec<Consenso> = []
+    pub contrarias: Vec<OpinionContraria> = []
+    pub sintesis: Vec<Apartado> = []
+    pub siguientes: Vec<Siguiente> = []
+}
+
+/// Un texto con las citas que lo prueban.
+@derive(std.Json)
+pub struct Afirmacion {
+    pub texto: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+@derive(std.Json)
+pub struct Accion {
+    pub titulo: str = ""
+    pub recomendacion: str = ""
+    pub impacto_esperado: str = ""
+    /// alta, media o baja.
+    pub prioridad: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+@derive(std.Json)
+pub struct PasoDePlaybook {
+    pub paso: str = ""
+    pub accion: str = ""
+    pub motivo: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+@derive(std.Json)
+pub struct Consenso {
+    pub afirmacion: str = ""
+    pub explicacion: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+@derive(std.Json)
+pub struct OpinionContraria {
+    pub opinion: str = ""
+    pub por_que_importa: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+@derive(std.Json)
+pub struct Apartado {
+    pub titulo: str = ""
+    pub resumen: str = ""
+    pub citas: Vec<Cita> = []
+    pub puntos: Vec<Afirmacion> = []
+}
+
+/// Una propuesta, no una afirmación: no lleva citas.
+@derive(std.Json)
+pub struct Siguiente {
+    pub tema: str = ""
+    pub motivo: str = ""
+}
+
+/// El agente da `fuente` y `texto`. Lo demás lo pone Teselarify al localizarla.
+@derive(std.Json)
+pub struct Cita {
+    /// Su número dentro del informe, desde 1.
+    pub numero: i64 = 0
+    pub fuente: i64 = 0
+    /// Una vez guardada, el texto exacto de la fuente.
+    pub texto: str = ""
+    /// Momento del vídeo en que empieza, si lo hay.
+    pub inicio_ms: Option<i64> = .None
+    /// Los campos de `Lugar`.
+    pub tramo_inicio: u64 = 0
+    pub desde: u64 = 0
+    pub tramo_fin: u64 = 0
+    pub hasta: u64 = 0
+}
+
+pub struct InformeGuardado {
+    pub creado_en: str
+    pub informe: Informe
+}
+
+/// Una parte del informe. `elemento` y `punto` se cuentan desde 1.
+pub struct Parte {
+    pub seccion: str
+    pub elemento: Option<i64> = .None
+    pub punto: Option<i64> = .None
+}
+
+/// Pasa por todas las listas de citas, en el orden en que se leen.
+pub fn informe_recorrer(mut i: Informe, visitar: (Parte, mut Vec<Cita>) -> ()) {
+    visitar(Parte { seccion: "veredicto" }, mut i.veredicto.citas)
+    for n in 0..i.acciones.len() { visitar(informe_parte("acciones", n.clone()), mut i.acciones[n].citas) }
+    for n in 0..i.playbook.len() { visitar(informe_parte("playbook", n.clone()), mut i.playbook[n].citas) }
+    for n in 0..i.consenso.len() { visitar(informe_parte("consenso", n.clone()), mut i.consenso[n].citas) }
+    for n in 0..i.contrarias.len() { visitar(informe_parte("contrarias", n.clone()), mut i.contrarias[n].citas) }
+    for n in 0..i.sintesis.len() {
+        visitar(informe_parte("sintesis", n.clone()), mut i.sintesis[n].citas)
+        for p in 0..i.sintesis[n].puntos.len() {
+            visitar(informe_punto(n, p), mut i.sintesis[n].puntos[p].citas)
+        }
+    }
+}
+
+priv fn informe_parte(seccion: str, n: u64) -> Parte {
+    Parte { seccion: seccion.clone(), elemento: .Some(n.to_i64() + 1) }
+}
+
+priv fn informe_punto(n: u64, p: u64) -> Parte {
+    Parte { seccion: "sintesis", elemento: .Some(n.to_i64() + 1), punto: .Some(p.to_i64() + 1) }
+}
+
+/// Algo que el agente tiene que corregir.
+@derive(std.Json)
+pub struct ErrorDeInforme {
+    pub seccion: str
+    /// Cuentan desde 1.
+    pub elemento: Option<i64> = .None
+    pub punto: Option<i64> = .None
+    /// Si falla una cita: cuál, a qué fuente y con qué texto.
+    pub cita: Option<i64> = .None
+    pub fuente: Option<i64> = .None
+    pub texto: Option<str> = .None
+    pub motivo: str
+}
+
+const SECCIONES: [str; 7] = ["veredicto", "acciones", "playbook", "consenso", "contrarias", "sintesis", "siguientes"]
+
+/// Más citas no se comprueban: tener que buscarlas todas pararía a los demás.
+const CITAS_MAXIMAS: u64 = 2000
+
+/// Al leer el JSON, una sección mal escrita se perdería sin avisar. Aquí se compara lo que ha
+/// llegado con lo que se espera. `consenso` y `contrarias` pueden ir vacías, pero no faltar.
+pub fn informe_revisar_secciones(entregado: std.json.Value) -> Vec<ErrorDeInforme> {
+    let errores: Vec<ErrorDeInforme> = []
+    if entregado is .Object { keys, .. } {
+        for k in 0..keys.len() {
+            let conocida = keys[k] == "id"
+            for s in SECCIONES { conocida = conocida || s == keys[k] }
+            if !conocida { errores.push(ErrorDeInforme { seccion: keys[k].clone(), motivo: "No existe esta sección. Son: ${std.text.join(SECCIONES.to_vec(), ", ")}." }) }
+        }
+    }
+    for s in ["consenso", "contrarias"] {
+        if entregado.get_view(s).is_none() {
+            errores.push(ErrorDeInforme { seccion: s.clone(), motivo: "Falta esta sección. Si las fuentes no dan para ella, envíala como una lista vacía." })
+        }
+    }
+    errores
+}
+
+/// Localiza todas las citas y las deja completas en `i`. Da todos los errores a la vez.
+pub fn informe_revisar(id: i64, mut i: Informe) -> Vec<ErrorDeInforme> needs { Almacen } fails { FalloAlmacen } {
+    let errores = informe_revisar_textos(i)
+    let citas: Vec<Cita> = []
+    informe_recorrer(mut i, { parte, mut lista =>
+        if lista.is_empty() { errores.push(informe_error(parte, "Falta al menos una cita que pruebe esto.")) }
+        for c in lista { citas.push(c.clone()) }
+    })
+    if citas.len() > CITAS_MAXIMAS {
+        errores.push(ErrorDeInforme { seccion: "informe", motivo: "Hay ${citas.len()} citas y caben $CITAS_MAXIMAS. No se han comprobado." })
+        return errores
+    }
+    let motivos = informe_localizar(id, mut citas)?
+    let siguiente: u64 = 0
+    informe_recorrer(mut i, { parte, mut lista =>
+        for k in 0..lista.len() {
+            if motivos[siguiente] is .Some(motivo) {
+                let e = informe_error(parte, motivo)
+                e.cita = .Some(k.to_i64() + 1)
+                e.fuente = .Some(lista[k].fuente)
+                e.texto = .Some(lista[k].texto.clone())
+                errores.push(e)
+            }
+            lista[k] = citas[siguiente].clone()
+            siguiente += 1
+        }
+    })
+    errores
+}
+
+/// Completa cada cita, o dice por qué no vale. Va fuente a fuente: así solo hay un texto en
+/// memoria a la vez.
+priv fn informe_localizar(id: i64, mut citas: Vec<Cita>) -> Vec<Option<str>> needs { Almacen } fails { FalloAlmacen } {
+    let motivos: Vec<Option<str>> = []
+    for n in 0..citas.len() {
+        citas[n].numero = n.to_i64() + 1
+        motivos.push(.None)
+    }
+    for n in 0..citas.len() {
+        let numero = citas[n].fuente
+        let repetida = false
+        for antes in 0..n { repetida = repetida || citas[antes].fuente == numero }
+        if repetida { continue }
+        let fuente = Almacen.fuentes(id, numero, 1)?.fuentes
+        let tramos = Almacen.texto_de_fuente(id, numero)?
+        let sin_fuente: Option<str> = if fuente.is_empty() || fuente[0].numero != numero {
+            .Some("No existe la fuente $numero en esta investigación.")
+        } else if tramos.is_empty() {
+            .Some("La fuente $numero no tiene texto que citar. ${fuente[0].sin_texto}")
+        } else {
+            .None
+        }
+        let buscable = texto_buscable(tramos)
+        for k in n..citas.len() {
+            if citas[k].fuente != numero { continue }
+            if sin_fuente is .Some(motivo) {
+                motivos[k] = .Some(motivo.clone())
+                continue
+            }
+            match try buscable.localizar(citas[k].texto) {
+                .Ok(hallada) => {
+                    let l = hallada.lugar
+                    citas[k].texto = hallada.texto.clone()
+                    citas[k].inicio_ms = tramos[l.tramo_inicio].inicio_ms
+                    citas[k].tramo_inicio = l.tramo_inicio
+                    citas[k].desde = l.desde
+                    citas[k].tramo_fin = l.tramo_fin
+                    citas[k].hasta = l.hasta
+                }
+                .Err(fallo) => motivos[k] = .Some(fallo.motivo.clone()),
+            }
+        }
+    }
+    motivos
+}
+
+priv fn informe_error(p: Parte, motivo: str) -> ErrorDeInforme {
+    ErrorDeInforme { seccion: p.seccion.clone(), elemento: p.elemento, punto: p.punto, motivo: motivo.clone() }
+}
+
+// --- Lo que no son citas ---
+
+priv fn informe_revisar_textos(i: Informe) -> Vec<ErrorDeInforme> {
+    let errores: Vec<ErrorDeInforme> = []
+    informe_exigir(mut errores, Parte { seccion: "veredicto" }, [("texto", i.veredicto.texto.clone())])
+    informe_exigir_elementos(mut errores, "acciones", i.acciones.len())
+    for n in 0..i.acciones.len() {
+        let a = i.acciones[n]
+        informe_exigir(mut errores, informe_parte("acciones", n), [("titulo", a.titulo.clone()), ("recomendacion", a.recomendacion.clone()), ("impacto_esperado", a.impacto_esperado.clone())])
+        if !(a.prioridad == "alta" || a.prioridad == "media" || a.prioridad == "baja") {
+            errores.push(informe_error(informe_parte("acciones", n.clone()), "«prioridad» tiene que ser alta, media o baja."))
+        }
+    }
+    informe_exigir_elementos(mut errores, "playbook", i.playbook.len())
+    for n in 0..i.playbook.len() {
+        let p = i.playbook[n]
+        informe_exigir(mut errores, informe_parte("playbook", n), [("paso", p.paso.clone()), ("accion", p.accion.clone()), ("motivo", p.motivo.clone())])
+    }
+    for n in 0..i.consenso.len() {
+        let c = i.consenso[n]
+        informe_exigir(mut errores, informe_parte("consenso", n), [("afirmacion", c.afirmacion.clone()), ("explicacion", c.explicacion.clone())])
+        let varias = false
+        for cita in c.citas { varias = varias || cita.fuente != c.citas[0].fuente }
+        if !varias && !c.citas.is_empty() {
+            errores.push(informe_error(informe_parte("consenso", n.clone()), "Un consenso necesita citas de al menos dos fuentes distintas. Si solo lo dice una, llévalo a otra sección."))
+        }
+    }
+    for n in 0..i.contrarias.len() {
+        let c = i.contrarias[n]
+        informe_exigir(mut errores, informe_parte("contrarias", n), [("opinion", c.opinion.clone()), ("por_que_importa", c.por_que_importa.clone())])
+    }
+    informe_exigir_elementos(mut errores, "sintesis", i.sintesis.len())
+    for n in 0..i.sintesis.len() {
+        let a = i.sintesis[n]
+        informe_exigir(mut errores, informe_parte("sintesis", n), [("titulo", a.titulo.clone()), ("resumen", a.resumen.clone())])
+        for p in 0..a.puntos.len() { informe_exigir(mut errores, informe_punto(n, p), [("texto", a.puntos[p].texto.clone())]) }
+    }
+    informe_exigir_elementos(mut errores, "siguientes", i.siguientes.len())
+    for n in 0..i.siguientes.len() {
+        let s = i.siguientes[n]
+        informe_exigir(mut errores, informe_parte("siguientes", n), [("tema", s.tema.clone()), ("motivo", s.motivo.clone())])
+    }
+    errores
+}
+
+priv fn informe_exigir(mut errores: Vec<ErrorDeInforme>, p: Parte, campos: Vec<(str, str)>) {
+    for (nombre, valor) in campos {
+        if valor.trim().is_empty() { errores.push(informe_error(p, "Falta «$nombre».")) }
+    }
+}
+
+priv fn informe_exigir_elementos(mut errores: Vec<ErrorDeInforme>, seccion: str, cuantos: u64) {
+    if cuantos == 0 { errores.push(ErrorDeInforme { seccion: seccion.clone(), motivo: "Falta esta sección o está vacía." }) }
+}
