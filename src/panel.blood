@@ -218,7 +218,7 @@ header { display: flex; gap: 1.5rem; align-items: baseline; }
 .informe p { margin: .25rem 0; }
 .citas { margin: .5rem 0 1.25rem; padding-left: .75rem; border-left: .125rem solid #8888; list-style: none; font-size: .875rem; }
 .citas li:target { background: #fd06; }
-.filtros { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; }
+.filtros { margin: 1rem 0; display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; }
 .filtros input[type=search] { min-width: min(22rem, 80vw); }
 .paginas { display: flex; gap: 1rem; padding: 1rem 0; }
 mark { scroll-margin-top: 30vh; }
