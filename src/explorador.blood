@@ -1,0 +1,152 @@
+/// Las fuentes de una investigación, filtradas y sin las que parecen ruido.
+namespace teselarify
+
+const FUENTES_POR_PAGINA: u64 = 50
+
+// Cuándo una fuente parece ruido. Con otro número basta cambiarlo aquí: los textos lo toman de él.
+const RUIDO_PALABRAS: i64 = 10
+const RUIDO_VISTAS: i64 = 50
+
+pub struct Filtro {
+    /// Vacío, todos.
+    pub canal: str = ""
+    /// Todas sus palabras, o trozos de palabra, tienen que estar en el título, el autor o la conclusión.
+    pub texto: str = ""
+    /// Enseñar también lo que parece ruido.
+    pub con_ruido: bool = false
+    /// Desde 1.
+    pub pagina: i64 = 1
+}
+
+@derive(std.Json)
+pub struct Exploracion {
+    pub aviso: str = AVISO_DE_TERCEROS
+    pub fuentes: Vec<FuenteExplorada>
+    /// Las que pasan el filtro, sin las ocultas.
+    pub total: u64
+    /// De las que pasan el filtro, cuántas no se enseñan y por qué.
+    pub ocultas: Vec<Ocultas>
+    pub pagina: u64
+    pub paginas: u64
+}
+
+@derive(std.Json)
+pub struct FuenteExplorada {
+    pub fuente: Fuente
+    /// Las partes del informe que la citan: su conclusión.
+    pub citada_en: Vec<Conclusion>
+    /// Por qué parece ruido. Vacío si no lo parece o si está citada.
+    pub ruido: str
+}
+
+@derive(std.Json)
+pub struct Conclusion {
+    /// Como «Acción: Pide precios».
+    pub parte: str
+    /// Número de la cita dentro del informe.
+    pub cita: i64
+}
+
+@derive(std.Json)
+pub struct Ocultas {
+    pub motivo: str
+    pub cuantas: u64
+}
+
+/// Lo que se midió de un texto al indexarlo.
+pub struct Medida {
+    pub palabras: i64
+    /// Igual en dos textos con las mismas palabras.
+    pub huella: i64
+}
+
+/// Las reglas, en el orden en que se miran. Una fuente se cuenta solo en la primera que cumple.
+const RUIDO_SIN_TEXTO: u64 = 0
+const RUIDO_CORTA: u64 = 1
+const RUIDO_SIN_PUBLICO: u64 = 2
+const RUIDO_REPETIDA: u64 = 3
+
+pub fn explorador_reglas() -> Vec<str> {
+    ["sin texto que leer", "con menos de $RUIDO_PALABRAS palabras", "con menos de $RUIDO_VISTAS vistas", "con el mismo texto que otra fuente"]
+}
+
+pub fn explorador_explorar(id: i64, f: Filtro) -> Exploracion needs { Almacen } fails { FalloAlmacen } {
+    let fuentes = Almacen.fuentes(id, 1, 1000)?.fuentes
+    let medidas = Almacen.medidas_de_fuentes(id)?
+    let citadas: std.Map<i64, Vec<Conclusion>> = std.Map.new()
+    let conclusiones: std.Map<i64, str> = std.Map.new()
+    // Sin informe no se sabe cuáles se van a citar: no se oculta ninguna.
+    let hay_informe = false
+    if Almacen.informe(id)? is .Some(g) {
+        hay_informe = true
+        for p in informe_partes(g.informe) {
+            let texto = "${p.titulo} ${std.text.join(p.textos, " ")}"
+            for c in p.citas {
+                let lista = citadas.get_cloned(c.fuente) ?? []
+                if !lista.is_empty() && lista[lista.len() - 1].parte == p.titulo { continue }
+                lista.push(Conclusion { parte: p.titulo.clone(), cita: c.numero })
+                citadas.insert(c.fuente, lista)
+                conclusiones.insert(c.fuente, "${conclusiones.get_cloned(c.fuente) ?? ""} $texto")
+            }
+        }
+    }
+    let buscadas: Vec<str> = []
+    for trozo in std.text.split_whitespace(f.texto) {
+        let palabras = palabras_de(trozo).plano
+        if !palabras.is_empty() { buscadas.push(palabras) }
+    }
+
+    let ocultas: Vec<Ocultas> = []
+    for motivo in explorador_reglas() { ocultas.push(Ocultas { motivo: motivo.clone(), cuantas: 0 }) }
+    let elegidas: Vec<FuenteExplorada> = []
+    // La primera fuente que se enseña con cada texto.
+    let textos: std.Map<i64, i64> = std.Map.new()
+    for fuente in fuentes {
+        let citada_en = citadas.get_cloned(fuente.numero) ?? []
+        let medida = medidas.get_cloned(fuente.numero)
+        let igual: Option<i64> = if medida is .Some(m) { textos.get_cloned(m.huella) } else { .None }
+        let regla: Option<u64> = if hay_informe && citada_en.is_empty() { explorador_ruido(fuente, medida, igual) } else { .None }
+        if regla.is_none() && igual.is_none() && medida is .Some(m) { textos.insert(m.huella, fuente.numero) }
+
+        if !f.canal.is_empty() && fuente.canal != f.canal { continue }
+        if !buscadas.is_empty() {
+            let donde = palabras_de("${fuente.titulo} ${fuente.autor} ${conclusiones.get_cloned(fuente.numero) ?? ""}").plano
+            let estan = true
+            for b in buscadas { estan = estan && donde.contains(b) }
+            if !estan { continue }
+        }
+        let ruido = ""
+        if regla is .Some(r) {
+            if !f.con_ruido {
+                ocultas[r].cuantas += 1
+                continue
+            }
+            ruido = if r == RUIDO_REPETIDA { "tiene el mismo texto que la fuente ${igual ?? 0}" } else { "está ${ocultas[r].motivo}" }
+        }
+        elegidas.push(FuenteExplorada { fuente: fuente.clone(), citada_en, ruido })
+    }
+    let total = elegidas.len()
+    let paginas = std.num.max((total + FUENTES_POR_PAGINA - 1) / FUENTES_POR_PAGINA, 1)
+    let pagina = std.num.min(std.num.max(f.pagina, 1).to_u64(), paginas)
+    let trozo: Vec<FuenteExplorada> = []
+    for n in (pagina - 1) * FUENTES_POR_PAGINA..std.num.min(pagina * FUENTES_POR_PAGINA, total) { trozo.push(elegidas[n].clone()) }
+    let con_alguna: Vec<Ocultas> = []
+    for o in ocultas { if o.cuantas > 0 { con_alguna.push(o.clone()) } }
+    Exploracion { fuentes: trozo, total, ocultas: con_alguna, pagina, paginas }
+}
+
+/// La regla que cumple. `igual` es una fuente anterior, a la vista, con el mismo texto.
+priv fn explorador_ruido(f: Fuente, medida: Option<Medida>, igual: Option<i64>) -> Option<u64> {
+    if f.tipo_texto.is_empty() { return .Some(RUIDO_SIN_TEXTO) }
+    if medida is .Some(m) && m.palabras < RUIDO_PALABRAS { return .Some(RUIDO_CORTA) }
+    if f.metricas.vistas is .Some(v) && v < RUIDO_VISTAS { return .Some(RUIDO_SIN_PUBLICO) }
+    if igual.is_some() { return .Some(RUIDO_REPETIDA) }
+    .None
+}
+
+pub fn explorador_medidas(mut db: bsqlite.Database, id: i64) -> std.Map<i64, Medida> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT numero, palabras, huella FROM indexados WHERE tipo = 'fuente' AND investigacion = ?", [.Int(id)])?
+    let medidas: std.Map<i64, Medida> = std.Map.new()
+    for n in 0..filas.len() { medidas.insert(almacen_entero(filas, n, 0), Medida { palabras: almacen_entero(filas, n, 1), huella: almacen_entero(filas, n, 2) }) }
+    medidas
+}

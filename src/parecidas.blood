@@ -1,0 +1,91 @@
+/// Cuándo un tema ya está investigado hace poco, para no gastar cuota dos veces.
+///
+/// Dos temas se dan por iguales si tienen las mismas palabras en el mismo orden. Solo se perdonan
+/// mayúsculas, tildes, artículos, la «s» final y los signos de los extremos. Es a propósito
+/// estricto: repetir una investigación cuesta menos que dar por buena la de otro tema.
+namespace teselarify
+
+/// Lo que se devuelve en vez de iniciar.
+@derive(std.Json)
+pub struct InvestigacionExistente {
+    pub aviso: str = AVISO_DE_TERCEROS
+    /// No se ha iniciado nada: `id` es de una que ya estaba.
+    pub iniciada: bool = false
+    pub motivo: str
+    pub id: i64
+    pub tema: str
+    pub estado: str = "completa"
+    pub informe_creado_en: str
+}
+
+/// Una investigación con informe.
+pub struct Completa {
+    pub id: i64
+    pub tema: str
+    pub informe_creado_en: str
+}
+
+pub const RECIENTE_DIAS_MAXIMO: i64 = 3650
+
+/// La más reciente con el mismo tema y un informe de hace como mucho `dias`.
+pub fn parecida_reciente(tema: str, dias: i64) -> Option<InvestigacionExistente> needs { Almacen } fails { FalloAlmacen } {
+    let buscado = parecida_clave(tema)
+    for c in Almacen.completas(dias)? {
+        if parecida_clave(c.tema) != buscado { continue }
+        return .Some(InvestigacionExistente {
+            motivo: "No se ha iniciado: la investigación ${c.id} trata el mismo tema y su informe es del ${c.informe_creado_en}. Léelo con leer_informe. Para investigar de nuevo, repite la petición con «forzar» a true.",
+            id: c.id,
+            tema: c.tema.clone(),
+            informe_creado_en: c.informe_creado_en.clone(),
+        })
+    }
+    .None
+}
+
+/// Lo que queda de un tema tras quitar las diferencias que se perdonan.
+priv fn parecida_clave(tema: str) -> str {
+    let clave = std.text.Builder.new()
+    for trozo in std.text.split_whitespace(tema) {
+        let palabra = std.text.Builder.new()
+        for c in parecida_sin_extremos(trozo).chars() {
+            // La tilde suelta de una letra partida en dos caracteres. La de la eñe se respeta.
+            if c >= 0x300 && c <= 0x36F && c != 0x303 { continue }
+            let letra: u32 = std.text.lower_char(c)
+            let _ = palabra.push_scalar(if letra == 0xF1 { letra } else { palabras_letra(letra) })
+        }
+        let limpia = std.text.Builder.finish(move palabra)
+        match limpia {
+            "" | "el" | "la" | "los" | "las" | "un" | "una" | "unos" | "unas" | "the" | "an" => continue,
+            "del" => limpia = "de",
+            "al" => limpia = "a",
+            _ => (),
+        }
+        // «gas» o «c4s» no son plurales.
+        if limpia.char_count() > 4 && limpia.ends_with("s") { limpia = limpia[0..limpia.len() - 1].clone() }
+        clave.push_str(limpia)
+        clave.push_str(" ")
+    }
+    std.text.Builder.finish(move clave)
+}
+
+/// Quita los signos de los extremos, menos los que cambian el sentido: C++, C#, 5 %, -5.
+priv fn parecida_sin_extremos(palabra: str) -> str {
+    let desde: Option<u64> = .None
+    let hasta: u64 = 0
+    for (donde, c) in palabra.char_indices() {
+        if !(std.text.is_alphanumeric(c) || c == '+' || c == '#' || c == '%' || c == '-' || (c >= 0x300 && c <= 0x36F)) { continue }
+        if desde.is_none() { desde = .Some(donde) }
+        hasta = donde + std.text.scalar_len(palabra.byte(donde))
+    }
+    let .Some(primera) = desde else { return "" }
+    palabra[primera..hasta].clone()
+}
+
+pub fn parecidas_completas(mut db: bsqlite.Database, desde: str) -> Vec<Completa> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT i.id, i.tema, f.creado_en FROM informes f JOIN investigaciones i ON i.id = f.investigacion WHERE i.estado = 'completa' AND f.creado_en >= ? ORDER BY f.creado_en DESC, i.id DESC", [.text(desde)])?
+    let lista: Vec<Completa> = []
+    for n in 0..filas.len() {
+        lista.push(Completa { id: almacen_entero(filas, n, 0), tema: almacen_texto(filas, n, 1), informe_creado_en: almacen_texto(filas, n, 2) })
+    }
+    lista
+}

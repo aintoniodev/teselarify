@@ -86,7 +86,7 @@ priv struct CitaDeFuente {
 /// Lee todo lo que hace falta. No sale nada de la carpeta de datos ni del servidor.
 pub fn exportar_preparar(id: i64, con_textos: bool) -> Exportacion needs { Almacen } fails { FalloAlmacen, NoExportable } {
     let .Some(i) = Almacen.investigacion(id)? else { fail NoExportable { existe: false, motivo: "No existe la investigación $id." } }
-    let .Some(g) = Almacen.informe(id)? else { fail NoExportable { existe: true, motivo: "La investigación $id todavía no tiene informe que exportar." } }
+    let .Some(g) = Almacen.informe(id)? else { fail NoExportable { existe: true, motivo: exportar_sin_informe(i) } }
     let informe = g.informe.clone()
     let citas: Vec<CitaDeFuente> = []
     let siguiente: i64 = 0
@@ -151,6 +151,11 @@ pub fn exportar_preparar(id: i64, con_textos: bool) -> Exportacion needs { Almac
         secciones,
         fuentes,
     }
+}
+
+pub fn exportar_sin_informe(i: DetalleInvestigacion) -> str {
+    if !i.estudio.is_empty() { return "La investigación ${i.id} es el estudio de una sola fuente y no lleva informe que exportar." }
+    "La investigación ${i.id} todavía no tiene informe que exportar."
 }
 
 // --- El informe ---

@@ -24,8 +24,8 @@ priv struct InformeExportado {
     siguiente: Option<u64>
 }
 
-/// `anfitrion` es donde escucha Teselarify, ya comprobado al aceptar la petición.
-priv fn mcp_exportar(a: ArgumentosExportar, anfitrion: str) -> InformeExportado needs { Almacen, Programas } fails { ErrorDeUso, FalloAlmacen } {
+/// `base` es la dirección del panel, como http://127.0.0.1:7373.
+priv fn mcp_exportar(a: ArgumentosExportar, base: str) -> InformeExportado needs { Almacen, Programas } fails { ErrorDeUso, FalloAlmacen } {
     let extension = match a.formato {
         "html" => "html",
         "pdf" => "pdf",
@@ -33,7 +33,7 @@ priv fn mcp_exportar(a: ArgumentosExportar, anfitrion: str) -> InformeExportado 
         _ => fail ErrorDeUso { motivo: "«formato» tiene que ser html, pdf o markdown." },
     }
     let i = mcp_consultar(a.id)?
-    if Almacen.informe(a.id)?.is_none() { fail ErrorDeUso { motivo: "La investigación ${a.id} todavía no tiene informe que exportar." } }
+    if Almacen.informe(a.id)?.is_none() { fail ErrorDeUso { motivo: exportar_sin_informe(i) } }
     let notas: Vec<str> = []
     if a.transcripciones { notas.push("Incluye los textos completos de las fuentes: compartirlos puede no estar permitido.") }
     if a.formato == "pdf" {
@@ -49,7 +49,7 @@ priv fn mcp_exportar(a: ArgumentosExportar, anfitrion: str) -> InformeExportado 
         id: a.id,
         formato: a.formato.clone(),
         archivo: exportar_nombre(i.tema, extension),
-        descarga: "http://$anfitrion/investigaciones/${a.id}/exportar?formato=${a.formato}$textos",
+        descarga: "$base/investigaciones/${a.id}/exportar?formato=${a.formato}$textos",
         nota: std.text.join(notas, " "),
         texto: .None,
         total: .None,

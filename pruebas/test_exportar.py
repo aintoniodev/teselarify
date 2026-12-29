@@ -311,6 +311,8 @@ class Pedir(ConInforme):
         r = self.servidor.ver(f"/investigaciones/{sin_informe}/exportar?formato=html")
         self.assertEqual(r.estado, 409)
         self.assertIn("todavía no tiene informe", r.texto)
+        estudio = self.servidor.usar("estudiar_url", url=f"https://youtu.be/{UNO}", ver_video=False)["id"]
+        self.assertIn("estudio de una sola fuente", self.servidor.ver(f"/investigaciones/{estudio}/exportar?formato=html").texto)
         for argumentos, motivo in (({"id": sin_informe}, "todavía no tiene informe"), ({"id": self.numero, "formato": "docx"}, "html, pdf o markdown"), ({"id": self.numero, "desde": 10**9}, "desde")):
             r = self.servidor.herramienta("exportar_informe", argumentos)
             self.assertTrue(r.get("isError"), r)

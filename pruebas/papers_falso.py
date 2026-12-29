@@ -74,7 +74,10 @@ if (url.scheme, url.netloc, url.path) == ("https", "api.openalex.org", "/works")
     cuerpo = json.dumps({"meta": {}, "results": parte["papers"][(pagina - 1) * cuantos : pagina * cuantos]})
 elif (url.scheme, url.netloc, url.path) == ("https", "export.arxiv.org", "/api/query"):
     parte = guion["arxiv"]
-    cuerpo = feed_de_arxiv(parte["papers"][: int(consulta["max_results"])])
+    papers = parte["papers"]
+    if "id_list" in consulta:
+        papers = [p for p in papers if p["id"].split("/abs/")[1].rpartition("v")[0] == consulta["id_list"]]
+    cuerpo = feed_de_arxiv(papers[: int(consulta["max_results"])])
 else:
     salir("falso: dirección desconocida", 95)
 

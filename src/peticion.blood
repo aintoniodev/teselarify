@@ -20,6 +20,8 @@ pub struct Peticion {
     pub videos: Option<i64> = .None
     /// Qué hacer si se acaba la cuota diaria de Gemini: «esperar» o «terminar».
     pub cuota_agotada: str = "terminar"
+    /// La dirección que se estudia, ya normalizada. Vacía en una investigación. Ver `estudio.blood`.
+    pub estudio: str = ""
 }
 
 pub struct PeticionNoValida {

@@ -8,6 +8,8 @@ pub struct Investigacion {
     pub estado: str
     /// Fecha y hora en UTC, como 2026-03-01T10:00:00Z.
     pub creada_en: str
+    /// Si es el estudio de una sola fuente, su dirección. Vacío si es una investigación.
+    pub estudio: str
 }
 
 @derive(std.Json)
@@ -24,6 +26,8 @@ pub struct DetalleInvestigacion {
     pub aviso: str = AVISO_DE_TERCEROS
     pub id: i64
     pub tema: str
+    /// Si es el estudio de una sola fuente, su dirección: no lleva informe. Vacío si no lo es.
+    pub estudio: str
     pub objetivo: str
     pub max_fuentes: i64
     pub antiguedad: str
@@ -106,7 +110,7 @@ pub struct FalloAlmacen {
 
 /// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
 /// una entrada que ya se ha usado no se cambia.
-const MIGRACIONES: [str; 6] = [
+const MIGRACIONES: [str; 7] = [
     r#"CREATE TABLE investigaciones (
         id INTEGER PRIMARY KEY,
         tema TEXT NOT NULL,
@@ -178,6 +182,7 @@ const MIGRACIONES: [str; 6] = [
     r#"ALTER TABLE fuentes ADD COLUMN enlaces TEXT;
     ALTER TABLE fuentes ADD COLUMN huella BLOB"#,
     MIGRACION_VIDEOS,
+    BUSCADOR_MIGRACION,
 ]
 
 /// Con uno de estos estados ya no cambia.
@@ -188,6 +193,9 @@ pub shareable service Almacen {
     fn investigaciones() -> ListaDeInvestigaciones fails { FalloAlmacen };
     /// La deja planificada, a la espera de que se recoja, y da su número.
     fn crear(tema: str, peticion: Peticion) -> i64 fails { FalloAlmacen };
+    /// Da el estudio que ya hay de `peticion.estudio`, o crea uno. Con `rehacer` crea otro, salvo
+    /// que haya uno en marcha. Con `pedir_guia` deja pedida su guía, si no la tiene.
+    fn estudiar(peticion: Peticion, rehacer: bool, pedir_guia: bool) -> EstudioPedido fails { FalloAlmacen };
     fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen };
     /// Hasta `cuantas` fuentes, por número, a partir de `desde`.
     fn fuentes(id: i64, desde: i64, cuantas: i64) -> ListaDeFuentes fails { FalloAlmacen };
@@ -201,6 +209,13 @@ pub shareable service Almacen {
     /// incompleta, así se queda. Da `false` si no estaba a la espera del informe.
     fn guardar_informe(id: i64, informe: Informe) -> bool fails { FalloAlmacen };
     fn informe(id: i64) -> Option<InformeGuardado> fails { FalloAlmacen };
+    /// Lo que se midió del texto de cada fuente, por su número. Faltan las que no se han indexado.
+    fn medidas_de_fuentes(id: i64) -> std.Map<i64, Medida> fails { FalloAlmacen };
+    /// Las que tienen informe de hace como mucho `dias`, de la más reciente a la más antigua.
+    fn completas(dias: i64) -> Vec<Completa> fails { FalloAlmacen };
+    fn buscar(consulta: Consulta) -> ResultadosDeBusqueda fails { FalloAlmacen };
+    /// Mete en el índice un texto guardado antes de que lo hubiera. Da `false` si no queda ninguno.
+    fn indexar_pendiente() -> bool fails { FalloAlmacen };
     /// Lo que Gemini vio en el vídeo de una fuente. Vacío si no lo vio.
     fn notas_de_video(id: i64, fuente: i64) -> NotasDeVideo fails { FalloAlmacen };
 
@@ -276,6 +291,13 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
         id
     }
 
+    fn estudiar(peticion: Peticion, rehacer: bool, pedir_guia: bool) -> EstudioPedido fails { FalloAlmacen } {
+        let ahora = almacen_ahora()
+        let pedido = try { base.with { mut db => almacen_estudiar(mut db, peticion, rehacer, pedir_guia, ahora)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+        pedido
+    }
+
     fn investigacion(id: i64) -> Option<DetalleInvestigacion> fails { FalloAlmacen } {
         try { base.with { mut db => almacen_investigacion(mut db, id)? } } catch { e => fail almacen_fallo(e) }
     }
@@ -308,6 +330,23 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
         let .Some((creado_en, contenido)) = guardado else { return .None }
         let .Ok(informe) = try std.json.decode<Informe>(contenido) else { fail FalloAlmacen { motivo: "el informe de la investigación $id está dañado" } }
         .Some(InformeGuardado { creado_en, informe })
+    }
+
+    fn medidas_de_fuentes(id: i64) -> std.Map<i64, Medida> fails { FalloAlmacen } {
+        try { base.with { mut db => explorador_medidas(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn completas(dias: i64) -> Vec<Completa> fails { FalloAlmacen } {
+        let desde = almacen_hace(dias)
+        try { base.with { mut db => parecidas_completas(mut db, desde)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn buscar(consulta: Consulta) -> ResultadosDeBusqueda fails { FalloAlmacen } {
+        try { base.with { mut db => buscador_buscar(mut db, consulta)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn indexar_pendiente() -> bool fails { FalloAlmacen } {
+        try { base.with { mut db => buscador_indexar_pendiente(mut db)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn notas_de_video(id: i64, fuente: i64) -> NotasDeVideo fails { FalloAlmacen } {
@@ -426,8 +465,10 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
 
 priv fn almacen_fallo(e: bsqlite.Error) -> FalloAlmacen { FalloAlmacen { motivo: bsqlite.error_text(e) } }
 
-priv fn almacen_ahora() -> str needs { std.sys.Clock } {
-    std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1_000_000_000 * 1_000_000_000 })
+priv fn almacen_ahora() -> str needs { std.sys.Clock } { almacen_hace(0) }
+
+priv fn almacen_hace(dias: i64) -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.time.Timestamp { ns: (std.sys.Clock.wall().ns / 1_000_000_000 - dias * 86400) * 1_000_000_000 })
 }
 
 /// Crea la carpeta y la reserva para esta copia. El sistema suelta la reserva al terminar el
@@ -486,7 +527,7 @@ priv fn almacen_migrar(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bs
 }
 
 priv fn almacen_investigaciones(mut db: bsqlite.Database) -> ListaDeInvestigaciones needs { std.sys.Fs } fails { bsqlite.Error } {
-    let filas = db.query("SELECT id, tema, estado, creada_en FROM investigaciones ORDER BY id DESC")?
+    let filas = db.query("SELECT id, tema, estado, creada_en, peticion FROM investigaciones ORDER BY id DESC")?
     let lista: Vec<Investigacion> = []
     for i in 0..filas.len() {
         lista.push(Investigacion {
@@ -494,6 +535,7 @@ priv fn almacen_investigaciones(mut db: bsqlite.Database) -> ListaDeInvestigacio
             tema: almacen_texto(filas, i, 1),
             estado: almacen_texto(filas, i, 2),
             creada_en: almacen_texto(filas, i, 3),
+            estudio: almacen_peticion(almacen_texto(filas, i, 4)).estudio,
         })
     }
     ListaDeInvestigaciones { investigaciones: lista }
@@ -561,6 +603,7 @@ priv fn almacen_investigacion(mut db: bsqlite.Database, id: i64) -> Option<Detal
     .Some(DetalleInvestigacion {
         id,
         tema: almacen_texto(filas, 0, 0),
+        estudio: peticion.estudio.clone(),
         objetivo: peticion.objetivo.clone(),
         max_fuentes: peticion.max_fuentes,
         antiguedad: peticion.antiguedad.clone(),
@@ -642,6 +685,7 @@ priv fn almacen_guardar_informe(mut db: bsqlite.Database, id: i64, informe: Info
         let hecho = incompleta || t.exec_params("UPDATE investigaciones SET estado = 'completa' WHERE id = ? AND estado = 'redactando'", [.Int(id)])? > 0
         if hecho {
             let _ = t.exec_params("INSERT INTO informes (investigacion, creado_en, contenido) VALUES (?, ?, ?)", [.Int(id), .text(ahora), .text(std.json.encode(informe))])?
+            buscador_indexar(mut t, "informe", id, 0)?
         }
         hecho
     }?
@@ -759,10 +803,11 @@ priv fn almacen_guardar_fuente(mut db: bsqlite.Database, id: i64, canal: str, c:
     let huella = huella_a_bytes(match f.texto { .Hay { tramos, .. } => huella_de(tramos), .Falta(_) => [] })
     db.transaction_immediate { mut t =>
         let ultima = t.query_params("SELECT MAX(numero) FROM fuentes WHERE investigacion = ?", [.Int(id)])?
+        let numero = almacen_entero(ultima, 0, 0) + 1
         let _ = t.exec_params(
             "INSERT INTO fuentes (investigacion, numero, canal, titulo, autor, enlace, publicada_en, metricas, duracion_s, tipo_texto, idioma_texto, sin_texto, tramos, enlaces, huella) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                .Int(id), .Int(almacen_entero(ultima, 0, 0) + 1), .text(canal), .text(f.titulo), .text(f.autor), .text(c.enlace),
+                .Int(id), .Int(numero), .text(canal), .text(f.titulo), .text(f.autor), .text(c.enlace),
                 match f.publicada_en { .Some(fecha) => .text(fecha), .None => .Null },
                 .text(std.json.encode(f.metricas)),
                 match f.duracion_s { .Some(s) => .Int(s), .None => .Null },
@@ -772,6 +817,8 @@ priv fn almacen_guardar_fuente(mut db: bsqlite.Database, id: i64, canal: str, c:
             ],
         )?
         let _ = t.exec_params("UPDATE candidatas SET estado = 'recogida', datos = '' WHERE investigacion = ? AND canal = ? AND clave = ?", [.Int(id), .text(canal), .text(c.clave)])?
+        almacen_estudio_leido(mut t, id, f.titulo, !tipo.is_empty())?
+        buscador_indexar(mut t, "fuente", id, numero)?
     }?
 }
 

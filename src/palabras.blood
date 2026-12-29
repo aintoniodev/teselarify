@@ -1,0 +1,85 @@
+/// Parte un texto en palabras comparables: sin tildes, mayúsculas ni signos.
+///
+/// El buscador pasa por aquí lo que guarda y lo que se busca. Por eso da igual cómo se escriba, y
+/// ningún signo de una búsqueda llega a la base de datos.
+namespace teselarify
+
+pub struct Palabras {
+    /// Las palabras, separadas por un espacio.
+    pub plano: str
+    pub lista: Vec<Palabra>
+}
+
+/// Dónde está una palabra, en bytes: en `plano` y en el texto original.
+@derive(Copy)
+pub struct Palabra {
+    pub plano_desde: u64
+    pub plano_hasta: u64
+    pub desde: u64
+    pub hasta: u64
+}
+
+/// Lo que mide como mucho una palabra. Una más larga cuenta como varias seguidas: así un texto
+/// raro no puede pasar del máximo que admite el índice.
+const PALABRA_MAXIMA: u64 = 64
+
+/// En chino, japonés, tailandés... cada letra cuenta como una palabra.
+pub fn palabras_de(texto: str) -> Palabras {
+    let plano = std.text.Builder.with_capacity(texto.len())
+    let lista: Vec<Palabra> = []
+    let dentro = false
+    for (donde, c) in texto.char_indices() {
+        if citas_es_invisible(c) || (c >= 0x300 && c <= 0x36F) { continue }
+        if !std.text.is_alphanumeric(c) {
+            dentro = false
+            continue
+        }
+        let suelta = citas_sin_espacios(c)
+        let hasta = donde + std.text.scalar_len(texto.byte(donde))
+        if dentro && !suelta && plano.len() - lista[lista.len() - 1].plano_desde < PALABRA_MAXIMA {
+            let _ = plano.push_scalar(palabras_letra(std.text.lower_char(c)))
+            lista[lista.len() - 1].plano_hasta = plano.len()
+            lista[lista.len() - 1].hasta = hasta
+            continue
+        }
+        if !lista.is_empty() { plano.push_str(" ") }
+        let empieza = plano.len()
+        let _ = plano.push_scalar(palabras_letra(std.text.lower_char(c)))
+        lista.push(Palabra { plano_desde: empieza, plano_hasta: plano.len(), desde: donde, hasta })
+        dentro = !suelta
+    }
+    Palabras { plano: std.text.Builder.finish(move plano), lista }
+}
+
+/// Las palabras de `desde` a `hasta`, sin incluir esta última.
+pub fn Palabras.trozo(p: Palabras, desde: u64, hasta: u64) -> str {
+    if desde >= hasta || hasta > p.lista.len() { return "" }
+    p.plano[p.lista[desde].plano_desde..p.lista[hasta - 1].plano_hasta].clone()
+}
+
+/// La letra sin tilde de cada carácter desde U+00C0 y desde U+1E00. Con un punto, se queda igual.
+const SIN_TILDE_C0: str = "aaaaaa.ceeeeiiii.nooooo.ouuuuy..aaaaaa.ceeeeiiii.nooooo.ouuuuy.yaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii..jjkk.llllll..llnnnnnn...oooooo..rrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzz.................................oo.............uu............................aaiioouuuuuuuuuu.aaaa....ggkkoooo..j...gg..nnaa..ooaaaaeeeeiiiioooorrrruuuusstt..hh......aaeeooooooooyy............................"
+const SIN_TILDE_1E00: str = "aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwy......aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy......"
+
+/// Quita la tilde de una letra en minúscula, latina o griega.
+priv fn palabras_letra(c: u32) -> u32 {
+    if c < 0xC0 { return c }
+    let base: u8 = if c < 0x250 {
+        SIN_TILDE_C0.byte((c - 0xC0).to_u64())
+    } else if c >= 0x1E00 && c < 0x1F00 {
+        SIN_TILDE_1E00.byte((c - 0x1E00).to_u64())
+    } else {
+        46
+    }
+    if base != 46 { return base.to_u32() }
+    match c {
+        0x3AC => 0x3B1,
+        0x3AD => 0x3B5,
+        0x3AE => 0x3B7,
+        0x390 | 0x3AF | 0x3CA => 0x3B9,
+        0x3CC => 0x3BF,
+        0x3B0 | 0x3CB | 0x3CD => 0x3C5,
+        0x3CE => 0x3C9,
+        _ => c,
+    }
+}

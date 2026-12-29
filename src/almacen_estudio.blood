@@ -1,0 +1,47 @@
+/// Los estudios en el almacén: encontrar el que ya hay de una dirección y crear otro si hace falta.
+namespace teselarify
+
+/// Busca y crea con el mismo cerrojo: dos peticiones a la vez no estudian dos veces lo mismo.
+fn almacen_estudiar(mut db: bsqlite.Database, p: Peticion, rehacer: bool, pedir_guia: bool, ahora: str) -> EstudioPedido needs { std.sys.Fs } fails { bsqlite.Error } {
+    let ultimo: Option<i64> = .None
+    let util: Option<i64> = .None
+    let en_marcha = false
+    let filas = db.query("SELECT i.id, i.estado, i.peticion, f.numero FROM investigaciones i LEFT JOIN fuentes f ON f.investigacion = i.id AND f.numero = 1 ORDER BY i.id DESC")?
+    for n in 0..filas.len() {
+        if almacen_peticion(almacen_texto(filas, n, 2)).estudio != p.estudio { continue }
+        let id = almacen_entero(filas, n, 0)
+        let estado = almacen_texto(filas, n, 1)
+        if ultimo is .None { ultimo = .Some(id) }
+        // Uno cancelado mientras veía el vídeo tiene ya su texto.
+        if estudio_en_marcha(estado) || almacen_entero(filas, n, 3) > 0 {
+            util = .Some(id)
+            en_marcha = estudio_en_marcha(estado)
+            break
+        }
+    }
+    let hallado: Option<i64> = if util is .Some(id) { .Some(id) } else { ultimo }
+    if hallado is .Some(id) {
+        if !rehacer || en_marcha {
+            if pedir_guia { almacen_estudio_pedir_guia(mut db, id, ahora)? }
+            return EstudioPedido { id, reutilizado: true, intento_fallido: (ultimo ?? id) != id }
+        }
+    }
+    let id = almacen_crear(mut db, p.estudio, p, ahora)?
+    if pedir_guia { almacen_estudio_pedir_guia(mut db, id, ahora)? }
+    EstudioPedido { id, reutilizado: false, intento_fallido: false }
+}
+
+/// Se puede pedir antes de leer la fuente: no sale en la lista de pedidas hasta que la hay.
+priv fn almacen_estudio_pedir_guia(mut db: bsqlite.Database, id: i64, ahora: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sin_texto = !db.query_params("SELECT 1 FROM fuentes WHERE investigacion = ? AND numero = 1 AND tipo_texto = ''", [.Int(id)])?.is_empty()
+    if !sin_texto { almacen_pedir_guia(mut db, id, 1, false, ahora)? }
+}
+
+/// Va en la misma transacción que guarda la fuente. El estudio toma su título, y sin texto se
+/// retira la guía que se hubiera pedido. En una investigación normal no hace nada.
+fn almacen_estudio_leido(mut t: bsqlite.Database, id: i64, titulo: str, con_texto: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = t.query_params("SELECT peticion FROM investigaciones WHERE id = ?", [.Int(id)])?
+    if almacen_peticion(almacen_texto(filas, 0, 0)).estudio.is_empty() { return }
+    if !titulo.is_empty() { let _ = t.exec_params("UPDATE investigaciones SET tema = ? WHERE id = ?", [.text(texto_recortar(titulo, TEMA_MAXIMO)), .Int(id)])? }
+    if !con_texto { let _ = t.exec_params("DELETE FROM guias_pedidas WHERE investigacion = ?", [.Int(id)])? }
+}

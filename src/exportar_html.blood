@@ -344,7 +344,7 @@ nav ol { list-style: none; margin: 1rem 0; padding: 0; display: flex; flex-wrap:
   mark { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   h1, h2, h3, h4, h5, summary { break-after: avoid; break-inside: avoid; }
   .citas li, .fragmentos li, .elementos li, .puntos > li { break-inside: avoid; }
-  article > .ficha { break-after: avoid; }
+  article > .ficha { break-after: avoid; break-inside: avoid; }
   p { orphans: 3; widows: 3; }
   summary { list-style: none; }
   .en-papel { display: inline; }

@@ -4,7 +4,7 @@ namespace teselarify
 pub fn panel_exportar(id: i64) -> html.Html {
     html"""
         <form method="get" action="/investigaciones/$id/exportar">
-        <h2>Descargar el informe</h2>
+        <p><strong>Descargar el informe</strong></p>
         <p><button name="formato" value="html">HTML</button> <button name="formato" value="pdf">PDF</button> <button name="formato" value="markdown">Markdown</button></p>
         <p><label><input type="checkbox" name="transcripciones" value="si"> Incluir los textos completos de las fuentes</label></p>
         <p class="estado">Los textos son de sus autores, y compartirlos enteros puede no estar permitido. Sin ellos, cada cita conserva su fragmento con algo de contexto. El PDF necesita Chromium y puede tardar.</p>

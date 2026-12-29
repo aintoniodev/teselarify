@@ -39,7 +39,7 @@ fn panel_notas(f: Fuente, n: NotasDeVideo, cita: Option<Cita>) -> html.Html {
         """
 }
 
-fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>) -> html.Html {
+fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
     if lista.is_empty() {
         return html"""
         <h2>Hallazgos visuales</h2>
@@ -47,7 +47,9 @@ fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>) -> 
         """
     }
     let partes: Vec<html.Html> = []
-    for h in lista {
+    for n in 0..lista.len() {
+        let h = lista[n]
+        let parte = "$SECCION_VISUAL-${n + 1}"
         let momentos: Vec<html.Html> = []
         for m in h.momentos {
             momentos.push(html"""
@@ -55,8 +57,8 @@ fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>) -> 
         """)
         }
         partes.push(html"""
-        <h3>${h.hallazgo}</h3>
-        <p><span class="estado">Por qué importa:</span> ${h.por_que_importa}</p>
+        <h3>${panel_senalado(s, parte, 0, h.hallazgo)}</h3>
+        <p><span class="estado">Por qué importa:</span> ${panel_senalado(s, parte, 1, h.por_que_importa)}</p>
         <p class="momentos">$momentos</p>
         ${panel_citas(id, h.citas, fuentes)}
         """)

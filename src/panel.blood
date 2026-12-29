@@ -10,19 +10,22 @@ pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
         let filas: Vec<html.Html> = []
         for i in lista.investigaciones {
             filas.push(html"""
-        <li><a href="/investigaciones/${i.id}"><strong>${i.tema}</strong></a> <span class="estado">${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
+        <li><a href="/investigaciones/${i.id}"><strong>${i.tema}</strong></a> <span class="estado">${if i.estudio.is_empty() { "" } else { "Estudio de una fuente · " }}${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
         """)
         }
         html"""
         <ul class="lista">$filas</ul>
         """
     }
-    panel_pagina("Investigaciones", contenido)
+    panel_pagina("Investigaciones", html"""
+        ${panel_estudio_campo("")}
+        $contenido
+        """)
 }
 
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
 /// `informe` va vacío mientras no lo haya.
-pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes, informe: html.Html) -> html.Html {
+pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html) -> html.Html {
     let en_marcha = i.estado == "planificada" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
     let cancelable = en_marcha || i.estado == "redactando"
     let partes: Vec<html.Html> = []
@@ -48,7 +51,14 @@ pub fn panel_investigacion(i: DetalleInvestigacion, lista: ListaDeFuentes, infor
     partes.push(informe.clone())
     partes.push(panel_videos(i.id, i.videos))
     partes.push(panel_canales(i.canales))
-    if !lista.fuentes.is_empty() { partes.push(panel_fuentes(i.id, lista)) }
+    if i.fuentes > 0 {
+        // Mientras se recoge, la página se cambia sola: borraría lo que se escribiera en los filtros.
+        let fuentes = if en_marcha { panel_lista_de_fuentes(i.id, Filtro {}, e) } else { panel_explorador(i, Filtro {}, e) }
+        partes.push(html"""
+        <h2 id="fuentes">Fuentes</h2>
+        $fuentes
+        """)
+    }
     if !i.faltan.is_empty() { partes.push(panel_faltan(i.faltan)) }
     panel_pagina(i.tema, html"""
         $partes
@@ -79,19 +89,6 @@ priv fn panel_canales(canales: Vec<CanalDeInvestigacion>) -> html.Html {
     }
     html"""
         <h2>Canales</h2>
-        <ul class="lista">$filas</ul>
-        """
-}
-
-priv fn panel_fuentes(id: i64, lista: ListaDeFuentes) -> html.Html {
-    let filas: Vec<html.Html> = []
-    for f in lista.fuentes {
-        filas.push(html"""
-        <li>${f.numero}. <a href="/investigaciones/$id/fuentes/${f.numero}"><strong>${f.titulo}</strong></a><br>${panel_ficha(f)}</li>
-        """)
-    }
-    html"""
-        <h2>Fuentes</h2>
         <ul class="lista">$filas</ul>
         """
 }
@@ -186,7 +183,7 @@ priv fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html {
 <script src="/panel.js" defer></script>
 </head>
 <body>
-<header><a class="marca" href="/">Teselarify</a> <nav><a href="/">Investigaciones</a> <a href="/programas">Programas</a></nav></header>
+<header><a class="marca" href="/">Teselarify</a> <nav><a href="/">Investigaciones</a> <a href="/buscar">Buscar</a> <a href="/programas">Programas</a></nav></header>
 <main>
 <h1>$titulo</h1>
 $contenido
@@ -227,6 +224,14 @@ header { display: flex; gap: 1.5rem; align-items: baseline; }
 .informe p { margin: .25rem 0; }
 .citas { margin: .5rem 0 1.25rem; padding-left: .75rem; border-left: .125rem solid #8888; list-style: none; font-size: .875rem; }
 .citas li:target { background: #fd06; }
+.estudiar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.estudiar label, .estudiar p { flex-basis: 100%; margin: 0; }
+.estudiar label { font-weight: 700; }
+.estudiar input { flex: 1 1 16rem; min-width: 0; font: inherit; padding: .375rem .5rem; }
+.estudiar button { font: inherit; padding: .375rem .75rem; }
+.filtros { margin: 1rem 0; display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; }
+.filtros input[type=search] { min-width: min(22rem, 80vw); }
+.paginas { display: flex; gap: 1rem; padding: 1rem 0; }
 .momentos a { margin-right: 1rem; }
 mark { scroll-margin-top: 30vh; }
 "#

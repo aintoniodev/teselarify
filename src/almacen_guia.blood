@@ -47,6 +47,7 @@ priv fn almacen_guardar_guia(mut db: bsqlite.Database, id: i64, numero: i64, gui
         if vale {
             let _ = t.exec_params("DELETE FROM guias WHERE investigacion = ? AND fuente = ?", [.Int(id), .Int(numero)])?
             let _ = t.exec_params("INSERT INTO guias (investigacion, fuente, creada_en, contenido) VALUES (?, ?, ?, ?)", [.Int(id), .Int(numero), .text(ahora), .text(std.json.encode(guia))])?
+            buscador_indexar(mut t, "guia", id, numero)?
         }
         vale
     }?
