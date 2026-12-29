@@ -5,6 +5,7 @@ import json
 import pathlib
 import shlex
 import sys
+import signal
 import time
 import unittest
 import zoneinfo
@@ -325,6 +326,30 @@ class Cuota(ConGemini):
         self.assertEqual(len(self.peticiones()), pedidas)
         self.assertEqual(self.servidor.usar("cancelar_investigacion", id=numero)["estado"], "cancelada")
 
+    def test_se_puede_terminar_sin_esperar_la_cuota(self):
+        self.gemini({UNO: [notas(GRAFICA)], DOS: [DIARIO, DIARIO]})
+        for como in ["panel", "MCP"]:
+            with self.subTest(como):
+                numero = self.servidor.investigar(max_fuentes=10, cuota_agotada="esperar")
+                self.assertTrue(esperar_a(lambda: self.espera_de(numero), segundos=15))
+                r = self.servidor.herramienta("entregar_informe", {"id": numero, **informe()})
+                self.assertIn("terminar_con_lo_que_haya", r["content"][0]["text"])
+                ruta = f"/investigaciones/{numero}"
+                self.assertIn(f'action="{ruta}/terminar"', self.servidor.ver(ruta).texto)
+                if como == "panel":
+                    self.assertEqual(self.servidor.pedir("POST", f"{ruta}/terminar").estado, 303)
+                else:
+                    self.servidor.usar("terminar_con_lo_que_haya", id=numero)
+                i = self.servidor.usar("consultar_investigacion", id=numero)
+                self.assertEqual((i["estado"], i["videos"]["espera_hasta"]), ("incompleta", None))
+                self.assertIn("No se ha esperado", i["motivo"])
+                self.assertIn("de 2 vídeos elegidos", i["motivo"])
+                self.assertNotIn(f'action="{ruta}/terminar"', self.servidor.ver(ruta).texto)
+                self.assertTrue(self.servidor.herramienta("terminar_con_lo_que_haya", {"id": numero})["isError"])
+                # Terminada así, se ofrece en vez de repetirla.
+                otra = self.servidor.usar("iniciar_investigacion", tema="Baterías de sodio", canales=["youtube"], max_fuentes=10)
+                self.assertEqual((otra["iniciada"], otra["id"], otra["estado"]), (False, numero, "incompleta"))
+
     def espera_de(self, numero):
         return self.servidor.usar("consultar_investigacion", id=numero)["videos"]["espera_hasta"]
 
@@ -374,6 +399,23 @@ class Reiniciar(ConGemini):
         self.servidor.usar("cancelar_investigacion", id=numero)
         pid = self.peticiones()[-1]["pid"]
         self.assertTrue(esperar_a(lambda: not pathlib.Path(f"/proc/{pid}").exists()))
+
+
+class CerradoAMedias(ConGemini):
+    videos = [video(UNO, duration=2400)]
+
+    def test_un_video_pedido_cuenta_aunque_se_corte_de_golpe(self):
+        self.gemini({UNO: [notas(GRAFICA)]})
+        original = (self.servidor.programas.carpeta / "curl").read_text().removeprefix("#!/bin/sh\n")
+        self.servidor.programas.poner("curl", f"touch {self.servidor.programas.carpeta}/retener-{UNO}\n" + original)
+        self.servidor.investigar(max_fuentes=10, videos=1)
+        self.assertTrue(esperar_a(lambda: self.vistos() == [UNO], segundos=15))
+        self.servidor.parar(signal.SIGKILL)
+        self.servidor.arrancar()
+        self.assertTrue(esperar_a(lambda: self.vistos() == [UNO, UNO], segundos=15))
+        [gemini] = [c for c in self.servidor.usar("consultar_cuota")["cuotas"] if c["servicio"] == "Gemini"]
+        # Los 480 minutos del día, menos las dos veces que se ha pedido.
+        self.assertEqual(gemini["restante"], 400)
 
 
 def cita(fuente, texto):

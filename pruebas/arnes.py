@@ -4,6 +4,7 @@ Cada Servidor usa un puerto libre, una carpeta de datos temporal y una carpeta
 de programas falsos, así que las pruebas pueden correr a la vez.
 """
 
+import gzip
 import http.client
 import json
 import os
@@ -159,6 +160,14 @@ class Servidor:
             raise AssertionError(f"el servidor no arrancó: {linea!r} {self.errores()}")
         self.puerto = int(direccion.group(1))
         return self
+
+    def usar_datos_de(self, version):
+        """Empieza con los datos que guardó una versión anterior (`guardar_base.py`)."""
+        self.datos.mkdir(exist_ok=True)
+        for archivo in self.datos.glob("teselarify.db*"):
+            archivo.unlink()
+        guardada = RAIZ / "pruebas" / "datos" / f"version-{version}.db.gz"
+        (self.datos / "teselarify.db").write_bytes(gzip.decompress(guardada.read_bytes()))
 
     def errores(self):
         return (self.temporal / "errores.txt").read_text(errors="replace")

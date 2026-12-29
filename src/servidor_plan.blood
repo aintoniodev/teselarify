@@ -45,9 +45,9 @@ priv fn servidor_guardar_plan(id: Option<i64>, cuerpo: [u8]) -> http.Response ne
         let (tema, p) = formulario_leer(campos)?
         let accion = formulario_valor(campos, "accion")
         if servidor_es_de_agente(accion) { return http.Response.empty(303).with_header("Location", servidor_plan_con_agente(id, tema, p, accion, campos)?) }
-        // Si el tema ya está investigado, se guarda y su página lo avisa y deja iniciarlo igual.
+        // Si el tema ya está investigado o en ello, se guarda y su página lo avisa y deja iniciarlo igual.
         let empieza = accion == "forzar" || (accion == "iniciar" && plan_ya_investigado(tema, p, RECIENTE_DIAS)?.is_none())
-        if empieza { "/investigaciones/${plan_empezar(id, tema, p)?}" } else { "/planes/${plan_poner(id, tema, p)?}" }
+        if empieza { "/investigaciones/${plan_empezar(id, tema, p, .None)?}" } else { "/planes/${plan_poner(id, tema, p)?}" }
     } catch {
         PeticionNoValida { motivo } => return http.Response.html(422, panel_plan_con_error(id, campos, motivo)),
         FalloAlmacen { motivo } => return http.Response.html(500, panel_aviso("No se pudo guardar el plan", motivo)),

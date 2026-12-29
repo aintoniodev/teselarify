@@ -1,17 +1,16 @@
 """Encargar algo a Claude Code o a Codex desde el panel, con los dos programas falsos."""
 
-import contextlib
 import json
 import pathlib
 import re
 import shlex
 import signal
-import sqlite3
 import sys
 import unittest
 import urllib.parse
 
-from arnes import RAIZ, esperar_a
+from arnes import RAIZ, Servidor, esperar_a
+from guardar_base import INFORME, VIDEOS
 from test_guia import Guias, guia
 from test_informe import Informes, informe
 
@@ -246,19 +245,28 @@ class LanzarInforme(ConAgentes, Informes):
         self.encargar(f"{ruta}/agente")
         self.servidor.esperar_estado(numero, "completa")
 
-    def test_una_base_anterior_se_actualiza_sin_perder_nada(self):
+    def test_si_otro_entrega_el_informe_se_detiene_el_del_panel(self):
         numero = self.recogida()
-        self.servidor.parar()
-        with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
-            version = base.execute("PRAGMA user_version").fetchone()[0]
-            base.execute("DROP TABLE lanzamientos")
-            base.execute("DROP TABLE ajustes")
-            base.execute(f"PRAGMA user_version = {version - 1}")
-            base.commit()
-        self.servidor.arrancar()
-        self.agente([usar("entregar_informe", id=numero, **informe())])
+        self.agente([ESPERAR])
         self.encargar(f"/investigaciones/{numero}/agente")
-        self.servidor.esperar_estado(numero, "completa")
+        self.assertTrue(esperar_a(lambda: self.apuntes("pid"), 15))
+        self.servidor.usar("entregar_informe", id=numero, **informe())
+        self.assertTrue(esperar_a(lambda: not vivo(self.apuntes("pid")[0]["pid"]), 10))
+        self.assertIn("Otro agente entregó antes", self.servidor.ver(f"/investigaciones/{numero}").texto)
+        self.assertEqual(len(self.apuntes("args")), 1)
+
+    def test_cancelar_una_completa_no_detiene_al_agente_de_su_guia(self):
+        numero = self.recogida()
+        self.servidor.usar("entregar_informe", id=numero, **informe())
+        ruta = f"/investigaciones/{numero}/fuentes/1/guia"
+        self.enviar(ruta)
+        self.agente([ESPERAR])
+        self.encargar(f"{ruta}/agente")
+        self.assertTrue(esperar_a(lambda: self.apuntes("pid"), 15))
+        self.enviar(f"/investigaciones/{numero}/cancelar")
+        self.assertTrue(self.servidor.herramienta("cancelar_investigacion", {"id": numero})["isError"])
+        self.assertIn("Detener al agente", self.servidor.ver(ruta).texto)
+        self.assertTrue(vivo(self.apuntes("pid")[0]["pid"]))
 
     def test_corrige_los_errores_en_el_mismo_intento(self):
         numero = self.recogida()
@@ -278,6 +286,7 @@ class LanzarInforme(ConAgentes, Informes):
 
         casos = [
             ("claude", {"sesion": "no"}, [], "<code>claude auth login</code>", 0),
+            ("claude", {"sesion": "no"}, [], "Si usas la variable CLAUDE_CONFIG_DIR, inicia Teselarify con ella", 0),
             ("claude", {"sesion": "clave"}, [], "se cobra aparte", 0),
             ("codex", {"sesion": "no"}, [], "<code>codex login</code>", 0),
             ("codex", {"sesion": "clave"}, [], "se cobra aparte", 0),
@@ -286,7 +295,6 @@ class LanzarInforme(ConAgentes, Informes):
             ("claude", {}, [decir(type="assistant", error="authentication_failed", message={"content": []}), fin], "<code>claude auth login</code>", 1),
             ("codex", {}, [decir(type="turn.failed", error={"message": "You've hit your usage limit. Try again in 3 hours"}), fin], "https://chatgpt.com/codex/settings/usage", 1),
             ("codex", {"modelos": []}, [], "<code>codex update</code>", 0),
-            ("claude", {"sesion": "no"}, [], "Si usas la variable CLAUDE_CONFIG_DIR, inicia Teselarify con ella", 0),
             ("claude", {}, [{"hacer": "errores", "texto": "<b>algo raro</b>"}, fin], "&lt;b&gt;algo raro&lt;/b&gt;", 2),
         ]
         for programa, guion, pasos, texto, veces in casos:
@@ -489,12 +497,109 @@ class LanzarPlan(ConAgentes, Informes):
         self.assertIn("Hay talleres que lo enseñan", pagina)
         self.assertNotIn('name="usar-instagram" value="si" checked', pagina)
         self.assertEqual(self.servidor.usar("estimar_investigacion", id=1)["peticion"]["canales"], ["youtube"])
+        # Lo que no se usa se ve antes y después de recoger, con su motivo.
+        motivos = {c["canal"]: c["motivo"] for c in self.servidor.usar("consultar_investigacion", id=1)["sin_usar"]}
+        self.assertEqual(sorted(motivos), ["instagram", "papers", "reddit", "tiktok", "x"])
+        self.assertEqual(motivos["papers"], "El agente que hizo el plan no lo usó: Nadie lo ha estudiado")
+        self.assertEqual(motivos["instagram"], "No se eligió. Quien hizo el plan dice: Hay talleres que lo enseñan")
+        self.assertIn("Desactivado", motivos["x"])
         # Al guardar el formulario no se pierde el motivo.
         self.enviar("/planes/1", accion="guardar", **self.CAMPOS, **{"sin-usar-papers": "Nadie lo ha estudiado", "sin-usar-youtube": "sobra"})
         self.assertEqual([c["canal"] for c in self.servidor.usar("estimar_investigacion", id=1)["peticion"]["sin_usar"]], ["papers"])
 
 
+    def test_un_reinicio_no_da_por_bueno_un_plan_a_medias(self):
+        borrador, definitivo = self.plan(1), self.plan(1)
+        borrador["args"]["por_canal"][0]["motivo"] = "Es un borrador"
+        self.agente([borrador, ESPERAR], [definitivo], [usar("entregar_informe", id=1, **informe())])
+        self.encargar("/planes", accion="todo", **self.CAMPOS)
+        self.assertTrue(esperar_a(lambda: self.apuntes("usado"), 15))
+        self.servidor.parar(signal.SIGKILL)
+        self.servidor.arrancar()
+        self.servidor.esperar_estado(1, "completa", segundos=30)
+        self.assertEqual(self.servidor.usar("estimar_investigacion", id=1)["peticion"]["por_canal"][0]["motivo"], "Hay pruebas")
+        self.assertEqual(len(self.apuntes("args")), 3)
+
+    def con_agente_del_plan(self, *siguientes):
+        """Deja a un agente a medias con el plan 1 y da su proceso."""
+        self.agente([self.plan(1), ESPERAR], *siguientes)
+        self.encargar("/planes", accion="proponer", **self.CAMPOS)
+        self.assertTrue(esperar_a(lambda: self.apuntes("usado"), 15))
+        return self.apuntes("pid")[0]["pid"]
+
+    def test_pedir_el_informe_releva_al_agente_del_plan(self):
+        pid = self.con_agente_del_plan([usar("entregar_informe", id=1, **informe())])
+        # Desde otra pestaña, que todavía enseña el formulario.
+        self.assertEqual(self.encargar("/planes/1", accion="redactar", **self.CAMPOS), "/investigaciones/1")
+        self.servidor.esperar_estado(1, "completa")
+        self.assertFalse(vivo(pid))
+        self.esperar_pagina("/investigaciones/1", "Hecho por Claude Code")
+
+    def test_no_se_corrige_un_plan_mientras_lo_prepara_un_agente(self):
+        pid = self.con_agente_del_plan()
+        for accion in ["guardar", "proponer", "todo"]:
+            with self.subTest(accion):
+                r = self.enviar("/planes/1", accion=accion, programa="claude", **{**self.CAMPOS, "tema": "Corregido a mano"})
+                self.assertEqual(r.estado, 422)
+                self.assertIn("Un agente está preparando este plan", r.texto)
+                self.assertIn("Corregido a mano", r.texto)
+        r = self.servidor.herramienta("planificar_investigacion", {"id": 1, "tema": "Corregido por MCP"})
+        self.assertTrue(r.get("isError"), r)
+        self.assertEqual(self.servidor.usar("estimar_investigacion", id=1)["tema"], self.CAMPOS["tema"])
+        # Iniciarlo es decidir: se detiene al agente.
+        r = self.enviar("/planes/1", accion="iniciar", **{**self.CAMPOS, "tema": "Corregido a mano"})
+        self.assertEqual((r.estado, r.cabeceras["Location"]), (303, "/investigaciones/1"))
+        self.assertTrue(esperar_a(lambda: not vivo(pid), 10))
+        self.assertEqual(self.servidor.esperar_estado(1, "redactando")["tema"], "Corregido a mano")
+
+
+class DatosAnteriores(ConAgentes, unittest.TestCase):
+    """Con lo que guardaron las versiones 8 (sin agentes) y 9 de los datos: ver `guardar_base.py`."""
+
+    def abrir(self, version):
+        self.servidor = Servidor()
+        self.addCleanup(self.servidor.borrar)
+        self.servidor.programas.youtube(VIDEOS)
+        self.servidor.usar_datos_de(version)
+        self.servidor.arrancar()
+
+    def test_continua_lo_que_se_corto_y_se_puede_encargar_su_informe(self):
+        for version in [8, 9]:
+            with self.subTest(version):
+                self.abrir(version)
+                self.servidor.esperar_estado(2, "redactando")
+                # La fuente que ya estaba leída no se vuelve a pedir.
+                self.assertEqual([self.servidor.programas.veces_leido(v["info"]["id"]) for v in VIDEOS], [0, 1])
+                self.agente([usar("entregar_informe", id=2, **INFORME)])
+                self.encargar("/investigaciones/2/agente")
+                self.servidor.esperar_estado(2, "completa")
+
+    def test_lo_ya_guardado_tambien_dice_que_canales_no_se_usaron(self):
+        for version in [8, 9]:
+            with self.subTest(version):
+                self.abrir(version)
+                self.assertIn("El sodio compensa.", self.servidor.ver("/investigaciones/1").texto)
+                sin_usar = self.servidor.usar("consultar_investigacion", id=1)["sin_usar"]
+                self.assertEqual({c["canal"] for c in sin_usar}, {"x", "reddit", "tiktok", "instagram", "papers"})
+                paginas = [self.servidor.ver("/investigaciones/1").texto]
+                paginas += [self.servidor.ver(f"/investigaciones/1/exportar?formato={f}").texto for f in ["html", "markdown"]]
+                for pagina in paginas:
+                    for texto in ["sin cuenta, X no deja buscar", "Reddit bloque", "su búsqueda pide resolver un captcha", "No se eligió al pedir la investigación"]:
+                        self.assertIn(texto, pagina)
+
+
 class LanzarGuia(ConAgentes, Guias):
+    def test_si_otro_entrega_la_guia_se_detiene_el_del_panel(self):
+        numero = self.recogida()
+        ruta = f"/investigaciones/{numero}/fuentes/1/guia"
+        self.enviar(ruta)
+        self.agente([ESPERAR])
+        self.encargar(f"{ruta}/agente")
+        self.assertTrue(esperar_a(lambda: self.apuntes("pid"), 15))
+        self.servidor.usar("entregar_guia", id=numero, numero=1, **guia())
+        self.assertTrue(esperar_a(lambda: not vivo(self.apuntes("pid")[0]["pid"]), 10))
+        self.assertEqual(len(self.apuntes("args")), 1)
+
     def test_escribe_la_guia_de_una_fuente(self):
         numero = self.recogida()
         ruta = f"/investigaciones/{numero}/fuentes/1/guia"

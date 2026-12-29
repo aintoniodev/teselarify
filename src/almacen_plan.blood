@@ -54,27 +54,47 @@ const MIGRACION_PLAN: str = r#"ALTER TABLE investigaciones ADD COLUMN iniciada_e
 /// Las tandas que cuentan para estimar. Las más antiguas ya no dicen cómo va hoy.
 const TIEMPOS_RECORDADOS: i64 = 30
 
-/// Sin `id` lo crea. Con él lo cambia, y no da nada si ya no está planificada.
-fn almacen_guardar_plan(mut db: bsqlite.Database, id: Option<i64>, tema: str, peticion: Peticion, ahora: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let .Some(suyo) = id else { return .Some(almacen_crear(mut db, tema, peticion, "planificada", ahora, "")?) }
-    if almacen_cambiar_plan(mut db, suyo, tema, peticion, "planificada", "")? { .Some(suyo) } else { .None }
+/// Sin `id` lo crea. Con él lo cambia, y no da nada si no se puede.
+fn almacen_guardar_plan(mut db: bsqlite.Database, id: Option<i64>, tema: str, peticion: Peticion, de_su_agente: bool, ahora: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t => almacen_poner_plan(mut t, id, tema, peticion, de_su_agente, ahora)? }?
 }
 
-/// Cambia un plan que no se ha iniciado y, si toca, lo pone en cola.
-fn almacen_cambiar_plan(mut db: bsqlite.Database, id: i64, tema: str, peticion: Peticion, estado: str, iniciada_en: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn almacen_poner_plan(mut t: bsqlite.Database, id: Option<i64>, tema: str, peticion: Peticion, de_su_agente: bool, ahora: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(suyo) = id else { return .Some(almacen_crear(mut t, tema, peticion, "planificada", ahora, "")?) }
+    if !de_su_agente && almacen_con_agente(mut t, suyo, LANZAR_PLAN)? { return .None }
+    if almacen_cambiar_plan(mut t, suyo, tema, peticion, "planificada", "")? { .Some(suyo) } else { .None }
+}
+
+fn almacen_iniciar(mut db: bsqlite.Database, id: Option<i64>, tema: str, peticion: Peticion, informe: Option<Lanzamiento>, momento: std.time.Timestamp) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let ahora = almacen_fecha(momento)
     db.transaction_immediate { mut t =>
-        let hecho = t.exec_params(
-            "UPDATE investigaciones SET tema = ?, peticion = ?, estado = ?, iniciada_en = ? WHERE id = ? AND estado = 'planificada'",
-            [.text(tema), .text(std.json.encode(peticion)), .text(estado), .text(iniciada_en), .Int(id)],
-        )? > 0
-        if hecho {
-            let _ = t.exec_params("DELETE FROM canales WHERE investigacion = ?", [.Int(id)])?
-            for i in 0..peticion.canales.len() {
-                let _ = t.exec_params("INSERT INTO canales (investigacion, orden, canal) VALUES (?, ?, ?)", [.Int(id), .Int(i.to_i64()), .text(peticion.canales[i])])?
+        let suyo: Option<i64> = match id {
+            .None => .Some(almacen_crear(mut t, tema, peticion, "en cola", ahora, ahora)?),
+            .Some(n) => if almacen_cambiar_plan(mut t, n, tema, peticion, "en cola", ahora)? { .Some(n) } else { .None },
+        }
+        if suyo is .Some(n) {
+            almacen_cancelar_lanzamientos_de(mut t, n, LANZAR_PLAN, momento.ns / 1_000_000_000)?
+            if informe is .Some(l) {
+                let pedido = l.clone()
+                pedido.investigacion = n
+                almacen_poner_lanzamiento(mut t, pedido)?
             }
         }
-        hecho
+        suyo
     }?
+}
+
+/// Cambia un plan que no se ha iniciado y, si toca, lo pone en cola. Dentro de una transacción.
+priv fn almacen_cambiar_plan(mut t: bsqlite.Database, id: i64, tema: str, peticion: Peticion, estado: str, iniciada_en: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let hecho = t.exec_params(
+        "UPDATE investigaciones SET tema = ?, peticion = ?, estado = ?, iniciada_en = ? WHERE id = ? AND estado = 'planificada'",
+        [.text(tema), .text(std.json.encode(peticion)), .text(estado), .text(iniciada_en), .Int(id)],
+    )? > 0
+    if hecho {
+        let _ = t.exec_params("DELETE FROM canales WHERE investigacion = ?", [.Int(id)])?
+        almacen_crear_canales(mut t, id, peticion.canales)?
+    }
+    hecho
 }
 
 fn almacen_plan(mut db: bsqlite.Database, id: i64) -> Option<PlanGuardado> needs { std.sys.Fs } fails { bsqlite.Error } {

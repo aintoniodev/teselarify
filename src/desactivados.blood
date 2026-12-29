@@ -1,5 +1,7 @@
-/// Canales que existen pero no se usan, porque leerlos exige una cuenta. No hacen ninguna
-/// petición: se cierran con su motivo. Lo que se probó está en `docs/redes.md`.
+/// Los canales que no se usan y por qué.
+///
+/// Leer algunos exige una cuenta: no hacen ninguna petición y se cierran con su motivo. Lo que se
+/// probó está en `docs/redes.md`.
 namespace teselarify
 
 const MOTIVO_X: str = "Desactivado: sin cuenta, X no deja buscar y el 29-12-2026 rechazó la lectura de publicaciones (403) y de perfiles (429), así que su parte de fuentes pasa a los demás canales."
@@ -12,4 +14,30 @@ pub fn canal_desactivado(canal: str) -> Option<str> {
         "reddit" => .Some(MOTIVO_REDDIT.clone()),
         _ => .None,
     }
+}
+
+/// Un canal que no se pidió en una investigación.
+@derive(std.Json)
+pub struct CanalNoUsado {
+    pub canal: str
+    pub motivo: str
+}
+
+/// Sale de la petición y no se guarda: vale también para las investigaciones anteriores.
+pub fn canales_no_usados(p: Peticion) -> Vec<CanalNoUsado> {
+    let lista: Vec<CanalNoUsado> = []
+    if !p.estudio.is_empty() { return lista }
+    for canal in CANALES {
+        if plan_esta(p.canales, canal) { continue }
+        let motivo = estimacion_sin_uso(p, canal)
+        if canal_desactivado(canal) is .None {
+            for uno in p.sin_usar {
+                if uno.canal != canal || uno.motivo.is_empty() || uno.motivo == motivo { continue }
+                motivo = if uno.marcado { "El agente que hizo el plan no lo usó: ${uno.motivo}" } else { "No se eligió. Quien hizo el plan dice: ${uno.motivo}" }
+            }
+            if motivo.is_empty() { motivo = "No se eligió al pedir la investigación." }
+        }
+        lista.push(CanalNoUsado { canal: canal.clone(), motivo })
+    }
+    lista
 }

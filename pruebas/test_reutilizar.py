@@ -83,7 +83,7 @@ class Repetir(PruebaConServidor):
         self.assertRegex(plan, r"^/planes/\d+$")
         pagina = self.servidor.ver(plan).texto
         self.assertIn(f'href="/investigaciones/{numero}"', pagina)
-        self.assertIn("Iniciar aunque ya haya informe", pagina)
+        self.assertIn("Iniciar aunque ya haya otra", pagina)
         self.assertEqual(enviar(plan, "iniciar"), plan)
         self.assertEqual(enviar(plan, "forzar"), plan.replace("planes", "investigaciones"))
 
@@ -106,10 +106,30 @@ class Repetir(PruebaConServidor):
                 self.completa(hecho)
                 self.assertIn(self.iniciar(pedido)["estado"], ["en cola", "recogiendo", "redactando"])
 
-    def test_solo_cuentan_las_completas(self):
-        numero = self.servidor.investigar("Baterías de sodio", max_fuentes=10)
+    def test_tambien_ofrece_la_que_esta_en_marcha(self):
+        self.servidor.programas.retener("aaaaaaaaaa1")
+        numero = self.iniciar("Baterías de sodio")["id"]
+        self.servidor.esperar_estado(numero, "recogiendo")
+        r = self.iniciar("Baterías de sodio")
+        self.assertEqual((r["iniciada"], r["id"], r["estado"], r["informe_creado_en"]), (False, numero, "recogiendo", None))
+        self.assertIn("está en marcha", r["motivo"])
+        plan = self.servidor.usar("planificar_investigacion", tema="Baterías de sodio", canales=["youtube"], max_fuentes=10)
+        self.assertIn("está en marcha", " ".join(plan["estimacion"]["avisos"]))
+        self.servidor.programas.soltar("aaaaaaaaaa1")
         self.servidor.esperar_estado(numero, "redactando")
-        self.assertNotEqual(self.iniciar("Baterías de sodio")["id"], numero)
+        r = self.iniciar("Baterías de sodio")
+        self.assertEqual((r["id"], r["estado"]), (numero, "redactando"))
+        self.assertIn("solo le falta el informe", r["motivo"])
+        self.assertEqual(self.cuantas(), 2)
+
+    def test_no_ofrece_una_cancelada_ni_una_fallida(self):
+        cancelada = self.iniciar("Baterías de sodio")["id"]
+        self.servidor.esperar_estado(cancelada, "redactando")
+        self.servidor.usar("cancelar_investigacion", id=cancelada)
+        fallida = self.servidor.usar("iniciar_investigacion", tema="Baterías de sodio", canales=["x"], max_fuentes=10)["id"]
+        self.assertNotEqual(fallida, cancelada)
+        self.servidor.esperar_estado(fallida, "fallida")
+        self.assertNotIn(self.iniciar("Baterías de sodio")["id"], [cancelada, fallida])
 
     def test_reciente_son_7_dias_y_se_puede_cambiar(self):
         numero = self.completa("Baterías de sodio")

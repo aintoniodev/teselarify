@@ -140,7 +140,7 @@ priv fn mcp_encargo_de_guia(id: i64, fuente: Fuente, desde: i64, rehacer: bool) 
 }
 
 /// La guía llega en los mismos argumentos que los números. O se guarda entera o no se guarda.
-priv fn mcp_entregar_guia(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
+priv fn mcp_entregar_guia(llamada: mcp.Tool.Call, lanzamiento: i64) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
     let a = llamada.decode<ArgumentosEntregarGuia>()?
     let fuente = mcp_fuente_con_texto(a.id, a.numero)?
     // Se mira ya, para no hacer corregir al agente una guía que no se va a guardar.
@@ -154,7 +154,7 @@ priv fn mcp_entregar_guia(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Alm
         r.status = .Error
         return r
     }
-    if !Almacen.guardar_guia(a.id, a.numero, g, a.rehacer)? { fail mcp_guia_repetida(a.numero) }
+    if !Almacen.guardar_guia(a.id, a.numero, g, a.rehacer, lanzamiento)? { fail mcp_guia_repetida(a.numero) }
     let citas: i64 = 0
     guia_recorrer(mut g, { _, mut lista => citas += lista.len().to_i64() })
     mcp.Tool.Result.structured(GuiaEntregada { id: a.id, numero: a.numero, lecciones: g.lecciones.len().to_i64(), citas, avisos })?

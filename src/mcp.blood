@@ -24,6 +24,8 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
             mcp_de_lectura_con("consultar_investigacion", "Da el estado de una investigación, cuántas fuentes lleva, cómo va cada canal y qué no se pudo recoger. En «videos», cuáles ve Gemini y por qué se eligieron. Si «estudio» lleva una dirección, es el estudio de una sola fuente: termina completa y sin informe. Estados: planificada (hay un plan sin iniciar), en cola, recogiendo, viendo vídeos, redactando (ya hay fuentes y falta el informe), completa (ya tiene informe), incompleta (se acabó la cuota de vídeos; admite informe con lo recogido), fallida y cancelada.", MCP_ID)?,
             mcp.Tool.new("cancelar_investigacion", "Cancela una investigación que no ha terminado. Lo ya recogido se conserva.", mcp.Schema.parse(MCP_ID)?)
                 .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(true), idempotent_hint: .Some(true), open_world_hint: .Some(false) }),
+            mcp.Tool.new("terminar_con_lo_que_haya", "Deja de esperar a que se renueve la cuota diaria de Gemini en una investigación que está en «viendo vídeos» con «espera_hasta». Los vídeos que falten se quedan sin ver, pasa a incompleta y ya admite su informe. Hazlo solo si el usuario no quiere esperar.", mcp.Schema.parse(MCP_ID)?)
+                .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(true), idempotent_hint: .Some(true), open_world_hint: .Some(false) }),
             mcp_de_lectura_con("listar_fuentes", "Lista las fuentes recogidas, de 50 en 50 y sin su texto: número, autor, fecha, métricas y enlace.", MCP_LISTAR_FUENTES)?,
             mcp_de_lectura_con("leer_fuente", "Lee por partes el texto de una fuente, como la transcripción de un vídeo, con el tiempo de cada tramo en milisegundos. Si `siguiente` no es nulo, pide desde ahí la parte que sigue.", MCP_LEER_FUENTE)?,
             mcp_de_lectura_con("leer_notas_de_video", "Lee lo que Gemini vio en pantalla en el vídeo de una fuente, con el tiempo de cada nota en milisegundos. Son la interpretación de un modelo, no palabras del autor. Los vídeos vistos salen en «videos» de consultar_investigacion.", MCP_LEER_NOTAS)?,
@@ -89,6 +91,12 @@ priv fn mcp_cancelar(id: i64) -> DetalleInvestigacion needs { Almacen } fails { 
     i
 }
 
+priv fn mcp_no_esperar(id: i64) -> DetalleInvestigacion needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let antes = mcp_consultar(id)?
+    if !videos_no_esperar(id)? { fail ErrorDeUso { motivo: "La investigación $id no está esperando la cuota de Gemini: está ${antes.estado}." } }
+    mcp_consultar(id)?
+}
+
 priv fn mcp_leer_fuente(a: ArgumentosLeerFuente) -> ParteDeFuente needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
     let lista = Almacen.fuentes(a.id, a.numero, 1)?.fuentes
     if lista.is_empty() || lista[0].numero != a.numero { fail ErrorDeUso { motivo: "La investigación ${a.id} no tiene la fuente ${a.numero}." } }
@@ -129,6 +137,7 @@ priv fn mcp_usar(llamada: mcp.Tool.Call, base: str) -> mcp.Tool.Result needs { A
             "consultar_cuota" => mcp.Tool.Result.structured(CuotasDisponibles { cuotas: estimacion_cuotas()? })?,
             "consultar_investigacion" => mcp.Tool.Result.structured(mcp_consultar(llamada.decode<ArgumentosId>()?.id)?)?,
             "cancelar_investigacion" => mcp.Tool.Result.structured(mcp_cancelar(llamada.decode<ArgumentosId>()?.id)?)?,
+            "terminar_con_lo_que_haya" => mcp.Tool.Result.structured(mcp_no_esperar(llamada.decode<ArgumentosId>()?.id)?)?,
             "listar_fuentes" => {
                 let a = llamada.decode<ArgumentosListarFuentes>()?
                 let _ = mcp_consultar(a.id)?
@@ -139,13 +148,13 @@ priv fn mcp_usar(llamada: mcp.Tool.Call, base: str) -> mcp.Tool.Result needs { A
                 let a = llamada.decode<ArgumentosLeerFuente>()?
                 mcp.Tool.Result.structured(mcp_leer_notas(a.id, a.numero)?)?
             }
-            "entregar_informe" => mcp_entregar_informe(llamada)?,
+            "entregar_informe" => mcp_entregar_informe(llamada, 0)?,
             "leer_informe" => mcp.Tool.Result.structured(mcp_leer_informe(llamada.decode<ArgumentosId>()?.id)?)?,
             "exportar_informe" => mcp.Tool.Result.structured(mcp_exportar(llamada.decode<ArgumentosExportar>()?, base)?)?,
             "buscar" => mcp.Tool.Result.structured(mcp_buscar(llamada.decode<ArgumentosBuscar>()?, base)?)?,
             "explorar_fuentes" => mcp.Tool.Result.structured(mcp_explorar(llamada.decode<ArgumentosExplorar>()?)?)?,
             "obtener_guia" => mcp_obtener_guia(llamada)?,
-            "entregar_guia" => mcp_entregar_guia(llamada)?,
+            "entregar_guia" => mcp_entregar_guia(llamada, 0)?,
             "estudiar_url" => mcp.Tool.Result.structured(mcp_estudiar(llamada.decode<ArgumentosEstudiar>()?)?)?,
             "listar_guias_pedidas" => mcp.Tool.Result.structured(ListaDeGuiasPedidas { guias: Almacen.guias_pedidas()? })?,
             "listar_investigaciones" => mcp.Tool.Result.structured(Almacen.investigaciones()?)?,

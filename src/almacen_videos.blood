@@ -43,6 +43,8 @@ pub struct NotasDeVideo {
 
 /// Una petición a Gemini. Con esto se puede calcular lo gastado en el día.
 pub struct UsoDeGemini {
+    /// 0 si todavía no está apuntado.
+    pub id: i64 = 0
     /// Segundos desde 1970.
     pub momento: i64
     pub modelo: str
@@ -51,7 +53,7 @@ pub struct UsoDeGemini {
     /// Los de vídeo que descuenta de la cuota: 0 si la rechazó.
     pub segundos: i64
     pub gasto: GeminiGasto
-    /// visto, fallido, límite por minuto o límite diario.
+    /// en curso, visto, fallido, cancelado, límite por minuto o límite diario.
     pub resultado: str
 }
 
@@ -193,15 +195,17 @@ fn almacen_notas_de_video(mut db: bsqlite.Database, id: i64, fuente: i64) -> Not
     NotasDeVideo { modelo: almacen_texto(filas, 0, 0), notas: std.json.decode<Vec<Tramo>>(almacen_texto(filas, 0, 1)) ?? [] }
 }
 
-fn almacen_apuntar_uso(mut db: bsqlite.Database, u: UsoDeGemini) needs { std.sys.Fs } fails { bsqlite.Error } {
+fn almacen_apuntar_uso(mut db: bsqlite.Database, u: UsoDeGemini) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec_params(
-        "INSERT INTO uso_de_gemini (momento, modelo, investigacion, fuente, segundos, tokens_entrada, tokens_salida, tokens_total, resultado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO uso_de_gemini (id, momento, modelo, investigacion, fuente, segundos, tokens_entrada, tokens_salida, tokens_total, resultado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
+            if u.id > 0 { .Int(u.id) } else { .Null },
             .Int(u.momento), .text(u.modelo), .Int(u.investigacion), .Int(u.fuente), .Int(u.segundos),
             almacen_opcional(u.gasto.total_input_tokens), almacen_opcional(u.gasto.total_output_tokens), almacen_opcional(u.gasto.total_tokens),
             .text(u.resultado),
         ],
     )?
+    if u.id > 0 { u.id } else { db.last_insert_rowid() }
 }
 
 priv fn almacen_opcional(n: Option<i64>) -> bsqlite.OwnedVal {

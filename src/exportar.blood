@@ -259,6 +259,11 @@ priv fn exportar_huecos(i: DetalleInvestigacion, fuentes: Vec<FuenteExportada>) 
         }
     }
     if !canales.is_empty() { bloques.push(Bloque { titulo: "Canales que faltaron o dieron menos", elementos: canales }) }
+    if !i.sin_usar.is_empty() {
+        let otros: Vec<Elemento> = []
+        for c in i.sin_usar { otros.push(Elemento { texto: canal_titulo(c.canal), detalle: exportar_sin_rutas(c.motivo) }) }
+        bloques.push(Bloque { titulo: "Canales que no se usaron", elementos: otros })
+    }
     let videos: Vec<Elemento> = []
     for v in i.videos.elegidos {
         if v.estado != "visto" { videos.push(Elemento { texto: "Fuente ${v.fuente}: ${v.titulo}", detalle: "${v.estado}. ${exportar_sin_rutas(v.detalle)}" }) }

@@ -39,14 +39,15 @@ priv fn almacen_pedir_guia(mut db: bsqlite.Database, id: i64, numero: i64, rehac
     }?
 }
 
-priv fn almacen_guardar_guia(mut db: bsqlite.Database, id: i64, numero: i64, guia: Guia, rehacer: bool, ahora: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn almacen_guardar_guia(mut db: bsqlite.Database, id: i64, numero: i64, guia: Guia, rehacer: bool, lanzamiento: i64, ahora: std.time.Timestamp) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate { mut t =>
         let hay = !t.query_params("SELECT 1 FROM guias WHERE investigacion = ? AND fuente = ?", [.Int(id), .Int(numero)])?.is_empty()
         let pedida = t.exec_params("DELETE FROM guias_pedidas WHERE investigacion = ? AND fuente = ?", [.Int(id), .Int(numero)])? > 0
         let vale = !hay || pedida || rehacer
         if vale {
             let _ = t.exec_params("DELETE FROM guias WHERE investigacion = ? AND fuente = ?", [.Int(id), .Int(numero)])?
-            let _ = t.exec_params("INSERT INTO guias (investigacion, fuente, creada_en, contenido) VALUES (?, ?, ?, ?)", [.Int(id), .Int(numero), .text(ahora), .text(std.json.encode(guia))])?
+            let _ = t.exec_params("INSERT INTO guias (investigacion, fuente, creada_en, contenido) VALUES (?, ?, ?, ?)", [.Int(id), .Int(numero), .text(almacen_fecha(ahora)), .text(std.json.encode(guia))])?
+            almacen_entregado(mut t, LANZAR_GUIA, id, numero, lanzamiento, ahora.ns / 1_000_000_000)?
             buscador_indexar(mut t, "guia", id, numero)?
         }
         vale

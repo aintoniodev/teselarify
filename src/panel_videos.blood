@@ -2,7 +2,7 @@
 namespace teselarify
 
 /// Qué vídeos se eligieron, por qué y cómo fue. Nada si no hay de qué hablar.
-fn panel_videos(id: i64, v: VideosDeInvestigacion) -> html.Html {
+fn panel_videos(id: i64, v: VideosDeInvestigacion, esperando: bool) -> html.Html {
     if v.elegidos.is_empty() && v.aviso.is_empty() { return html.Html.empty() }
     let filas: Vec<html.Html> = []
     for e in v.elegidos {
@@ -12,10 +12,16 @@ fn panel_videos(id: i64, v: VideosDeInvestigacion) -> html.Html {
         """)
     }
     let hasta = match v.espera_hasta { .Some(h) => html"<p>Seguirá después de ${panel_fecha(h)}.</p>", .None => html.Html.empty() }
+    let terminar = if !esperando { html.Html.empty() } else {
+        html"""
+        <form method="post" action="/investigaciones/$id/terminar"><button>Terminar con lo que haya</button></form>
+        """
+    }
     html"""
         <h2 id="videos">Vídeos vistos</h2>
         <p>${v.aviso}</p>
         $hasta
+        $terminar
         <ul class="lista">$filas</ul>
         """
 }

@@ -12,7 +12,7 @@ Cómo hacer un buen plan:
 - X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: no cuentes con ellos.
 - Un vídeo de YouTube tarda unos 7 segundos en leerse, y sin cuenta YouTube deja leer unos 300 por hora."#
 
-const MCP_INICIAR_DESCRIPCION: str = "Inicia una investigación y devuelve su número sin esperar a que termine. Si ya hay un informe reciente del mismo tema, tampoco inicia un plan guardado: devuelve esa investigación con «iniciada» a false y la fecha del informe. Ofrécesela al usuario y, si quiere otra nueva, repite con «forzar». Con «id», inicia un plan guardado con planificar_investigacion, tal cual o con lo que corrijas aquí. Sin él, empieza directamente con el tema y lo que indiques. Recoge vídeos recientes de YouTube con sus métricas y su transcripción, papers de OpenAlex y arXiv con su resumen (canal «papers»), reels de Instagram sobre el tema, y publicaciones de las cuentas y los enlaces de YouTube, TikTok e Instagram que se indiquen. Casi todos los papers están en inglés: para ellos conviene una búsqueda corta y en inglés. TikTok no se puede buscar por tema: sin cuentas ni enlaces suyos queda desactivado. X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: su parte de fuentes pasa a los demás canales."
+const MCP_INICIAR_DESCRIPCION: str = "Inicia una investigación y devuelve su número sin esperar a que termine. Si ya hay una investigación reciente del mismo tema, con informe o en marcha, tampoco inicia un plan guardado: devuelve esa con «iniciada» a false, su estado y la fecha de su informe si lo tiene. Ofrécesela al usuario y, si quiere otra nueva, repite con «forzar». Con «id», inicia un plan guardado con planificar_investigacion, tal cual o con lo que corrijas aquí. Sin él, empieza directamente con el tema y lo que indiques. Recoge vídeos recientes de YouTube con sus métricas y su transcripción, papers de OpenAlex y arXiv con su resumen (canal «papers»), reels de Instagram sobre el tema, y publicaciones de las cuentas y los enlaces de YouTube, TikTok e Instagram que se indiquen. Casi todos los papers están en inglés: para ellos conviene una búsqueda corta y en inglés. TikTok no se puede buscar por tema: sin cuentas ni enlaces suyos queda desactivado. X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: su parte de fuentes pasa a los demás canales."
 
 const MCP_PLAN: str = r#"{"type":"object","properties":{
 "id":{"type":"integer","description":"Número de un plan guardado y sin iniciar. Sin él, se crea una investigación y hace falta «tema»."},
@@ -39,8 +39,8 @@ const MCP_SIN_USAR: str = r#""sin_usar":{"type":"array","description":"Canales q
 
 /// Solo al iniciar. No forman parte del plan.
 const MCP_REPETIR: str = r#"
-"reciente_dias":{"type":"integer","minimum":0,"maximum":3650,"default":7,"description":"Días que vale un informe anterior del mismo tema."},
-"forzar":{"type":"boolean","default":false,"description":"Investigar de nuevo aunque haya un informe reciente del mismo tema."},"#
+"reciente_dias":{"type":"integer","minimum":0,"maximum":3650,"default":7,"description":"Días que vale una investigación anterior del mismo tema. Con 0, ninguna."},
+"forzar":{"type":"boolean","default":false,"description":"Investigar de nuevo aunque haya otra reciente del mismo tema."},"#
 
 @derive(std.Json)
 priv struct ArgumentosRepetir { reciente_dias: i64 = RECIENTE_DIAS, forzar: bool = false }
@@ -106,7 +106,7 @@ fn mcp_iniciar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fail
         if !r.forzar {
             if plan_ya_investigado(tema, p, r.reciente_dias)? is .Some(existente) { return mcp.Tool.Result.structured(existente)? }
         }
-        mcp.Tool.Result.structured(mcp_consultar(plan_empezar(cambios.id, tema, p)?)?)?
+        mcp.Tool.Result.structured(mcp_consultar(plan_empezar(cambios.id, tema, p, .None)?)?)?
     } catch {
         PeticionNoValida { motivo } => fail ErrorDeUso { motivo }
         _ => ?

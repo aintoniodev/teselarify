@@ -98,10 +98,11 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 |---|---|
 | `planificar_investigacion` | Guarda un [plan](#planificar) sin iniciarlo y da su estimación. Con `id`, corrige uno guardado |
 | `estimar_investigacion` | Vuelve a estimar un plan guardado |
-| `iniciar_investigacion` | Inicia un plan guardado, con `id`, o empieza directamente con un `tema`. Admite los mismos campos que el plan. Si hay un [informe reciente del mismo tema](#repetir-un-tema), lo devuelve en vez de empezar |
+| `iniciar_investigacion` | Inicia un plan guardado, con `id`, o empieza directamente con un `tema`. Admite los mismos campos que el plan. Si ya hay [otra reciente o en marcha del mismo tema](#repetir-un-tema), la devuelve en vez de empezar |
 | `consultar_cuota` | Cuota gratuita que queda hoy de Gemini y OpenAlex, si se conoce |
 | `consultar_investigacion` | Estado, avance de cada canal, qué vídeos se ven y por qué, y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
+| `terminar_con_lo_que_haya` | Deja de esperar la [cuota de Gemini](#ver-los-vídeos). La investigación queda «incompleta» y admite el informe con lo que haya |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
 | `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
@@ -119,7 +120,7 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 
 ## Planificar
 
-Un plan dice qué canales usar y por qué, cuántas fuentes sacar de cada uno y qué buscar. Lo propone el agente o lo escribes en el panel; Teselarify lo comprueba, lo guarda y lo estima. Se puede corregir hasta que se inicia.
+Un plan dice qué canales usar y por qué, cuántas fuentes sacar de cada uno y qué buscar. Lo propone el agente o lo escribes en el panel; Teselarify lo comprueba, lo guarda y lo estima. Se puede corregir hasta que se inicia, salvo mientras lo prepara un agente del panel.
 
 ```json
 {
@@ -138,6 +139,7 @@ Un plan dice qué canales usar y por qué, cuántas fuentes sacar de cada uno y 
 | `max_fuentes` | Total, de 10 a 1.000. Manda sobre la profundidad | La suma del reparto, si está completo, o la profundidad |
 | `canales` | Cuáles y en qué orden | Los de `por_canal` o, si tampoco, todos |
 | `por_canal` | `motivo`, `fuentes` y hasta 20 `busquedas` de cada canal | A partes iguales y buscando el tema |
+| `sin_usar` | `canal` y `motivo` de los que se dejan fuera a propósito. El informe lo enseña | Ninguno |
 | `antiguedad` | `24h`, `7d`, `30d`, `90d`, `365d` o `todo` | `30d` |
 | `orden` | Qué se lee antes: `relevancia`, `interaccion` o `recientes` | `relevancia` |
 | `idioma_fuentes` | Solo fuentes en ese idioma | Cualquiera |
@@ -193,7 +195,7 @@ Se admiten cuentas (hasta 50) y publicaciones concretas (hasta 200) de YouTube, 
 }
 ```
 
-Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus publicaciones recientes, dentro de la antigüedad pedida. Los enlaces cortos, como los de `vm.tiktok.com`, no valen: usa el completo.
+Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlaces de un canal que fuentes le tocan: el plan se rechaza y dice cuántas hacen falta. De cada cuenta entran sus publicaciones recientes, dentro de la antigüedad pedida. Los enlaces cortos, como los de `vm.tiktok.com`, no valen: usa el completo.
 
 ## Cómo recoge
 
@@ -202,8 +204,8 @@ Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus
 - Si se cierra Teselarify a mitad, al arrancar continúa sin repetir lo recogido.
 - Después ve los vídeos elegidos («viendo vídeos»), si hay clave de Gemini. Mientras, se puede recoger otra investigación.
 - Al terminar queda en «redactando», a la espera del informe, y con él pasa a «completa». Sin ninguna fuente, termina fallida y dice por qué.
-- Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo.
-- Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, o si YouTube limita las peticiones, deja de insistir en ese canal.
+- Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo. Los que no se usaron también salen, en la página, el resumen y las descargas, con su motivo: desactivado, sin cuentas ni enlaces, o no elegido.
+- Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, sin contar los enlaces que pediste, o si YouTube limita las peticiones, deja de insistir en ese canal.
 - X y Reddit están desactivados: no se les hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida esos dos termina fallida y dice por qué. [Qué se probó](docs/redes.md).
 - Si un canal da menos de su parte, la cubren los demás, vayan antes o después.
 - De los papers guarda el resumen, y la fuente lo dice: «resumen». No descarga el texto completo.
@@ -233,7 +235,7 @@ El segundo comando se queda esperando: pega la clave y pulsa Intro. **La clave t
 - **Cuáles.** Los de más señal: relación con el tema, visualizaciones y reacciones. Cada uno dice por qué se eligió.
 - **Sin clave**, se salta este paso, lo dice y la investigación sigue.
 - **Límite por minuto**: espera y continúa.
-- **Cuota diaria agotada**: con `cuota_agotada: "terminar"`, la investigación acaba «incompleta» y admite informe con lo que haya, sin perder ese aviso. Con `"esperar"`, sigue cuando se renueve, aunque se reinicie Teselarify y sin parar otras investigaciones.
+- **Cuota diaria agotada**: con `cuota_agotada: "terminar"`, la investigación acaba «incompleta» y admite informe con lo que haya, sin perder ese aviso. Con `"esperar"`, sigue cuando se renueve, aunque se reinicie Teselarify y sin parar otras investigaciones. Si no quieres esperar más, «Terminar con lo que haya» la deja como con `"terminar"`.
 - **Cuánta cuota queda** solo se sabe a medias: Google la enseña en [AI Studio](https://aistudio.google.com/rate-limit). Teselarify guarda lo que ha gastado y se para a las 8 horas de vídeo al día, el único límite gratuito que publica.
 
 Las notas son la interpretación de un modelo y puede equivocarse. Se guardan aparte de la transcripción y solo las cita la sección «visuales» del informe, con un enlace al segundo exacto del vídeo.
@@ -304,7 +306,7 @@ Una guía guardada se devuelve sin escribir otra. Si pides rehacerla, la anterio
 
 ## Descargar el informe
 
-En la página de una investigación con informe, «Descargar el informe» lo da en tres formatos que se leen sin Teselarify. Todos llevan las mismas secciones, las fuentes con sus fragmentos citados, las notas de vídeo, las guías ya escritas y «Lo que falta»: canales que dieron menos, fuentes que fallaron o una investigación incompleta.
+En la página de una investigación con informe, «Descargar el informe» lo da en tres formatos que se leen sin Teselarify. Todos llevan las mismas secciones, las fuentes con sus fragmentos citados, las notas de vídeo, las guías ya escritas y «Lo que falta»: canales que dieron menos, canales que no se usaron, fuentes que fallaron o una investigación incompleta.
 
 - **HTML**: un solo archivo que funciona sin conexión y no pide nada a internet. Tiene índice, filtro de fuentes, tema claro y oscuro, y enlaces de cada cita a su fragmento y de vuelta.
 - **PDF**: lo crea Chromium a partir de ese HTML, sin ventana, sin red y con un perfil vacío. De uno en uno, con un límite de cinco minutos más uno por cada MB del HTML. Si no se puede, el panel explica cómo imprimirlo desde tu navegador.
@@ -369,7 +371,7 @@ Una fuente citada en el informe no se oculta nunca. «Enseñar lo que parece rui
 
 ## Repetir un tema
 
-Si se pide un tema con un informe completo de los últimos 7 días, no se inicia nada: se devuelve esa investigación, con la fecha del informe. Tampoco si es un plan guardado: su estimación lo avisa y el panel pide confirmarlo. Con `forzar` se investiga de nuevo, y con `reciente_dias` se cambian los días.
+Si se pide un tema que ya se está investigando, o que tiene un informe de los últimos 7 días, no se inicia nada: se devuelve esa investigación, con su estado y la fecha del informe. También vale una incompleta; no, una cancelada, una fallida ni un estudio. Tampoco si es un plan guardado: su estimación lo avisa y el panel pide confirmarlo. Con `forzar` se investiga de nuevo, y con `reciente_dias` se cambian los días.
 
 Dos temas son el mismo si tienen las mismas palabras en el mismo orden. Solo se perdonan mayúsculas, tildes, artículos, la «s» final y los signos de los extremos. «Las baterías de sodio» y «batería de sodio» son el mismo; «Migrar de Python a Rust» y «Migrar de Rust a Python», no. Es estricto a propósito: repetir cuesta menos que dar por bueno el informe de otro tema.
 

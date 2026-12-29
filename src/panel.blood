@@ -29,8 +29,8 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
     }
     partes.push(agente.clone())
     partes.push(informe.clone())
-    partes.push(panel_videos(i.id, i.videos))
-    partes.push(panel_canales(i.canales))
+    partes.push(panel_videos(i.id, i.videos, videos_esperando(i)))
+    partes.push(panel_canales(i))
     if i.fuentes > 0 {
         // Mientras se recoge, la página se cambia sola: borraría lo que se escribiera en los filtros.
         let fuentes = if en_marcha { panel_lista_de_fuentes(i.id, Filtro {}, e) } else { panel_explorador(i, Filtro {}, e) }
@@ -63,14 +63,19 @@ priv fn panel_estado(estado: str) -> str {
 /// El estado, con una pieza de color delante. El texto lo dice todo sin ella.
 fn panel_chip(estado: str) -> html.Html { html"<strong class='chip' data-estado='$estado'>${panel_estado(estado)}</strong>" }
 
-priv fn panel_canales(canales: Vec<CanalDeInvestigacion>) -> html.Html {
+priv fn panel_canales(i: DetalleInvestigacion) -> html.Html {
     let filas: Vec<html.Html> = []
-    for c in canales {
+    for c in i.canales {
         let descartes: Vec<str> = []
         for d in c.descartes { descartes.push("${d.motivo} (${d.cuantas})") }
         let situacion = if c.estado != "activo" { c.estado.clone() } else if c.terminado { "completo" } else { "activo" }
         filas.push(html"""
         <li><strong>${canal_titulo(c.canal)}</strong> $situacion · ${c.recogidas} recogidas, ${c.descartadas} descartadas, ${c.fallidas} con fallo <span class="estado">${c.motivo} ${std.text.join(descartes, " ")}</span></li>
+        """)
+    }
+    for c in i.sin_usar {
+        filas.push(html"""
+        <li><strong>${canal_titulo(c.canal)}</strong> sin usar <span class="estado">${c.motivo}</span></li>
         """)
     }
     html"""

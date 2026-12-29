@@ -47,7 +47,8 @@ pub struct Lanzamiento {
     /// Cómo arreglarlo: un comando o un enlace.
     pub arreglo: str = ""
     pub intentos: i64 = 0
-    /// Ya entregó lo suyo, aunque todavía no haya terminado.
+    /// Ya entregó lo suyo, aunque todavía no haya terminado. En un plan no se usa: hasta que el
+    /// agente termina, lo guardado puede ser un borrador.
     pub entregado: bool = false
     /// Segundos desde 1970, o 0.
     pub empezado: i64 = 0
@@ -103,12 +104,21 @@ fn almacen_lanzar(mut db: bsqlite.Database, l: Lanzamiento) needs { std.sys.Fs }
     db.transaction_immediate { mut t =>
         let hay = !t.query_params("SELECT 1 FROM lanzamientos WHERE investigacion = ? AND fuente = ? AND estado IN ('en cola', 'en marcha')", [.Int(l.investigacion), .Int(l.fuente)])?.is_empty()
         if !hay {
-            let _ = t.exec_params(
-                "INSERT INTO lanzamientos (tipo, investigacion, fuente, programa, modelo, seguir, estado) VALUES (?, ?, ?, ?, ?, ?, 'en cola')",
-                [.text(l.tipo), .Int(l.investigacion), .Int(l.fuente), .text(l.programa), .text(l.modelo), .Int(if l.seguir { 1 } else { 0 })],
-            )?
+            almacen_poner_lanzamiento(mut t, l)?
         }
     }?
+}
+
+fn almacen_poner_lanzamiento(mut t: bsqlite.Database, l: Lanzamiento) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = t.exec_params(
+        "INSERT INTO lanzamientos (tipo, investigacion, fuente, programa, modelo, seguir, estado) VALUES (?, ?, ?, ?, ?, ?, 'en cola')",
+        [.text(l.tipo), .Int(l.investigacion), .Int(l.fuente), .text(l.programa), .text(l.modelo), .Int(if l.seguir { 1 } else { 0 })],
+    )?
+}
+
+/// Si hay un encargo de ese tipo en cola o en marcha.
+fn almacen_con_agente(mut db: bsqlite.Database, investigacion: i64, tipo: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query_params("SELECT 1 FROM lanzamientos WHERE investigacion = ? AND tipo = ? AND estado IN ('en cola', 'en marcha')", [.Int(investigacion), .text(tipo)])?.is_empty()
 }
 
 /// El último de una investigación o, con `fuente`, el último de esa guía.
@@ -139,8 +149,14 @@ fn almacen_anotar_lanzamiento(mut db: bsqlite.Database, id: i64, p: Progreso) ne
     let _ = db.exec_params("UPDATE lanzamientos SET progreso = ? WHERE id = ?", [.text(std.json.encode(p)), .Int(id)])?
 }
 
-fn almacen_lanzamiento_entregado(mut db: bsqlite.Database, id: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec_params("UPDATE lanzamientos SET entregado = 1 WHERE id = ?", [.Int(id)])?
+/// Va en la transacción que guarda lo entregado: si Teselarify se cierra justo después, no hay que
+/// repetirlo. `suyo` es el encargo que lo entrega, o 0. Cualquier otro con lo mismo ya sobra.
+fn almacen_entregado(mut t: bsqlite.Database, tipo: str, investigacion: i64, fuente: i64, suyo: i64, ahora: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = t.exec_params("UPDATE lanzamientos SET entregado = 1 WHERE id = ?", [.Int(suyo)])?
+    let _ = t.exec_params(
+        "UPDATE lanzamientos SET estado = 'terminado', motivo = 'Otro agente entregó antes.', terminado = ? WHERE tipo = ? AND investigacion = ? AND fuente = ? AND id <> ? AND estado IN ('en cola', 'en marcha')",
+        [.Int(ahora), .text(tipo), .Int(investigacion), .Int(fuente), .Int(suyo)],
+    )?
 }
 
 /// Lo cierra, o lo devuelve a la cola con `estado` «en cola». No toca uno cancelado. Si era un
@@ -152,10 +168,7 @@ fn almacen_terminar_lanzamiento(mut db: bsqlite.Database, l: Lanzamiento, estado
             [.text(estado), .text(motivo), .text(arreglo), .Int(ahora), .Int(l.id)],
         )? > 0
         if hecho && estado == "terminado" && l.tipo == LANZAR_PLAN && l.seguir {
-            let _ = t.exec_params(
-                "INSERT INTO lanzamientos (tipo, investigacion, fuente, programa, modelo, seguir, estado) VALUES (?, ?, 0, ?, ?, 0, 'en cola')",
-                [.text(LANZAR_INFORME), .Int(l.investigacion), .text(l.programa), .text(l.modelo)],
-            )?
+            almacen_poner_lanzamiento(mut t, Lanzamiento { tipo: LANZAR_INFORME, investigacion: l.investigacion, programa: l.programa.clone(), modelo: l.modelo.clone() })?
         }
     }?
 }
@@ -168,9 +181,9 @@ fn almacen_cancelar_lanzamiento(mut db: bsqlite.Database, id: i64, ahora: i64) -
     .Some((almacen_entero(filas, 0, 0), almacen_entero(filas, 0, 1)))
 }
 
-/// Al cancelar una investigación se cancelan también sus agentes.
-fn almacen_cancelar_lanzamientos_de(mut db: bsqlite.Database, investigacion: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec_params("UPDATE lanzamientos SET estado = 'cancelado' WHERE investigacion = ? AND estado IN ('en cola', 'en marcha')", [.Int(investigacion)])?
+/// Cancela los agentes de una investigación. Con `tipo`, solo los de ese.
+fn almacen_cancelar_lanzamientos_de(mut db: bsqlite.Database, investigacion: i64, tipo: str, ahora: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE lanzamientos SET estado = 'cancelado', terminado = ? WHERE investigacion = ? AND (? = '' OR tipo = ?) AND estado IN ('en cola', 'en marcha')", [.Int(ahora), .Int(investigacion), .text(tipo), .text(tipo)])?
 }
 
 /// Al arrancar: lo que estaba en marcha se cortó con Teselarify y vuelve a la cola.

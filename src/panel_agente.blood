@@ -113,7 +113,11 @@ pub fn panel_agente_estado(l: Lanzamiento) -> html.Html {
         "cancelado" => html"""
         <p class="estado">Se detuvo a $con antes de que entregara. $detalle</p>
         """,
-        _ => if l.empezado == 0 { html.Html.empty() } else {
+        _ => if !l.motivo.is_empty() {
+            html"""
+        <p class="estado">${l.motivo} Se detuvo a $con. $detalle</p>
+        """
+        } else if l.empezado == 0 { html.Html.empty() } else {
             html"""
         <p class="estado">Hecho por $con en ${panel_minuto(.Some(l.segundos * 1000))} min. $detalle</p>
         """

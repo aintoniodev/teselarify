@@ -142,7 +142,7 @@ pub fn panel_plan_nuevo(cuotas: Vec<Cuota>, eleccion: Eleccion, tema: str, objet
 
 pub fn panel_plan(g: PlanGuardado, e: Estimacion, eleccion: Eleccion, agente: Option<Lanzamiento>) -> html.Html {
     let hecha = match e.ya_investigada {
-        .Some(id) => html"<p><a href=\"/investigaciones/$id\">Ver el informe que ya hay de este tema</a></p>",
+        .Some(id) => html"<p><a href=\"/investigaciones/$id\">Ver la investigación que ya hay de este tema</a></p>",
         .None => html.Html.empty(),
     }
     let anterior = match agente { .Some(l) => panel_agente_estado(l), .None => html.Html.empty() }
@@ -176,7 +176,7 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>, repetido: bool
     }
     for canal in CANALES { if !plan_esta(orden, canal) { orden.push(canal.clone()) } }
     let iniciar = if repetido {
-        html"<button class=\"principal\" name=\"accion\" value=\"forzar\">Iniciar aunque ya haya informe</button>"
+        html"<button class=\"principal\" name=\"accion\" value=\"forzar\">Iniciar aunque ya haya otra</button>"
     } else {
         html"<button class=\"principal\" name=\"accion\" value=\"iniciar\">Iniciar</button>"
     }

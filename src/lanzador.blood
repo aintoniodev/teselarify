@@ -8,7 +8,6 @@ namespace teselarify
 const LANZADOR_PASO: std.time.Duration = std.time.Duration { ns: 100_000_000 }
 /// Lo que se espera a que termine por su cuenta un agente que ya ha entregado.
 const LANZADOR_GRACIA_NS: u64 = 30_000_000_000
-const LANZADOR_GRACIA_DE_PLAN_NS: u64 = 120_000_000_000
 const LANZADOR_INTENTOS: u64 = 2
 const LANZADOR_LINEA_MAXIMA: u64 = 16_777_216
 
@@ -55,7 +54,8 @@ priv fn lanzador_siguiente() -> Option<Lanzamiento> needs { Almacen } fails { Fa
 }
 
 priv fn lanzador_turno(l: Lanzamiento) -> Turno needs { Almacen } fails { FalloAlmacen } {
-    if l.entregado { return .Cerrar { estado: "terminado", motivo: "" } }
+    // De un plan entregado no se sabe si era el definitivo: se repite.
+    if l.entregado && l.tipo != LANZAR_PLAN { return .Cerrar { estado: "terminado", motivo: "" } }
     let .Some(i) = Almacen.investigacion(l.investigacion)? else { return .Cerrar { estado: "fallido", motivo: "La investigación ya no existe." } }
     if i.estado == "cancelada" && l.tipo != LANZAR_GUIA { return .Cerrar { estado: "cancelado", motivo: "" } }
     let en_marcha = i.estado == "en cola" || i.estado == "recogiendo" || i.estado == "viendo vídeos"
@@ -80,7 +80,7 @@ priv fn lanzador_turno(l: Lanzamiento) -> Turno needs { Almacen } fails { FalloA
 /// Empieza la recogida del plan que ha dejado el agente.
 priv fn lanzador_iniciar_plan(id: i64) -> Turno needs { Almacen } fails { FalloAlmacen } {
     let .Some(g) = Almacen.plan(id)? else { return .Esperar }
-    try { let _ = plan_empezar(.Some(id), g.tema, g.peticion)? } catch {
+    try { let _ = plan_empezar(.Some(id), g.tema, g.peticion, .None)? } catch {
         PeticionNoValida { motivo } => return .Cerrar { estado: "fallido", motivo },
         _ => ?,
     }
@@ -184,7 +184,8 @@ priv fn lanzador_seguir(mut hijo: std.sys.IoChild, l: Lanzamiento, clave: str, f
         if ahora >= tope { return if entregado { .Cortado } else { .Tiempo } }
         if !entregado && Credenciales.entregado(clave) {
             entregado = true
-            tope = std.num.min(tope, ahora + if l.tipo == LANZAR_PLAN { LANZADOR_GRACIA_DE_PLAN_NS } else { LANZADOR_GRACIA_NS })
+            // Un plan se corrige después de guardarlo: se le deja todo su tiempo.
+            if l.tipo != LANZAR_PLAN { tope = std.num.min(tope, ahora + LANZADOR_GRACIA_NS) }
         }
         if ahora > apuntado + 1_000_000_000 {
             apuntado = ahora

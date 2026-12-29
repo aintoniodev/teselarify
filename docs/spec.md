@@ -61,7 +61,7 @@ La base iguala las funciones que describe el artículo de Eciton. Los addons, co
 - **Núcleo en Blood 0.0.26** (ADR 0001): servidor local, MCP, base de datos, comprobación de citas e informes. La interfaz es HTML con el mínimo JavaScript.
 - **Programas externos**: `yt-dlp` y las herramientas de cada red, `curl` para HTTPS, y `claude` o `codex`. Todos se llaman a través de una sola pieza, que fija tiempo límite, cancelación y tamaño máximo de salida.
 - **Todo en local** (ADR 0002): solo se aceptan conexiones del propio ordenador, y se comprueba el origen de cada petición para que otra web no pueda usar el panel.
-- **Estados de una investigación**: planificada, en cola, recogiendo, viendo vídeos, redactando, comprobando, completa, incompleta, fallida o cancelada. El estado se guarda en cada paso y permite continuar.
+- **Estados de una investigación**: planificada, en cola, recogiendo, viendo vídeos, redactando, completa, incompleta, fallida o cancelada. El estado se guarda en cada paso y permite continuar.
 - **Petición**: tema, objetivo, profundidad, idioma del informe, canales, máximo de fuentes, reparto, antigüedad, orden, idioma de las fuentes, vídeos a ver, cuentas incluidas, términos excluidos, interacción mínima y vídeos propios.
 - **Informe**: veredicto, acciones, playbook, consenso, opiniones contrarias, hallazgos visuales, síntesis, reparto por canal, siguientes investigaciones y fuentes numeradas.
 - **Citas**: cada afirmación lleva una o más citas literales con su fuente. Teselarify las busca en el texto guardado y rechaza las que no aparecen. Un hallazgo visual cita las notas de Gemini y un minuto. Eso prueba de dónde sale, no que Gemini haya visto bien.

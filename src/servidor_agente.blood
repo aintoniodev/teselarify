@@ -39,9 +39,7 @@ priv fn servidor_plan_con_agente(id: Option<i64>, tema: str, p: Peticion, accion
     let forzar = accion.starts_with("forzar-")
     if accion != "proponer" && !forzar && plan_ya_investigado(tema, p, RECIENTE_DIAS)?.is_some() { return "/planes/${plan_poner(id, tema, p)?}" }
     if accion.ends_with("redactar") {
-        let suyo = plan_empezar(id, tema, p)?
-        Almacen.lanzar(Lanzamiento { tipo: LANZAR_INFORME, investigacion: suyo, programa, modelo })?
-        return "/investigaciones/$suyo"
+        return "/investigaciones/${plan_empezar(id, tema, p, .Some(Lanzamiento { tipo: LANZAR_INFORME, investigacion: 0, programa, modelo }))?}"
     }
     let suyo = plan_poner(id, tema, p)?
     Almacen.lanzar(Lanzamiento { tipo: LANZAR_PLAN, investigacion: suyo, programa, modelo, seguir: accion.ends_with("todo") })?

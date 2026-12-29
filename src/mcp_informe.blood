@@ -60,7 +60,8 @@ priv struct InformeLeido {
 }
 
 /// El informe llega en los mismos argumentos que el número. O se guarda entero o no se guarda.
-priv fn mcp_entregar_informe(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
+/// `lanzamiento` es el encargo del panel que lo entrega, o 0.
+priv fn mcp_entregar_informe(llamada: mcp.Tool.Call, lanzamiento: i64) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
     let id = llamada.decode<ArgumentosId>()?.id
     let i = mcp_consultar(id)?
     if !i.estudio.is_empty() { fail ErrorDeUso { motivo: "La investigación $id es el estudio de una sola fuente y no lleva informe. Entrega su guía con entregar_guia." } }
@@ -70,7 +71,11 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { 
         "redactando" | "incompleta" => (),
         "planificada" => fail ErrorDeUso { motivo: "La investigación $id solo está planificada. Iníciala con iniciar_investigacion." },
         "en cola" | "recogiendo" => fail ErrorDeUso { motivo: "La investigación $id todavía está recogiendo fuentes. Espera a que esté en «redactando»." },
-        "viendo vídeos" => fail ErrorDeUso { motivo: "La investigación $id todavía está viendo vídeos. Espera a que esté en «redactando»." },
+        "viendo vídeos" => if videos_esperando(i) {
+            fail ErrorDeUso { motivo: "La investigación $id espera a que se renueve la cuota de Gemini. Si el usuario no quiere esperar, usa terminar_con_lo_que_haya y entrega el informe después." }
+        } else {
+            fail ErrorDeUso { motivo: "La investigación $id todavía está viendo vídeos. Espera a que esté en «redactando»." }
+        },
         _ => fail ErrorDeUso { motivo: "La investigación $id está $estado y ya no admite informe." },
     }
     let i = llamada.decode<Informe>()?
@@ -83,7 +88,7 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { 
         r.status = .Error
         return r
     }
-    if !Almacen.guardar_informe(id, i)? {
+    if !Almacen.guardar_informe(id, i, lanzamiento)? {
         fail ErrorDeUso { motivo: "La investigación $id ha cambiado mientras se comprobaba el informe. No se ha guardado." }
     }
     let citas: i64 = 0

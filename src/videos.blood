@@ -166,22 +166,29 @@ priv fn videos_ver_uno(p: Pendiente, v: Videos, clave: str, f: Fuente) -> Gemini
     let pasajeros: u64 = 0
     loop {
         videos_guardado(try videos_preparar_carpeta(v.carpeta))?
+        // Se apunta entero antes de pedirlo: si Teselarify se cierra a medias, ya puede estar gastado.
+        let uso = UsoDeGemini { momento: videos_ahora(), modelo: v.modelo.clone(), investigacion: p.id, fuente: f.numero, segundos: g.duracion_s, gasto: GeminiGasto {}, resultado: "en curso" }
+        uso.id = videos_apuntar(uso)?
         let intento = try gemini_ver(g)
-        let uso = UsoDeGemini { momento: videos_ahora(), modelo: v.modelo.clone(), investigacion: p.id, fuente: f.numero, segundos: 0, gasto: GeminiGasto {}, resultado: "fallido" }
         let espera_ms: i64 = 0
         let fallo = match intento {
             .Ok(visto) => {
-                uso.segundos = g.duracion_s
                 uso.gasto = visto.gasto.clone()
                 uso.resultado = "visto"
-                videos_guardado(try Almacen.apuntar_uso(uso))?
+                let _ = videos_apuntar(uso)?
                 return visto.clone()
             }
             .Err(e) => e.clone(),
         }
+        if fallo is .Cancelado {
+            uso.resultado = "cancelado"
+            let _ = videos_apuntar(uso)?
+            fail .Gemini { fallo: .Cancelado }
+        }
+        uso.segundos = 0
+        uso.resultado = "fallido"
         match fallo {
-            .Cancelado => fail .Gemini { fallo: .Cancelado },
-            .Parar(_) => (),
+            .Cancelado | .Parar(_) => (),
             .Diario => uso.resultado = "límite diario",
             .PorMinuto(espera_s) => {
                 uso.resultado = "límite por minuto"
@@ -194,7 +201,7 @@ priv fn videos_ver_uno(p: Pendiente, v: Videos, clave: str, f: Fuente) -> Gemini
                 if pasajero && pasajeros < VIDEOS_INTENTOS_PASAJEROS { espera_ms = v.pausa_ms.to_i64() * pasajeros.to_i64() * 3 + 1 }
             }
         }
-        videos_guardado(try Almacen.apuntar_uso(uso))?
+        let _ = videos_apuntar(uso)?
         if espera_ms == 0 { fail .Gemini { fallo } }
         if fallo is .PorMinuto(_) {
             videos_guardado(try Almacen.avisar_videos(p.id, "Gemini limita las peticiones por minuto: se sigue en ${espera_ms / 1000} segundos.", 0))?
@@ -204,8 +211,20 @@ priv fn videos_ver_uno(p: Pendiente, v: Videos, clave: str, f: Fuente) -> Gemini
     }
 }
 
+/// Un fallo al guardar, contado como fallo del vídeo.
 priv fn videos_guardado(r: Result<(), FalloAlmacen>) fails { FalloVideo } {
-    if r is .Err(e) { fail .Almacen { motivo: e.motivo.clone() } }
+    match r {
+        .Ok(_) => (),
+        .Err(e) => fail .Almacen { motivo: e.motivo.clone() },
+    }
+}
+
+/// Da el número con el que ha quedado apuntado, para corregirlo después.
+priv fn videos_apuntar(uso: UsoDeGemini) -> i64 needs { Almacen } fails { FalloVideo } {
+    match try Almacen.apuntar_uso(uso) {
+        .Ok(id) => id,
+        .Err(e) => fail .Almacen { motivo: e.motivo.clone() },
+    }
 }
 
 priv fn videos_cerrar(id: i64, f: Fuente, estado: str, detalle: str, modelo: str, notas: Vec<Tramo>) needs { Almacen } fails { FalloAlmacen } {
@@ -226,14 +245,26 @@ priv fn videos_sin_cuota(p: Pendiente, v: Videos, motivo: str) needs { Almacen, 
         Almacen.avisar_videos(p.id, "$motivo. La investigación espera y sigue sola cuando se renueve.", hasta)?
         return
     }
+    let .Some(i) = Almacen.investigacion(p.id)? else { return }
+    videos_terminar_incompleta(i, motivo)?
+}
+
+priv fn videos_terminar_incompleta(i: DetalleInvestigacion, motivo: str) needs { Almacen } fails { FalloAlmacen } {
     let vistos: u64 = 0
-    let total: u64 = 0
-    if Almacen.investigacion(p.id)? is .Some(i) {
-        total = i.videos.elegidos.len()
-        for e in i.videos.elegidos { if e.estado == "visto" { vistos += 1 } }
-    }
-    let resto = if p.peticion.estudio.is_empty() { "se vieron $vistos de $total vídeos elegidos. El informe se puede redactar con lo recogido." } else { "no se ha visto el vídeo. La guía sale de su texto y no lo necesita." }
-    Almacen.terminar_videos(p.id, "incompleta", "$motivo: $resto", "$motivo.")?
+    for e in i.videos.elegidos { if e.estado == "visto" { vistos += 1 } }
+    let resto = if i.estudio.is_empty() { "se vieron $vistos de ${i.videos.elegidos.len()} vídeos elegidos. El informe se puede redactar con lo recogido." } else { "no se ha visto el vídeo. La guía sale de su texto y no lo necesita." }
+    Almacen.terminar_videos(i.id, "incompleta", "$motivo: $resto", "$motivo.")?
+}
+
+/// Si espera a que se renueve la cuota diaria.
+pub fn videos_esperando(i: DetalleInvestigacion) -> bool { i.estado == "viendo vídeos" && i.videos.espera_hasta.is_some() }
+
+/// Deja de esperar la cuota y sigue con lo recogido. Da `false` si no la estaba esperando.
+pub fn videos_no_esperar(id: i64) -> bool needs { Almacen } fails { FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return false }
+    if !videos_esperando(i) { return false }
+    videos_terminar_incompleta(i, "No se ha esperado a que se renueve la cuota de Gemini")?
+    true
 }
 
 priv fn videos_aviso_final(p: Pendiente) -> str needs { Almacen } fails { FalloAlmacen } {

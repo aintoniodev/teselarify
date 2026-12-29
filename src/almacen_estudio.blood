@@ -26,7 +26,7 @@ fn almacen_estudiar(mut db: bsqlite.Database, p: Peticion, rehacer: bool, pedir_
             return EstudioPedido { id, reutilizado: true, intento_fallido: (ultimo ?? id) != id }
         }
     }
-    let id = almacen_crear(mut db, p.estudio, p, "en cola", ahora, ahora)?
+    let id = db.transaction_immediate { mut t => almacen_crear(mut t, p.estudio, p, "en cola", ahora, ahora)? }?
     if pedir_guia { almacen_estudio_pedir_guia(mut db, id, ahora)? }
     EstudioPedido { id, reutilizado: false, intento_fallido: false }
 }

@@ -85,7 +85,7 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
     let ya_investigada: Option<i64> = .None
     if plan_ya_investigado(tema, p, RECIENTE_DIAS)? is .Some(hecha) {
         ya_investigada = .Some(hecha.id)
-        avisos.push("La investigación ${hecha.id} trata el mismo tema y su informe es del ${hecha.informe_creado_en}. Para iniciar esta hay que confirmarlo.")
+        avisos.push("La investigación ${hecha.id} trata el mismo tema y ${hecha.situacion()}. Para iniciar esta hay que confirmarlo.")
     }
     let canales: Vec<EstimacionDeCanal> = []
     let total: i64 = 0

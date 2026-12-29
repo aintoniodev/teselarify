@@ -310,7 +310,8 @@ pub fn plan_completar(id: i64, c: CambiosDePlan) needs { Almacen } fails { Petic
         if motivo.is_empty() { fail PeticionNoValida { motivo: "El usuario ha marcado ${canal_titulo(canal)}. Ponlo en «por_canal» o, si no da nada en este tema, en «sin_usar» con el motivo." } }
         fuera.push(CanalSinUsar { canal: canal.clone(), motivo, marcado: true })
     }
-    let _ = plan_guardar(CambiosDePlan { id: .Some(id), max_fuentes: .Some(g.peticion.max_fuentes), por_canal: c.por_canal.clone(), sin_usar: .Some(fuera) })?
+    let (tema, p) = plan_preparar(CambiosDePlan { id: .Some(id), max_fuentes: .Some(g.peticion.max_fuentes), por_canal: c.por_canal.clone(), sin_usar: .Some(fuera) })?
+    if Almacen.guardar_plan(.Some(id), tema, p, true)? is .None { fail plan_ya_iniciado(id, "marcha") }
 }
 
 /// Los campos con los que el agente cambiaría lo que eligió el usuario. Repetirlos igual vale.
@@ -343,20 +344,24 @@ pub fn plan_guardar(c: CambiosDePlan) -> i64 needs { Almacen } fails { PeticionN
 
 /// Lo mismo con una petición entera y ya comprobada.
 pub fn plan_poner(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
-    let .Some(suyo) = Almacen.guardar_plan(id, tema, p)? else { fail plan_ya_iniciado(id ?? 0, "marcha") }
-    suyo
+    if Almacen.guardar_plan(id, tema, p, false)? is .Some(suyo) { return suyo }
+    let numero = id ?? 0
+    if Almacen.plan(numero)? is .Some(g) && g.estado == "planificada" {
+        fail PeticionNoValida { motivo: "Un agente está preparando este plan y lo cambiaría a la vez. Espera a que termine o detenlo en /planes/$numero." }
+    }
+    fail plan_ya_iniciado(numero, "marcha")
 }
 
-/// El informe reciente del mismo tema, si lo hay. Quien pide cuentas o publicaciones concretas
-/// quiere esas, no un informe hecho sin ellas.
+/// La investigación reciente del mismo tema, si la hay. Quien pide cuentas o publicaciones concretas
+/// quiere esas, no una hecha sin ellas.
 pub fn plan_ya_investigado(tema: str, p: Peticion, dias: i64) -> Option<InvestigacionExistente> needs { Almacen } fails { FalloAlmacen } {
     if !p.cuentas.is_empty() || !p.enlaces.is_empty() { return .None }
     parecida_reciente(tema, dias)?
 }
 
-/// Pone en cola un plan guardado, con la petición entera y ya comprobada, o una nueva. Da su número.
-pub fn plan_empezar(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
-    let .Some(suyo) = id else { return Almacen.crear(tema, p)? }
-    if !Almacen.iniciar_plan(suyo, tema, p)? { fail plan_ya_iniciado(suyo, "marcha") }
+/// Pone en cola un plan guardado, con la petición entera y ya comprobada, o una nueva. Con
+/// `informe`, lo deja encargado para cuando se recoja. Da su número.
+pub fn plan_empezar(id: Option<i64>, tema: str, p: Peticion, informe: Option<Lanzamiento>) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let .Some(suyo) = Almacen.iniciar(id, tema, p, informe)? else { fail plan_ya_iniciado(id ?? 0, "marcha") }
     suyo
 }

@@ -13,6 +13,7 @@ const RUTA_FUENTE: u32 = 9
 const RUTA_GUION: u32 = 10
 const RUTA_BUSCAR: u32 = 11
 const RUTA_FUENTES: u32 = 12
+const RUTA_TERMINAR: u32 = 13
 const RUTA_PLAN_NUEVO: u32 = 21
 const RUTA_CREAR_PLAN: u32 = 22
 const RUTA_PLAN: u32 = 23
@@ -30,6 +31,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/investigaciones/{id}", RUTA_INVESTIGACION, .Worker {})?
         b.add_with_plan(.Post, "/estudios", RUTA_ESTUDIAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/cancelar", RUTA_CANCELAR, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/terminar", RUTA_TERMINAR, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes", RUTA_FUENTES, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}", RUTA_FUENTE, .Worker {})?
         b.add_with_plan(.Get, "/buscar", RUTA_BUSCAR, .Worker {})?
@@ -89,6 +91,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Pr
             RUTA_CAMBIAR_PLAN => servidor_guardar_plan(.Some(servidor_numero(req, 0)), req.body_bytes()),
             RUTA_ESTUDIAR => servidor_estudiar(req),
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
+            RUTA_TERMINAR => servidor_terminar(servidor_numero(req, 0)),
             RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")), buscador_leer_trozo(servidor_consulta(req, "notas")))),
             RUTA_FUENTES => servidor_pagina(try servidor_explorar(servidor_numero(req, 0), req)),
             RUTA_BUSCAR => servidor_pagina(try servidor_buscar(req)),
@@ -180,6 +183,14 @@ priv fn servidor_cancelar(id: i64) -> http.Response needs { Almacen } {
     match try Almacen.cancelar(id) {
         .Ok(_) => http.Response.empty(303).with_header("Location", "/investigaciones/$id"),
         .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo cancelar", fallo.motivo)),
+    }
+}
+
+/// Deja de esperar la cuota de Gemini. Si ya no la esperaba, solo vuelve a su página.
+priv fn servidor_terminar(id: i64) -> http.Response needs { Almacen } {
+    match try videos_no_esperar(id) {
+        .Ok(_) => http.Response.empty(303).with_header("Location", "/investigaciones/$id"),
+        .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo terminar", fallo.motivo)),
     }
 }
 

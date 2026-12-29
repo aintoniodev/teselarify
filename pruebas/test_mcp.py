@@ -45,6 +45,7 @@ class Mcp(PruebaConServidor):
                         "iniciar_investigacion",
                         "consultar_investigacion",
                         "cancelar_investigacion",
+                        "terminar_con_lo_que_haya",
                         "listar_fuentes",
                         "leer_fuente",
                         "leer_notas_de_video",

@@ -101,6 +101,8 @@ priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.
             "listar_fuentes" => mcp.Tool.Result.text(mcp_encargo_listar(p.investigacion, llamada.decode<ArgumentosListarFuentes>()?.desde)?),
             "leer_fuente" => mcp.Tool.Result.text(mcp_encargo_leer(llamada.decode<ArgumentosLeerFuente>()?)?),
             "planificar_investigacion" => mcp.Tool.Result.structured(mcp_completar_plan(llamada, p.investigacion)?)?,
+            "entregar_informe" => mcp_entregar_informe(llamada, p.lanzamiento)?,
+            "entregar_guia" => mcp_entregar_guia(llamada, p.lanzamiento)?,
             "buscar" => {
                 let b = llamada.decode<ArgumentosBuscar>()?
                 b.investigacion = p.investigacion
@@ -117,8 +119,6 @@ priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.
     if llamada.name == mcp_encargo_entrega(p.tipo) {
         if resultado.is_error() { Credenciales.rechazar(clave, "Corrigiendo los errores de su entrega") } else {
             Credenciales.entregar(clave)
-            // Se apunta ya: si Teselarify se cierra ahora, no hay que repetirlo.
-            Almacen.lanzamiento_entregado(p.lanzamiento) ?? ()
         }
     }
     resultado

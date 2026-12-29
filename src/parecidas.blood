@@ -14,32 +14,43 @@ pub struct InvestigacionExistente {
     pub motivo: str
     pub id: i64
     pub tema: str
-    pub estado: str = "completa"
-    pub informe_creado_en: str
+    pub estado: str
+    /// Vacío si todavía no tiene.
+    pub informe_creado_en: Option<str>
 }
 
-/// Una investigación con informe.
-pub struct Completa {
+/// Una investigación que vale en vez de repetirla: con informe, o que lo tendrá.
+pub struct Aprovechable {
     pub id: i64
     pub tema: str
-    pub informe_creado_en: str
+    pub estado: str
+    /// Lo que le faltó, si terminó incompleta.
+    pub motivo: str
+    pub informe_creado_en: Option<str>
+}
+
+/// Cómo está, para seguir una frase: «trata el mismo tema y...».
+pub fn InvestigacionExistente.situacion(e: InvestigacionExistente) -> str {
+    if e.informe_creado_en is .Some(fecha) { return "su informe es del $fecha${if e.estado == "incompleta" { ", aunque quedó incompleta" } else { "" }}" }
+    if e.estado == "redactando" || e.estado == "incompleta" { "ya tiene las fuentes: solo le falta el informe" } else { "está en marcha («${e.estado}»)" }
 }
 
 /// Los que vale un informe si no se dice otra cosa.
 pub const RECIENTE_DIAS: i64 = 7
 pub const RECIENTE_DIAS_MAXIMO: i64 = 3650
 
-/// La más reciente con el mismo tema y un informe de hace como mucho `dias`.
+/// La más reciente con el mismo tema, con un informe de hace como mucho `dias` o iniciada desde
+/// entonces y sin terminar.
 pub fn parecida_reciente(tema: str, dias: i64) -> Option<InvestigacionExistente> needs { Almacen } fails { FalloAlmacen } {
+    if dias == 0 { return .None }
     let buscado = parecida_clave(tema)
-    for c in Almacen.completas(dias)? {
+    for c in Almacen.aprovechables(dias)? {
         if parecida_clave(c.tema) != buscado { continue }
-        return .Some(InvestigacionExistente {
-            motivo: "No se ha iniciado: la investigación ${c.id} trata el mismo tema y su informe es del ${c.informe_creado_en}. Léelo con leer_informe. Para investigar de nuevo, repite la petición con «forzar» a true.",
-            id: c.id,
-            tema: c.tema.clone(),
-            informe_creado_en: c.informe_creado_en.clone(),
-        })
+        let e = InvestigacionExistente { motivo: "", id: c.id, tema: c.tema.clone(), estado: c.estado.clone(), informe_creado_en: c.informe_creado_en.clone() }
+        let falto = if c.motivo.is_empty() { "" } else { " Lo que le faltó: ${c.motivo}" }
+        let como = if c.informe_creado_en.is_some() { "Léelo con leer_informe." } else { "Síguela con consultar_investigacion." }
+        e.motivo = "No se ha iniciado: la investigación ${c.id} trata el mismo tema y ${e.situacion()}.$falto $como Para investigar de nuevo, repite la petición con «forzar» a true."
+        return .Some(e)
     }
     .None
 }
@@ -83,11 +94,22 @@ priv fn parecida_sin_extremos(palabra: str) -> str {
     palabra[primera..hasta].clone()
 }
 
-pub fn parecidas_completas(mut db: bsqlite.Database, desde: str) -> Vec<Completa> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let filas = db.query_params("SELECT i.id, i.tema, f.creado_en FROM informes f JOIN investigaciones i ON i.id = f.investigacion WHERE i.estado = 'completa' AND f.creado_en >= ? ORDER BY f.creado_en DESC, i.id DESC", [.text(desde)])?
-    let lista: Vec<Completa> = []
+pub fn parecidas_aprovechables(mut db: bsqlite.Database, desde: str) -> Vec<Aprovechable> needs { std.sys.Fs } fails { bsqlite.Error } {
+    // Un estudio no investiga un tema: el suyo es el título de su fuente.
+    let filas = db.query_params(r#"SELECT i.id, i.tema, i.estado, i.motivo, f.creado_en, i.peticion FROM investigaciones i LEFT JOIN informes f ON f.investigacion = i.id
+        WHERE i.estado NOT IN ('planificada', 'fallida', 'cancelada') AND COALESCE(f.creado_en, i.iniciada_en) >= ?
+        ORDER BY COALESCE(f.creado_en, i.iniciada_en) DESC, i.id DESC"#, [.text(desde)])?
+    let lista: Vec<Aprovechable> = []
     for n in 0..filas.len() {
-        lista.push(Completa { id: almacen_entero(filas, n, 0), tema: almacen_texto(filas, n, 1), informe_creado_en: almacen_texto(filas, n, 2) })
+        if !almacen_peticion(almacen_texto(filas, n, 5)).estudio.is_empty() { continue }
+        let fecha = almacen_texto(filas, n, 4)
+        lista.push(Aprovechable {
+            id: almacen_entero(filas, n, 0),
+            tema: almacen_texto(filas, n, 1),
+            estado: almacen_texto(filas, n, 2),
+            motivo: almacen_texto(filas, n, 3),
+            informe_creado_en: if fecha.is_empty() { .None } else { .Some(fecha) },
+        })
     }
     lista
 }

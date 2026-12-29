@@ -81,6 +81,11 @@ priv fn panel_huecos(i: DetalleInvestigacion, fuentes: Vec<Fuente>) -> html.Html
         let que = match c.estado { "corto" => "dio menos de lo que se le pidió", "fallido" => "falló", _ => "está desactivado" }
         filas.push(html"<li>${canal_titulo(c.canal)} $que. <a href='#canales'>Por qué</a></li>")
     }
+    if !i.sin_usar.is_empty() {
+        let titulos: Vec<str> = []
+        for c in i.sin_usar { titulos.push(canal_titulo(c.canal)) }
+        filas.push(html"<li>Sin usar: ${std.text.join(titulos, ", ")}. <a href='#canales'>Por qué</a></li>")
+    }
     if fallidas > 0 { filas.push(html"<li>${if fallidas == 1 { "Una fuente no se pudo" } else { "$fallidas fuentes no se pudieron" }} recoger. <a href='#faltan'>Cuáles</a></li>") }
     let mudas: i64 = 0
     for f in fuentes { if f.tipo_texto.is_empty() { mudas += 1 } }
