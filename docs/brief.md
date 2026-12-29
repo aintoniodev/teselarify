@@ -35,9 +35,14 @@ Construir nuestra propia versión de un sistema de investigación como [Eciton](
 - **Ingeniería inversa**: con [REA](https://github.com/morluto/rea). No se paga una investigación en Eciton.
 - **Tema de prueba**: escalado y pruebas de creatividades en Meta Ads, 2026.
 
+- **Redes**: herramientas no oficiales para X, Reddit, TikTok e Instagram. Incumplen las condiciones de esas redes y pueden costar la cuenta; es un riesgo aceptado para uso personal.
+- **Vídeos**: nivel gratuito de Gemini.
+- **REA**: la web pública y una cuenta gratuita propia, sin pagar.
+
 ## Pendiente
 
-- Cómo leer X, Reddit, TikTok e Instagram: no hemos encontrado una vía oficial gratuita que sirva para esto.
-- Con qué cuota ve Gemini los vídeos.
-- Qué superficie de Eciton se analiza con REA.
-- Dónde se ejecuta.
+- Qué parte va en la nube gratuita (aintonio.dev, en Cloudflare) y cuál se queda en el ordenador.
+- Quién puede ver el panel y los informes.
+- Con qué cuentas se leen las redes.
+
+Lo observado en Eciton está en [eciton.md](eciton.md).
