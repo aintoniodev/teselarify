@@ -20,7 +20,10 @@ enum Turno {
 }
 
 /// Atiende encargos hasta que se cancela la tarea.
-pub fn lanzador_atender(a: Agentes, puerto: u16) needs { Almacen, Credenciales, Programas, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+pub fn lanzador_atender(agentes: Agentes, puerto: u16) needs { Almacen, Credenciales, Programas, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let a = agentes.clone()
+    // Entera: dos copias con la misma ruta relativa no pueden confundir sus agentes.
+    a.datos = std.sys.Fs.resolve(agentes.datos) ?? agentes.datos.clone()
     // Si Teselarify se cerró de golpe, su agente puede seguir ahí, ya sin credencial.
     lanzador_barrer(a.datos)
     Almacen.recuperar_lanzamientos() ?? ()

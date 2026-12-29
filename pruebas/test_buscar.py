@@ -380,7 +380,7 @@ class VideosVistos(test_gemini.ConGemini):
         self.servidor.parar()
         with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
             # Deshace la migración del buscador y las que van detrás.
-            for tabla in ["indice", "trozos", "indexados", "por_indexar", "tiempos", "cuotas"]:
+            for tabla in ["indice", "trozos", "indexados", "por_indexar", "tiempos", "cuotas", "lanzamientos", "ajustes"]:
                 base.execute(f"DROP TABLE {tabla}")
             base.execute("DROP INDEX candidatas_por_estado")
             base.execute("ALTER TABLE investigaciones DROP COLUMN iniciada_en")

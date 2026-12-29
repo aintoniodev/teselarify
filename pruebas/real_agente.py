@@ -40,7 +40,7 @@ def esperar(servidor, numero, fuente=0, minutos=25):
     while time.monotonic() < fin:
         pagina = servidor.ver(f"/investigaciones/{numero}").texto
         estado = servidor.usar("consultar_investigacion", id=numero)["estado"]
-        linea = estado + " | " + " ".join(p.split("</p>")[0] for p in pagina.split('role="status">')[1:])
+        linea = estado + " | " + " ".join(p.split("</p>")[0] for p in pagina.split('aviso agente"><p role="status">')[1:])
         if linea.split(" min ")[-1] != antes:
             antes = linea.split(" min ")[-1]
             print(f"  {time.strftime('%H:%M:%S')} {linea}", flush=True)

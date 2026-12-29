@@ -1,8 +1,8 @@
 /// El plan de una investigación: qué canales, con qué búsquedas y cuántas fuentes de cada uno.
 ///
 /// Lo decide quien la pide, el agente o el usuario. Aquí se completa, se comprueba y se reparte:
-/// Teselarify no llama a ningún modelo. Proponerlo desde el panel es cosa del agente que se lance
-/// (#12), que solo tiene que llamar a `planificar_investigacion` con el `id` del plan guardado.
+/// Teselarify no llama a ningún modelo. El agente que se inicia desde el panel
+/// solo tiene que llamar a `planificar_investigacion` con el `id` del plan guardado.
 namespace teselarify
 
 @derive(std.Json)

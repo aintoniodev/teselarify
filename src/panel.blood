@@ -24,7 +24,7 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
     }
     if cancelable {
         partes.push(html"""
-        <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar</button></form>
+        <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar la investigación</button></form>
         """)
     }
     partes.push(agente.clone())

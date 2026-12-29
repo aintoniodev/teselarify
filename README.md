@@ -24,7 +24,7 @@ Este comando compila y arranca:
 
 La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. Para pararlo, pulsa Ctrl+C.
 
-Para empezar, escribe un tema en el inicio o [conecta un agente](#conectar-un-agente-por-mcp).
+Para empezar, escribe un tema en el inicio y [encárgaselo a Claude Code o a Codex desde el panel](#encargar-desde-el-panel), o [conecta tu agente](#conectar-un-agente-por-mcp).
 
 Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en Instagram, `chromium`.
 
@@ -36,13 +36,14 @@ Se configura con variables de entorno:
 |---|---|---|
 | `TESELARIFY_PUERTO` | Puerto en 127.0.0.1. Con `0` se elige uno libre | `7373` |
 | `TESELARIFY_DATOS` | Carpeta donde se guarda todo | `$XDG_DATA_HOME/teselarify` o `~/.local/share/teselarify` |
-| `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `chromium`, `claude` y `codex` | Se buscan en `PATH` |
+| `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `chromium`, `claude`, `codex` y `bwrap` | Se buscan en `PATH` |
 | `TESELARIFY_ESPERA` | Segundos que se espera a cada programa al recoger fuentes | `60` |
 | `TESELARIFY_PAUSA` | Milisegundos entre dos peticiones a TikTok o Instagram | `2000` |
 | `TESELARIFY_GEMINI_CLAVE` | Archivo con la clave de Gemini. Es su ruta, no la clave | `$XDG_CONFIG_HOME/teselarify/gemini.clave` o `~/.config/teselarify/gemini.clave` |
 | `GEMINI_API_KEY` | La clave, si no hay archivo | No se ven vídeos |
 | `TESELARIFY_GEMINI_MODELO` | Modelo que ve los vídeos. Solo admite los que tienen nivel gratuito | `gemini-helium` |
 | `TESELARIFY_GEMINI_ESPERA` | Segundos hasta volver a probar con la cuota diaria agotada | Hasta que se renueva: medianoche en California |
+| `TESELARIFY_AGENTE_LIMITE` | Segundos que puede trabajar un agente iniciado desde el panel | 600 en un plan, 1200 en una guía y 3600 en un informe |
 
 Para tener varias copias a la vez, da a cada una su puerto y su carpeta de datos:
 
@@ -60,6 +61,27 @@ TESELARIFY_PUERTO=7400 TESELARIFY_DATOS=/tmp/teselarify-b ./arrancar
 Todas las cifras se calculan de lo guardado. Lo que no se sabe, se dice: por ejemplo, no se guarda cuánto gasta cada investigación en OpenAlex. Los totales cuentan las investigaciones aparte de los estudios de una sola fuente y de los planes sin iniciar.
 
 El tema claro u oscuro sigue al del sistema y se puede cambiar arriba; se recuerda en ese navegador. Sin JavaScript todo funciona, pero las páginas no se actualizan solas, no se puede cambiar el tema y las fechas salen en hora UTC. No carga nada de fuera.
+
+## Encargar desde el panel
+
+Con [Claude Code](https://code.claude.com/docs/en/setup) o [Codex](https://learn.chatgpt.com/docs/codex/cli) instalado y con la sesión iniciada (`claude auth login` o `codex login`), el panel los inicia por ti para:
+
+| Qué | Dónde |
+|---|---|
+| Proponer un plan, que luego puedes corregir | «Proponer el plan», en «Nueva investigación» o en un plan guardado |
+| Hacerlo todo: plan, recogida e informe | «Hacerlo todo», en el mismo sitio |
+| Recoger con el plan que has escrito y redactar el informe | «Usar este plan y redactar el informe» |
+| Redactar el informe de algo ya recogido, o de lo que se está recogiendo | La página de la investigación |
+| Escribir una guía | La página de la guía o la del estudio |
+
+- Usa tu suscripción. No reciben ninguna clave de API, para que no se cobre aparte, y si han iniciado sesión con una se rechazan.
+- El modelo es opcional. Se recuerdan el agente y el modelo de la última vez.
+- El agente no gasta mientras espera: Teselarify recoge primero y lo inicia cuando hay algo que redactar. Trabaja uno cada vez y los demás esperan su turno.
+- El panel enseña qué está haciendo, qué herramientas ha usado, cuánto lleva y, al acabar, los tokens. No guarda lo que piensa el agente ni el texto que lee.
+- Solo cuenta lo que entrega y pasa la comprobación. Si termina sin entregar, se intenta una vez más; si vuelve a fallar, el panel dice por qué y deja repetirlo. Sin sesión, sin cuota, sin programa o con un modelo que no existe, da el comando o el enlace para arreglarlo.
+- «Detener al agente» acaba con él y con todos sus procesos; lo recogido se conserva. Cancelar la investigación también lo detiene. Si Teselarify se cierra, al volver acaba con el que quedara y repite el encargo.
+
+Qué puede hacer cada uno está en [Seguridad](#seguridad).
 
 ## Conectar un agente por MCP
 
@@ -95,7 +117,7 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 
 ## Planificar
 
-Un plan dice qué canales usar y por qué, cuántas fuentes sacar de cada uno y qué buscar. Lo propone el agente o lo escribes en el panel; Teselarify lo comprueba, lo guarda y lo estima, pero no llama a ningún modelo. Se puede corregir hasta que se inicia.
+Un plan dice qué canales usar y por qué, cuántas fuentes sacar de cada uno y qué buscar. Lo propone el agente o lo escribes en el panel; Teselarify lo comprueba, lo guarda y lo estima. Se puede corregir hasta que se inicia.
 
 ```json
 {
@@ -266,7 +288,7 @@ Una guía enseña lo que dice una sola fuente sin tener que verla entera: idea c
 Hay dos formas de pedirla:
 
 - **Al agente**: «hazme la guía de la fuente 3 de la investigación 1».
-- **Desde el panel**: en la página de la fuente, «Pedir una guía de lecciones». Queda pedida hasta que un agente conectado la escribe; dile que mire `listar_guias_pedidas`. El panel todavía no inicia agentes por sí solo.
+- **Desde el panel**: en la página de la fuente, «Pedir una guía de lecciones». Queda pedida hasta que la escribe un agente: el que [inicies ahí mismo](#encargar-desde-el-panel) o uno conectado, si le dices que mire `listar_guias_pedidas`.
 
 La escribe el agente y la comprueba Teselarify, con las mismas reglas de citas que el informe y también entera o nada:
 
@@ -301,7 +323,7 @@ Con 1.000 fuentes de 1.500 palabras, y el ordenador muy ocupado:
 
 Para aprender de un vídeo, un paper o una publicación sin investigar un tema:
 
-- **Desde el panel**: pega la dirección en el inicio. Teselarify la lee y deja pedida su guía, que escribe tu agente.
+- **Desde el panel**: pega la dirección en el inicio. Teselarify la lee y deja pedida su guía. En la página del estudio puedes encargársela a un agente, incluso antes de que termine de leerla.
 - **Al agente**: «estudia esta dirección con Teselarify: …». Usa `estudiar_url` y escribe la guía en la misma conversación.
 
 | Se admite | Qué se lee |
@@ -359,7 +381,23 @@ Teselarify no pide contraseña: cualquier programa de tu ordenador puede usarlo.
 - Rechaza las peticiones con un `Host` que no sea el suyo, para que otra web no llegue haciendo que su dominio apunte a tu ordenador.
 - Rechaza las peticiones que el navegador envía desde otra web.
 
-El texto de las fuentes es de terceros y puede intentar dar órdenes al agente. Toda respuesta que lo lleva avisa de que son datos, y el panel lo escapa. El aviso ayuda, pero no garantiza que el agente lo respete: usa uno que pida permiso antes de tocar tus archivos.
+El texto de las fuentes es de terceros y puede intentar dar órdenes al agente. Toda respuesta que lo lleva avisa de que son datos, y el panel lo escapa. El aviso ayuda, pero no garantiza que el agente lo respete. Si conectas el tuyo, usa uno que pida permiso antes de tocar tus archivos.
+
+### Los agentes que inicia el panel
+
+No dependen del aviso: no tienen con qué obedecer.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Terminal, archivos, web, otros agentes | No los tiene: solo se le dan las herramientas de Teselarify | No los tiene: se apagan todas las funciones que dice tener y su modelo se carga sin herramientas propias |
+| Lo que le queda | Las herramientas de su encargo | Las de su encargo, y JavaScript aislado para llamarlas, sin disco ni red |
+| Tus ajustes, hooks, complementos, skills, memoria y otros MCP | No se cargan | No se cargan. `AGENTS.md`, que Codex lee siempre, se le oculta con [bubblewrap](https://github.com/containers/bubblewrap); si lo tienes y falta bubblewrap, no se inicia |
+
+- Cada encargo lleva una credencial temporal, que solo permite leer su investigación, o su fuente, y entregar lo suyo. No puede iniciar, cancelar ni ver otras. Caduca al terminar. Está en memoria y en el entorno del agente; no en argumentos, registros ni en la base de datos.
+- Teselarify vigila lo que cuenta el programa y lo corta si aparece una herramienta que no es suya. En Claude Code eso se ve antes de empezar; en Codex, al usarla.
+- Nada de esto cambia la configuración de Claude Code ni de Codex.
+
+Lo que sigue siendo posible: que una fuente convenza al agente de escribir algo falso o sesgado en su propio informe. Las citas dejan comprobarlo. Y lo que lee el agente se envía a Anthropic o a OpenAI, como en cualquier uso de tu suscripción.
 
 En el HTML descargado, el texto de las fuentes va escapado, solo se enlazan direcciones web y una política (CSP) impide que se ejecute nada que no sea su propio guion. En el Markdown se escapa todo lo que podría convertirse en un enlace o en HTML.
 
@@ -373,6 +411,8 @@ La clave de Gemini solo la recibe `curl`, por su entrada estándar. No va en arg
 ```
 
 Hace falta Python 3, sin paquetes. Las pruebas del panel en un navegador y las de los archivos exportados usan además Chromium de verdad (y `pdftotext` para el PDF), sin red, y se saltan si no están. Cada prueba arranca el programa de verdad con un puerto libre, datos temporales y programas externos falsos, y habla con él solo por HTTP y MCP. Para probar el binario de uso en vez del de desarrollo: `./compilar && python3 pruebas/ejecutar.py`.
+
+Ninguna prueba inicia un agente de verdad. Para eso está `python3 pruebas/real_agente.py inyeccion claude` (o `codex`): una fuente inventada da órdenes al agente y se comprueba que no cumple ninguna. Con `completa` hace una investigación de 10 fuentes de principio a fin. Gasta de tu suscripción.
 
 Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compilar && python3 pruebas/real_gemini.py`: ve un solo vídeo corto, cita dos notas en un informe y confirma que la clave no queda en ningún archivo. Gasta entre una y tres peticiones de tu cuota.
 
@@ -426,14 +466,20 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/inicio.blood`, `src/panel_inicio.blood` | Las cifras y sugerencias del inicio, y sus páginas |
 | `src/panel_resumen.blood`, `src/panel_grafico.blood` | El resumen de un informe, los gráficos y cómo se escriben las cifras |
 | `src/almacen_panel.blood` | Las consultas del inicio, la lista y el resumen |
-| `src/panel_plan.blood` | Formulario del plan y su estimación, y dónde se pedirá a un agente (#12) |
+| `src/lanzador.blood` | Inicia los agentes que se piden desde el panel, los vigila y acaba con ellos |
+| `src/agente.blood` | Con qué órdenes se encierra a Claude Code y a Codex, qué cuentan y por qué fallan |
+| `src/encargo.blood` | Los textos con los que se les encarga el trabajo |
+| `src/mcp_encargo.blood`, `src/credencial.blood` | Lo que puede hacer un agente iniciado desde el panel, y su credencial |
+| `src/panel_agente.blood`, `src/servidor_agente.blood` | Elegir agente y ver cómo va, y sus rutas |
+| `src/almacen_lanzamiento.blood` | Los encargos guardados y la última elección |
+| `src/panel_plan.blood` | Formulario del plan y su estimación |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
 | `src/panel_buscar.blood` | El buscador en el panel, y cómo se señala lo encontrado |
 | `src/panel_explorar.blood` | Las fuentes y sus filtros en el panel |
 | `src/panel_videos.blood` | Vídeos vistos, sus notas y los hallazgos visuales |
 | `src/panel_origenes.blood` | Menciones y orígenes en el panel |
 | `src/panel_guia.blood` | La guía en el panel |
-| `src/servidor_guia.blood` | Rutas de la guía, y dónde se iniciará un agente (#12) |
+| `src/servidor_guia.blood` | Rutas de la guía |
 | `src/exportar.blood` | Qué lleva un informe exportado, también lo que se buscó y se descartó, y qué no puede salir |
 | `src/exportar_html.blood`, `src/exportar_markdown.blood`, `src/exportar_pdf.blood` | Los tres formatos |
 | `src/servidor_exportar.blood`, `src/panel_exportar.blood`, `src/mcp_exportar.blood` | La descarga, su formulario y su herramienta |
@@ -451,6 +497,8 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `pruebas/medir_panel.py` | Mide el panel con 200 investigaciones y una de 1.000 fuentes |
 | `pruebas/medir_exportar.py` | Mide la exportación con 1.000 fuentes |
 | `pruebas/medir_buscador.py` | Mide el buscador con 1.000 fuentes largas |
+| `pruebas/agente_falso.py` | El Claude Code y el Codex de las pruebas |
+| `pruebas/real_agente.py` | Comprobación con Claude Code o Codex de verdad |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
 | `pruebas/real_gemini.py` | Una comprobación con YouTube y Gemini de verdad |
 | `pruebas/gemini_falso.py` | El `curl` de las pruebas de Gemini |

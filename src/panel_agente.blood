@@ -96,7 +96,7 @@ pub fn panel_agente_estado(l: Lanzamiento) -> html.Html {
             let ahora = if l.estado == "en cola" { panel_agente_espera(l.tipo) } else if p.hace.is_empty() { "Empezando" } else { p.hace.clone() }
             let tiempo = if l.estado == "en cola" { "" } else { " · ${panel_minuto(.Some(l.segundos * 1000))} min" }
             html"""
-        <div class="aviso agente"><p role="status"><strong>${panel_agente_hace(l)} $con</strong>$tiempo · $ahora</p>
+        <div class="aviso agente"><p role="status"><strong>$con ${panel_agente_hace(l)}</strong>$tiempo · $ahora</p>
         <p class="estado">$detalle</p>
         <form method="post" action="/agentes/${l.id}/cancelar"><button>Detener al agente</button></form></div>
         """
@@ -123,9 +123,9 @@ pub fn panel_agente_estado(l: Lanzamiento) -> html.Html {
 
 priv fn panel_agente_hace(l: Lanzamiento) -> str {
     match l.tipo {
-        "plan" => "Prepara el plan",
-        "guia" => "Escribe la guía",
-        _ => "Redacta el informe",
+        "plan" => "prepara el plan",
+        "guia" => "escribe la guía",
+        _ => "redacta el informe",
     }
 }
 

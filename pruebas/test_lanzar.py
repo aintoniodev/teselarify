@@ -1,11 +1,12 @@
 """Encargar algo a Claude Code o a Codex desde el panel, con los dos programas falsos."""
 
+import contextlib
 import json
-import os
 import pathlib
 import re
 import shlex
 import signal
+import sqlite3
 import sys
 import unittest
 import urllib.parse
@@ -243,6 +244,20 @@ class LanzarInforme(ConAgentes, Informes):
         # Se puede encargar otra vez.
         self.agente([usar("entregar_informe", id=numero, **informe())])
         self.encargar(f"{ruta}/agente")
+        self.servidor.esperar_estado(numero, "completa")
+
+    def test_una_base_anterior_se_actualiza_sin_perder_nada(self):
+        numero = self.recogida()
+        self.servidor.parar()
+        with contextlib.closing(sqlite3.connect(self.servidor.datos / "teselarify.db")) as base:
+            version = base.execute("PRAGMA user_version").fetchone()[0]
+            base.execute("DROP TABLE lanzamientos")
+            base.execute("DROP TABLE ajustes")
+            base.execute(f"PRAGMA user_version = {version - 1}")
+            base.commit()
+        self.servidor.arrancar()
+        self.agente([usar("entregar_informe", id=numero, **informe())])
+        self.encargar(f"/investigaciones/{numero}/agente")
         self.servidor.esperar_estado(numero, "completa")
 
     def test_corrige_los_errores_en_el_mismo_intento(self):
