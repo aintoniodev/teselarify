@@ -22,6 +22,9 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/investigaciones/{id}", RUTA_INVESTIGACION, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/cancelar", RUTA_CANCELAR, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}", RUTA_FUENTE, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}/guia", RUTA_GUIA, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/fuentes/{numero}/guia", RUTA_PEDIR_GUIA, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/fuentes/{numero}/guia/rehacer", RUTA_REHACER_GUIA, .Worker {})?
         b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
         b.add_with_plan(.Get, "/programas", RUTA_PROGRAMAS, .Worker {})?
         b.add_with_plan(.Get, "/api/programas", RUTA_API_PROGRAMAS, .Worker {})?
@@ -54,7 +57,10 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.t
             RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
             RUTA_INVESTIGACION => servidor_pagina(try servidor_investigacion(servidor_numero(req, 0))),
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
-            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req))),
+            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita="), servidor_cita(req, "guia="))),
+            RUTA_GUIA => servidor_pagina(try servidor_guia(servidor_numero(req, 0), servidor_numero(req, 1), req.header("Host") ?? "")),
+            RUTA_PEDIR_GUIA => servidor_pedir_guia(servidor_numero(req, 0), servidor_numero(req, 1), false),
+            RUTA_REHACER_GUIA => servidor_pedir_guia(servidor_numero(req, 0), servidor_numero(req, 1), true),
             RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
             RUTA_PROGRAMAS => http.Response.html(200, panel_programas(programas_comprobar())),
             RUTA_API_PROGRAMAS => http.Response.json(200, programas_comprobar()),
@@ -95,8 +101,9 @@ priv fn servidor_investigacion(id: i64) -> Option<html.Html> needs { Almacen } f
     .Some(panel_investigacion(i, fuentes, informe))
 }
 
-/// Con `cita`, señala en el texto lo que cita el informe con ese número.
-priv fn servidor_fuente(id: i64, numero: i64, cita: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+/// Con `cita`, señala en el texto lo que cita el informe con ese número. Con `de_guia`, lo que
+/// cita la guía.
+priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let lista = Almacen.fuentes(id, numero, 1)?.fuentes
     if lista.is_empty() || lista[0].numero != numero { return .None }
     let citada: Option<Cita> = .None
@@ -109,13 +116,20 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64) -> Option<html.Html> ne
             }
         })
     }
-    .Some(panel_fuente(id, lista[0], Almacen.texto_de_fuente(id, numero)?, Almacen.notas_de_video(id, numero)?, citada, visual))
+    let vuelta = if citada is .Some(c) { "/investigaciones/$id#cita-${c.numero}" } else { "/investigaciones/$id" }
+    if servidor_cita_de_guia(id, numero, de_guia)? is .Some(c) {
+        vuelta = "/investigaciones/$id/fuentes/$numero/guia#cita-${c.numero}"
+        citada = .Some(c.clone())
+        visual = false
+    }
+    let guia = panel_guia_en_fuente(id, lista[0], Almacen.guia(id, numero)?.is_some(), Almacen.guia_pedida(id, numero)?)
+    .Some(panel_fuente(lista[0], Almacen.texto_de_fuente(id, numero)?, Almacen.notas_de_video(id, numero)?, citada, visual, vuelta, guia))
 }
 
-/// El número de `?cita=`, o 0.
-priv fn servidor_cita(req: http.Request) -> i64 {
+/// El número que sigue a `clave` (`cita=` o `guia=`) en la dirección, o 0.
+priv fn servidor_cita(req: http.Request, clave: str) -> i64 {
     let consulta = std.text.from_utf8_slice(req.query()) ?? ""
-    let numero = consulta.strip_prefix("cita=") ?? ""
+    let numero = consulta.strip_prefix(clave) ?? ""
     std.num.parse_i64(numero) ?? 0
 }
 

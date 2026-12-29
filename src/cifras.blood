@@ -1,0 +1,418 @@
+/// Comprueba si una cifra aparece en las citas que la prueban.
+///
+/// Los números se comparan por su valor: «1.500», «1500» y «1,5 mil» son el mismo. Lo que se
+/// puede leer de dos maneras, o está escrito con palabras que aquí no se entienden, no se da por
+/// malo: se avisa.
+namespace teselarify
+
+pub enum VeredictoDeCifra {
+    Esta
+    /// No se puede decidir. Dice por qué.
+    Dudosa(str)
+    NoEsta(str)
+}
+
+/// Un número leído en un texto.
+priv struct Numero {
+    /// Tal como está escrito.
+    texto: str
+    /// Su valor en una forma única: las cifras sin ceros sobrantes y su exponente, como `15e2`.
+    valor: str
+    /// Otras lecturas posibles.
+    otras: Vec<str>
+    por_ciento: bool
+    negativo: bool
+    /// Puede que no sea un número, como el «un» de «un coche».
+    dudoso: bool
+}
+
+priv struct Numeros {
+    lista: Vec<Numero>
+    /// Hay cantidades escritas con palabras que no se saben leer, como «la mitad».
+    con_palabras: bool
+}
+
+/// «24/7» son dos números y tienen que estar los dos. `idioma` es el de la guía e `idioma_cita` el de la fuente.
+pub fn cifra_comprobar(valor: str, idioma: str, citas: Vec<str>, idioma_cita: str) -> VeredictoDeCifra {
+    let pedidos = cifras_leer(valor, idioma)
+    let hay_seguros = false
+    for p in pedidos.lista { hay_seguros = hay_seguros || !p.dudoso }
+    let leidas: Vec<Numeros> = []
+    let con_palabras = false
+    for c in citas {
+        let n = cifras_leer(c, idioma_cita)
+        con_palabras = con_palabras || n.con_palabras
+        leidas.push(n)
+    }
+    if pedidos.con_palabras || pedidos.lista.is_empty() {
+        for c in citas {
+            if citas_aplanar(c).texto.contains(citas_aplanar(valor).texto.trim()) { return .Esta }
+        }
+        return .Dudosa("«$valor» no lleva un número que se pueda buscar en su cita.")
+    }
+    let duda: Option<str> = .None
+    let faltan: Vec<str> = []
+    for p in pedidos.lista {
+        // El «un» de «un 20 %» no es una cifra.
+        if p.dudoso && hay_seguros { continue }
+        let mejor: u64 = 0
+        for n in leidas {
+            for hallado in n.lista {
+                let parecido = cifras_parecido(p, hallado)
+                if parecido > mejor { mejor = parecido }
+            }
+        }
+        if mejor == 2 { continue }
+        if mejor == 1 {
+            duda = .Some("«${p.texto}» se puede leer de otra manera en su cita, o cambia la unidad.")
+        } else if con_palabras || !cifras_idioma_conocido(idioma_cita) {
+            duda = .Some("«${p.texto}» no está escrito así en su cita. Puede que lo diga con palabras.")
+        } else {
+            faltan.push("«${p.texto}»")
+        }
+    }
+    if !faltan.is_empty() {
+        return .NoEsta("${std.text.join(faltan, " y ")} no aparece en su cita. Copia el número como está en la fuente y cita la frase que lo dice.")
+    }
+    match duda { .Some(motivo) => .Dudosa(motivo.clone()), .None => .Esta }
+}
+
+/// 2 si es el mismo número, 1 si puede serlo y 0 si no.
+priv fn cifras_parecido(a: Numero, b: Numero) -> u64 {
+    if a.valor == b.valor || a.texto == b.texto {
+        return if a.por_ciento == b.por_ciento && a.negativo == b.negativo && !a.dudoso && !b.dudoso { 2 } else { 1 }
+    }
+    for x in a.otras {
+        if x == b.valor { return 1 }
+        for y in b.otras { if x == y { return 1 } }
+    }
+    for y in b.otras { if y == a.valor { return 1 } }
+    0
+}
+
+/// Solo en estos se leen los números escritos con palabras.
+priv fn cifras_idioma_conocido(idioma: str) -> bool { cifras_es(idioma, "es") || cifras_es(idioma, "en") }
+
+priv fn cifras_es(idioma: str, codigo: str) -> bool {
+    // TikTok los da con tres letras: «eng-US».
+    let i = std.text.ascii_lower_str(idioma).replace("eng-", "en-").replace("spa-", "es-")
+    i == codigo || i.starts_with("$codigo-")
+}
+
+/// Idiomas que separan los miles con coma y los decimales con punto.
+priv fn cifras_miles_con_coma(idioma: str) -> bool {
+    for codigo in ["en", "zh", "ja", "ko", "hi", "he", "iw", "th", "es-419", "es-mx", "es-us"] {
+        if cifras_es(idioma, codigo) { return true }
+    }
+    false
+}
+
+// --- Leer un texto ---
+
+/// Un trozo de texto: una cadena de cifras, una palabra o un signo.
+priv struct Pieza {
+    texto: str
+    cifra: bool
+    palabra: bool
+    /// No hay espacio entre ella y la anterior.
+    pegada: bool
+}
+
+priv fn cifras_piezas(texto: str) -> Vec<Pieza> {
+    let piezas: Vec<Pieza> = []
+    let i: u64 = 0
+    let pegada = false
+    while i < texto.len() {
+        let c = citas_caracter_en(texto, i)
+        let inicio = i
+        i += std.text.scalar_len(texto.byte(i))
+        if citas_es_cifra(c) {
+            while i < texto.len() {
+                let d = citas_caracter_en(texto, i)
+                if citas_es_cifra(d) || ((d == '.' || d == ',') && citas_es_cifra(citas_caracter_en(texto, i + 1))) { i += 1 } else { break }
+            }
+            piezas.push(Pieza { texto: texto[inicio..i].clone(), cifra: true, palabra: false, pegada })
+        } else if citas_es_letra(c) {
+            while i < texto.len() {
+                let d = citas_caracter_en(texto, i)
+                if citas_es_letra(d) && !citas_es_cifra(d) { i += std.text.scalar_len(texto.byte(i)) } else { break }
+            }
+            piezas.push(Pieza { texto: texto[inicio..i].clone(), cifra: false, palabra: true, pegada })
+        } else {
+            let trozo = texto[inicio..i].clone()
+            if trozo.trim().is_empty() {
+                pegada = false
+                continue
+            }
+            piezas.push(Pieza { texto: trozo, cifra: false, palabra: false, pegada })
+        }
+        pegada = true
+    }
+    piezas
+}
+
+priv fn cifras_leer(texto: str, idioma: str) -> Numeros {
+    let piezas = cifras_piezas(texto)
+    let r = Numeros { lista: [], con_palabras: false }
+    let i: u64 = 0
+    while i < piezas.len() {
+        if piezas[i].cifra {
+            i = cifras_leer_cifras(piezas, i, idioma, mut r)
+        } else if piezas[i].palabra {
+            i = cifras_leer_palabras(piezas, i, idioma, mut r)
+        } else {
+            if piezas[i].texto == "½" || piezas[i].texto == "¼" || piezas[i].texto == "¾" { r.con_palabras = true }
+            i += 1
+        }
+    }
+    r
+}
+
+/// Lee el número que empieza en `i` y da por dónde seguir.
+priv fn cifras_leer_cifras(piezas: Vec<Pieza>, i: u64, idioma: str, mut r: Numeros) -> u64 {
+    let negativo = i > 0 && piezas[i].pegada && citas_es_guion(citas_caracter_en(piezas[i - 1].texto, 0))
+        && (i == 1 || !piezas[i - 1].pegada)
+    // «10 000» y «10'000» son un solo número, aunque «10» y «000» también se apuntan sueltos.
+    let junto = piezas[i].texto.clone()
+    let fin = i + 1
+    if junto.len() <= 3 {
+        while fin < piezas.len() {
+            let con_apostrofo = fin + 1 < piezas.len() && (piezas[fin].texto == "'" || piezas[fin].texto == "’") && piezas[fin].pegada && piezas[fin + 1].pegada
+            let otra = if con_apostrofo { fin + 1 } else { fin }
+            if !piezas[otra].cifra || (!con_apostrofo && piezas[otra].pegada) || !cifras_es_grupo_final(piezas[otra].texto) { break }
+            junto = "$junto${piezas[otra].texto}"
+            fin = otra + 1
+        }
+    }
+    let (exponentes, sigue) = cifras_multiplicador(piezas, fin, idioma)
+    let por_ciento = cifras_por_ciento(piezas, sigue)
+    if fin > i + 1 {
+        for k in i..fin {
+            if piezas[k].cifra { r.lista.push(cifras_numero(piezas[k].texto, idioma, [0], false, false, true)) }
+        }
+    }
+    r.lista.push(cifras_numero(junto, idioma, exponentes, por_ciento, negativo, false))
+    sigue
+}
+
+/// Tres cifras, con decimales o sin ellos.
+priv fn cifras_es_grupo_final(texto: str) -> bool {
+    texto.len() == 3 && !texto.contains(".") && !texto.contains(",")
+}
+
+priv fn cifras_numero(texto: str, idioma: str, exponentes: Vec<i64>, por_ciento: bool, negativo: bool, dudoso: bool) -> Numero {
+    let lecturas = cifras_lecturas(texto, idioma)
+    let valores: Vec<str> = []
+    for e in exponentes {
+        for (entera, decimal) in lecturas { valores.push(cifras_valor(entera, decimal, e)) }
+    }
+    let otras: Vec<str> = []
+    for k in 1..valores.len() { otras.push(valores[k].clone()) }
+    // El multiplicador forma parte de lo escrito: «5 mil» y «5» no son lo mismo.
+    let escrito = if exponentes[0] == 0 { texto.clone() } else { "$texto (×10^${exponentes[0]})" }
+    Numero { texto: escrito, valor: valores[0].clone(), otras, por_ciento, negativo, dudoso }
+}
+
+/// Las maneras de leer los puntos y las comas, como (parte entera, decimales). La primera es la
+/// normal en ese idioma.
+priv fn cifras_lecturas(texto: str, idioma: str) -> Vec<(str, str)> {
+    let puntos: u64 = 1
+    let comas: u64 = 1
+    for i in 0..texto.len() {
+        if texto.byte(i) == '.' { puntos += 1 }
+        if texto.byte(i) == ',' { comas += 1 }
+    }
+    let sin_nada = texto.replace(".", "").replace(",", "")
+    if puntos == 1 && comas == 1 { return [(sin_nada, "")] }
+    let ultimo: u64 = 0
+    for i in 0..texto.len() {
+        if texto.byte(i) == '.' || texto.byte(i) == ',' { ultimo = i }
+    }
+    let delante = texto[0..ultimo].clone()
+    let entera = delante.replace(".", "").replace(",", "")
+    let decimal = texto[ultimo + 1..texto.len()].clone()
+    if puntos > 1 && comas > 1 {
+        // El último separador es el de los decimales, si solo sale una vez.
+        let veces = if texto.byte(ultimo) == '.' { puntos } else { comas }
+        return if veces == 2 { [(entera, decimal)] } else { [(sin_nada, "")] }
+    }
+    if puntos > 2 || comas > 2 {
+        if decimal.len() == 3 { return [(sin_nada, "")] }
+        // Una fecha o una versión: solo vale si está escrita igual.
+        return [(texto.clone(), "")]
+    }
+    if decimal.len() != 3 || ultimo > 3 || entera == "0" { return [(entera, decimal)] }
+    if decimal == "000" { return [(sin_nada, "")] }
+    let de_miles = (texto.byte(ultimo) == ',') == cifras_miles_con_coma(idioma)
+    if de_miles { [(sin_nada, ""), (entera, decimal)] } else { [(entera, decimal), (sin_nada, "")] }
+}
+
+/// `("1", "50", 3)` es `15e2`.
+priv fn cifras_valor(entera: str, decimal: str, exponente: i64) -> str {
+    let todo = "$entera$decimal"
+    let desde: u64 = 0
+    while desde < todo.len() && todo.byte(desde) == '0' { desde += 1 }
+    let hasta = todo.len()
+    while hasta > desde && todo.byte(hasta - 1) == '0' { hasta -= 1 }
+    if desde == hasta { return "0" }
+    let e = exponente - decimal.len().to_i64() + (todo.len() - hasta).to_i64()
+    "${todo[desde..hasta]}e$e"
+}
+
+/// «mil», «M» o «billion» detrás de un número, como exponentes de diez. Si hay varios, el primero
+/// es el más probable. Da también por dónde seguir.
+priv fn cifras_multiplicador(piezas: Vec<Pieza>, i: u64, idioma: str) -> (Vec<i64>, u64) {
+    if i >= piezas.len() || !piezas[i].palabra { return ([0], i) }
+    let exponentes: Vec<i64> = match piezas[i].texto {
+        "M" | "MM" => [6, 0],
+        "B" => [9, 0],
+        "m" | "mm" => [0, 6],
+        "b" => [0, 9],
+        "T" => [0, 12],
+        _ => [],
+    }
+    if !exponentes.is_empty() { return (exponentes, i + 1) }
+    let e: i64 = match std.text.lower(piezas[i].texto) {
+        "cientos" | "hundred" => 2,
+        "k" | "mil" | "thousand" | "tausend" | "mille" | "mila" => 3,
+        "millón" | "millones" | "million" | "millions" | "millionen" | "mill" | "mn" | "mio" | "milhão" | "milhões" | "milione" | "milioni" => 6,
+        "bn" | "billions" | "milliard" | "milliards" | "milliarde" | "milliarden" | "miliardo" | "miliardi" | "bilhão" | "bilhões" => 9,
+        "billion" => if cifras_es(idioma, "de") || cifras_es(idioma, "fr") { 12 } else { 9 },
+        "billón" | "billones" | "billionen" | "trillion" | "trillions" => 12,
+        _ => 0,
+    }
+    if e == 0 { return ([0], i) }
+    // «2 mil millones», «two hundred thousand».
+    if e < 6 {
+        let (mas, sigue) = cifras_multiplicador(piezas, i + 1, idioma)
+        if mas[0] > e || (e == 2 && mas[0] == 3) { return ([e + mas[0]], sigue) }
+    }
+    ([e], i + 1)
+}
+
+priv fn cifras_por_ciento(piezas: Vec<Pieza>, i: u64) -> bool {
+    if i >= piezas.len() { return false }
+    let una = std.text.lower(piezas[i].texto)
+    if una == "%" || una == "percent" || una == "pct" || una == "prozent" || una == "porciento" { return true }
+    if i + 1 >= piezas.len() { return false }
+    let otra = std.text.lower(piezas[i + 1].texto)
+    (una == "por" && (otra == "ciento" || otra == "cento" || otra == "100")) || (una == "per" && (otra == "cent" || otra == "cento")) || (una == "pour" && otra == "cent")
+}
+
+// --- Números escritos con palabras ---
+
+/// Lee el número escrito con palabras que empieza en `i`, si lo hay, y da por dónde seguir.
+/// Si las palabras no forman un número normal, como en «twenty twenty-six», se apunta que hay
+/// cantidades que no se saben leer.
+priv fn cifras_leer_palabras(piezas: Vec<Pieza>, i: u64, idioma: str, mut r: Numeros) -> u64 {
+    let total: u64 = 0
+    let miles: u64 = 0
+    let cientos: u64 = 0
+    let anterior: u64 = 1_000_000_000_000_000
+    let raro = false
+    let k = i
+    while k < piezas.len() {
+        let palabra = std.text.lower(piezas[k].texto)
+        if k > i && k + 1 < piezas.len() && (palabra == "y" || palabra == "and" || palabra == "-") && cifras_de_palabra(piezas[k + 1], idioma) > 0 {
+            k += 1
+            continue
+        }
+        let v = cifras_de_palabra(piezas[k], idioma)
+        if v == 0 { break }
+        if v >= 1_000_000 {
+            if v >= anterior { raro = true }
+            let cuantos = if miles + cientos == 0 { 1 } else { miles + cientos }
+            if !raro { total += cuantos * v }
+            anterior = v
+            miles = 0
+            cientos = 0
+        } else if v == 1000 {
+            if miles > 0 { raro = true }
+            miles = if cientos == 0 { 1000 } else { cientos * 1000 }
+            cientos = 0
+        } else if v == 100 && cientos > 0 {
+            if cientos > 9 { raro = true } else { cientos *= 100 }
+        } else if k == i + 1 && cientos == 1 && v >= 10 && std.text.lower(piezas[i].texto) == "un" {
+            // «un veinte por ciento»: aquí «un» es artículo.
+            cientos = v
+        } else {
+            let cabe = if v < 10 { cientos % 10 == 0 && cientos % 100 != 10 } else if v < 100 { cientos % 100 == 0 } else { cientos == 0 }
+            if cabe { cientos += v } else { raro = true }
+        }
+        k += 1
+    }
+    if k == i {
+        if cifras_es_cantidad(piezas[i], idioma) { r.con_palabras = true }
+        return i + 1
+    }
+    if raro {
+        r.con_palabras = true
+        return k
+    }
+    let n = total + miles + cientos
+    let escrito = std.text.Builder.new()
+    for p in i..k {
+        if p > i && !piezas[p].pegada { escrito.push_str(" ") }
+        escrito.push_str(piezas[p].texto)
+    }
+    r.lista.push(Numero {
+        texto: std.text.Builder.finish(move escrito),
+        valor: cifras_valor("$n", "", 0),
+        otras: [],
+        por_ciento: cifras_por_ciento(piezas, k),
+        negativo: false,
+        dudoso: n == 1,
+    })
+    k
+}
+
+/// El valor de una palabra, o 0 si no es un número.
+priv fn cifras_de_palabra(p: Pieza, idioma: str) -> u64 {
+    if !p.palabra { return 0 }
+    let palabra = std.text.lower(p.texto)
+    if cifras_es(idioma, "es") {
+        return match palabra {
+            "un" | "uno" | "una" => 1, "dos" => 2, "tres" => 3, "cuatro" => 4, "cinco" => 5, "seis" => 6, "siete" => 7,
+            "ocho" => 8, "nueve" => 9, "diez" => 10, "once" => 11, "doce" => 12, "trece" => 13, "catorce" => 14,
+            "quince" => 15, "dieciséis" | "dieciseis" => 16, "diecisiete" => 17, "dieciocho" => 18, "diecinueve" => 19,
+            "veinte" => 20, "veintiún" | "veintiuno" | "veintiuna" => 21, "veintidós" | "veintidos" => 22,
+            "veintitrés" | "veintitres" => 23, "veinticuatro" => 24, "veinticinco" => 25, "veintiséis" | "veintiseis" => 26,
+            "veintisiete" => 27, "veintiocho" => 28, "veintinueve" => 29, "treinta" => 30, "cuarenta" => 40,
+            "cincuenta" => 50, "sesenta" => 60, "setenta" => 70, "ochenta" => 80, "noventa" => 90, "cien" | "ciento" => 100,
+            "doscientos" | "doscientas" => 200, "trescientos" | "trescientas" => 300, "cuatrocientos" | "cuatrocientas" => 400,
+            "quinientos" | "quinientas" => 500, "seiscientos" | "seiscientas" => 600, "setecientos" | "setecientas" => 700,
+            "ochocientos" | "ochocientas" => 800, "novecientos" | "novecientas" => 900, "mil" => 1000,
+            "millón" | "millones" => 1_000_000, "billón" | "billones" => 1_000_000_000_000,
+            _ => 0,
+        }
+    }
+    if !cifras_es(idioma, "en") { return 0 }
+    match palabra {
+        "one" => 1, "two" => 2, "three" => 3, "four" => 4, "five" => 5, "six" => 6, "seven" => 7, "eight" => 8, "nine" => 9,
+        "ten" => 10, "eleven" => 11, "twelve" => 12, "thirteen" => 13, "fourteen" => 14, "fifteen" => 15, "sixteen" => 16,
+        "seventeen" => 17, "eighteen" => 18, "nineteen" => 19, "twenty" => 20, "thirty" => 30, "forty" => 40, "fifty" => 50,
+        "sixty" => 60, "seventy" => 70, "eighty" => 80, "ninety" => 90, "hundred" => 100, "thousand" => 1000,
+        "million" => 1_000_000, "billion" => 1_000_000_000, "trillion" => 1_000_000_000_000,
+        _ => 0,
+    }
+}
+
+/// Palabras que cambian una cantidad o dan una sin decir el número.
+priv fn cifras_es_cantidad(p: Pieza, idioma: str) -> bool {
+    let palabra = std.text.lower(p.texto)
+    if cifras_es(idioma, "es") {
+        return match palabra {
+            "medio" | "media" | "mitad" | "doble" | "doblar" | "dobla" | "duplica" | "duplicar" | "triple" | "triplica" | "cuádruple" => true,
+            "par" | "docena" | "docenas" | "decena" | "decenas" | "centenar" | "centenares" | "cientos" | "miles" | "millar" | "millares" => true,
+            "tercio" | "tercios" | "cuarto" | "cuartos" | "quinto" | "quinta" | "décimo" | "décima" | "cero" | "coma" | "punto" => true,
+            _ => false,
+        }
+    }
+    if !cifras_es(idioma, "en") { return false }
+    match palabra {
+        "half" | "halves" | "halved" | "double" | "doubled" | "doubles" | "twice" | "triple" | "tripled" | "quadruple" => true,
+        "couple" | "dozen" | "dozens" | "hundreds" | "thousands" | "millions" | "billions" | "zero" | "point" => true,
+        "third" | "thirds" | "quarter" | "quarters" | "fifth" | "tenth" => true,
+        _ => false,
+    }
+}

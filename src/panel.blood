@@ -127,18 +127,20 @@ priv fn panel_faltan(faltan: Vec<Falta>) -> html.Html {
         """
 }
 
-/// Si se llega desde una cita del informe, la señala en el texto o, si es `visual`, en las notas.
-pub fn panel_fuente(id: i64, f: Fuente, tramos: Vec<Tramo>, notas: NotasDeVideo, cita: Option<Cita>, visual: bool) -> html.Html {
+/// Si se llega desde una cita, la señala en el texto o, si es `visual`, en las notas, y `vuelta`
+/// lleva otra vez a ella. `guia` es lo que se ofrece sobre su guía.
+pub fn panel_fuente(f: Fuente, tramos: Vec<Tramo>, notas: NotasDeVideo, cita: Option<Cita>, visual: bool, vuelta: str, guia: html.Html) -> html.Html {
     let filas: Vec<html.Html> = []
     for n in 0..tramos.len() {
         filas.push(html"""
         <p dir="auto"><span class="estado">${panel_minuto(tramos[n].inicio_ms)}</span> ${panel_tramo(tramos[n].texto, n, if visual { .None } else { cita })}</p>
         """)
     }
-    let vuelta = match cita { .Some(c) => "#cita-${c.numero}", .None => "" }
+    let destino = if vuelta.contains("/guia#") { "guía" } else { "investigación" }
     panel_pagina(f.titulo, html"""
-        <p><a href="/investigaciones/$id$vuelta">Volver a la investigación</a></p>
+        <p><a href="$vuelta">Volver a la $destino</a></p>
         <p>${panel_ficha(f)}</p>
+        $guia
         ${panel_notas(f, notas, if visual { cita } else { .None })}
         <div lang="${f.idioma_texto}">$filas</div>
         """)
@@ -202,7 +204,9 @@ async function actualizar() {
     const respuesta = await fetch(location.href);
     if (respuesta.ok) {
       const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html");
-      document.querySelector("main").replaceWith(nueva.querySelector("main"));
+      const antes = document.querySelector("main"), ahora = nueva.querySelector("main");
+      // Si nada ha cambiado no se toca, para no perder lo que se esté leyendo o copiando.
+      if (!antes.isEqualNode(ahora)) antes.replaceWith(ahora);
     }
   } catch { /* el servidor se está reiniciando: se prueba otra vez */ }
   if (enMarcha()) setTimeout(actualizar, 1500);

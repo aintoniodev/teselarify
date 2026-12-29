@@ -106,7 +106,7 @@ pub struct FalloAlmacen {
 
 /// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
 /// una entrada que ya se ha usado no se cambia.
-const MIGRACIONES: [str; 4] = [
+const MIGRACIONES: [str; 5] = [
     r#"CREATE TABLE investigaciones (
         id INTEGER PRIMARY KEY,
         tema TEXT NOT NULL,
@@ -160,6 +160,20 @@ const MIGRACIONES: [str; 4] = [
         creado_en TEXT NOT NULL,
         contenido TEXT NOT NULL
     )"#,
+    r#"CREATE TABLE guias (
+        investigacion INTEGER NOT NULL,
+        fuente INTEGER NOT NULL,
+        creada_en TEXT NOT NULL,
+        contenido TEXT NOT NULL,
+        PRIMARY KEY (investigacion, fuente)
+    );
+    CREATE TABLE guias_pedidas (
+        id INTEGER PRIMARY KEY,
+        investigacion INTEGER NOT NULL,
+        fuente INTEGER NOT NULL,
+        pedida_en TEXT NOT NULL,
+        UNIQUE (investigacion, fuente)
+    )"#,
     MIGRACION_VIDEOS,
 ]
 
@@ -184,6 +198,16 @@ pub shareable service Almacen {
     fn informe(id: i64) -> Option<InformeGuardado> fails { FalloAlmacen };
     /// Lo que Gemini vio en el vídeo de una fuente. Vacío si no lo vio.
     fn notas_de_video(id: i64, fuente: i64) -> NotasDeVideo fails { FalloAlmacen };
+
+    /// La guía guardada de una fuente.
+    fn guia(id: i64, numero: i64) -> Option<GuiaGuardada> fails { FalloAlmacen };
+    fn guia_pedida(id: i64, numero: i64) -> bool fails { FalloAlmacen };
+    fn guias_pedidas() -> Vec<GuiaPedida> fails { FalloAlmacen };
+    /// La deja pedida. No hace nada si ya lo estaba, o si hay una guardada y no se pide rehacerla.
+    fn pedir_guia(id: i64, numero: i64, rehacer: bool) -> () fails { FalloAlmacen };
+    /// La guarda y cierra su petición, las dos cosas o ninguna. Da `false` si ya hay una y nadie
+    /// ha pedido rehacerla.
+    fn guardar_guia(id: i64, numero: i64, guia: Guia, rehacer: bool) -> bool fails { FalloAlmacen };
 
     // Lo que usa la recogida. Nada de esto cambia una investigación que ya no esté recogiendo.
 
@@ -279,6 +303,31 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
 
     fn notas_de_video(id: i64, fuente: i64) -> NotasDeVideo fails { FalloAlmacen } {
         try { base.with { mut db => almacen_notas_de_video(mut db, id, fuente)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn guia(id: i64, numero: i64) -> Option<GuiaGuardada> fails { FalloAlmacen } {
+        let guardada = try { base.with { mut db => almacen_guia(mut db, id, numero)? } } catch { e => fail almacen_fallo(e) }
+        let .Some((creada_en, contenido)) = guardada else { return .None }
+        let .Ok(guia) = try std.json.decode<Guia>(contenido) else { fail FalloAlmacen { motivo: "la guía de la fuente $numero de la investigación $id está dañada" } }
+        .Some(GuiaGuardada { creada_en, guia })
+    }
+
+    fn guia_pedida(id: i64, numero: i64) -> bool fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_guia_pedida(mut db, id, numero)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn guias_pedidas() -> Vec<GuiaPedida> fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_guias_pedidas(mut db)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn pedir_guia(id: i64, numero: i64, rehacer: bool) -> () fails { FalloAlmacen } {
+        let ahora = almacen_ahora()
+        try { base.with { mut db => almacen_pedir_guia(mut db, id, numero, rehacer, ahora)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn guardar_guia(id: i64, numero: i64, guia: Guia, rehacer: bool) -> bool fails { FalloAlmacen } {
+        let ahora = almacen_ahora()
+        try { base.with { mut db => almacen_guardar_guia(mut db, id, numero, guia, rehacer, ahora)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn avisos() -> u64 { avisos_dados.load(.Acquire) }
