@@ -32,7 +32,12 @@ priv struct YoutubeVideo {
     live_status: Option<str> = .None
     subtitles: Option<std.json.Value> = .None
     automatic_captions: Option<std.json.Value> = .None
+    formats: Option<Vec<YoutubeFormato>> = .None
 }
+
+/// De los formatos solo interesa en qué idiomas hay audio.
+@derive(std.Json)
+priv struct YoutubeFormato { language: Option<str> = .None }
 
 @derive(std.Json)
 priv struct YoutubeSubtitulos { events: Vec<YoutubeEvento> }
@@ -169,10 +174,7 @@ priv fn youtube_elegir(v: YoutubeVideo) -> Option<YoutubeEleccion> {
     let escritos = youtube_idiomas(v.subtitles)
     let automaticos = youtube_idiomas(v.automatic_captions)
     let hablado = std.text.ascii_lower_str(v.language ?? "")
-    let original = ""
-    for clave in automaticos {
-        if clave.ends_with("-orig") { original = clave.clone(); break }
-    }
+    let original = youtube_original(automaticos, hablado, youtube_doblado(v))
     if hablado.is_empty() && !original.is_empty() { hablado = youtube_sin_orig(original) }
     if !hablado.is_empty() {
         for clave in escritos {
@@ -184,9 +186,36 @@ priv fn youtube_elegir(v: YoutubeVideo) -> Option<YoutubeEleccion> {
     }
     if !original.is_empty() { return .Some(YoutubeEleccion { clave: original, automaticos: true }) }
     // Con un solo idioma automático no hay traducciones: es el original.
-    if automaticos.len() == 1 { return .Some(YoutubeEleccion { clave: automaticos[0].clone(), automaticos: true }) }
+    if automaticos.len() == 1 && !automaticos[0].ends_with("-orig") { return .Some(YoutubeEleccion { clave: automaticos[0].clone(), automaticos: true }) }
     if escritos.len() > 0 { return .Some(YoutubeEleccion { clave: escritos[0].clone(), automaticos: false }) }
     .None
+}
+
+/// La pista automática de lo que se dice de verdad, o nada. Un vídeo doblado trae una «-orig» por
+/// cada doblaje, así que solo vale la del idioma hablado. Sin doblajes, la única que haya es la
+/// buena aunque el idioma lleve otro nombre (YouTube llama `iw` al hebreo).
+priv fn youtube_original(automaticos: Vec<str>, hablado: str, doblado: bool) -> str {
+    let pistas: Vec<str> = []
+    for clave in automaticos {
+        if clave.ends_with("-orig") { pistas.push(clave.clone()) }
+    }
+    for clave in pistas {
+        if !hablado.is_empty() && youtube_idioma_base(clave) == youtube_idioma_base(hablado) { return clave.clone() }
+    }
+    if pistas.len() == 1 && !doblado { pistas[0].clone() } else { "" }
+}
+
+priv fn youtube_doblado(v: YoutubeVideo) -> bool {
+    let primero = ""
+    if v.formats is .Some(formatos) {
+        for f in formatos {
+            let idioma = youtube_idioma_base(f.language ?? "")
+            if idioma.is_empty() { continue }
+            if !primero.is_empty() && idioma != primero { return true }
+            primero = idioma
+        }
+    }
+    false
 }
 
 /// Los idiomas de una lista de subtítulos. Se saltan el chat de los directos y los nombres raros:
@@ -225,7 +254,12 @@ priv fn youtube_idioma_base(clave: str) -> str {
 /// leer el vídeo. Si no se puede, la fuente se guarda sin texto y con el motivo.
 priv fn youtube_texto(v: YoutubeVideo, datos: std.bytes.Bytes, e: Encargo) -> (Texto, Option<str>) needs { Programas, std.sys.Fs } fails { FalloCanal } {
     let .Some(eleccion) = youtube_elegir(v) else {
-        return (.Falta { motivo: "El vídeo no tiene subtítulos." }, .None)
+        let motivo = if youtube_idiomas(v.automatic_captions).is_empty() {
+            "El vídeo no tiene subtítulos."
+        } else {
+            "El vídeo solo tiene subtítulos de sus doblajes o traducidos, no en el idioma en que se habla."
+        }
+        return (.Falta { motivo }, .None)
     }
     match try youtube_bajar_texto(eleccion, datos, e) {
         .Ok(texto) => (texto, .None),

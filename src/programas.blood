@@ -1,6 +1,6 @@
 /// La única puerta por la que se lanzan programas externos.
 ///
-/// Todos corren sin entrada, en su propio grupo de procesos, con tiempo límite y con un máximo
+/// Todos corren sin entrada, salvo que la orden la traiga, en su propio grupo de procesos, con tiempo límite y con un máximo
 /// de salida. Para cancelar uno se cancela la tarea que lo lanzó (`Task.cancel`, `with_timeout`
 /// o el cierre del servidor): `ejecutar` lo nota en 50 ms y acaba también con lo que haya lanzado.
 namespace teselarify
@@ -15,6 +15,8 @@ pub struct Orden {
     pub carpeta: str = ""
     /// Carpeta personal que verá, para que no encuentre los ajustes del usuario. Vacía, la suya.
     pub casa: str = ""
+    /// Lo que recibe por su entrada, para no poner un secreto en los argumentos. Vacío, nada.
+    pub entrada: str = ""
 }
 
 /// Lo que dejó un programa que terminó por su cuenta. Un código distinto de 0 no es un
@@ -50,7 +52,8 @@ pub shareable service Programas {
 /// Con `carpeta`, los programas se buscan solo en ella: así las pruebas ponen los suyos y nunca
 /// se lanza uno de verdad. Sin ella, se buscan en PATH.
 ///
-/// `entorno` es el que reciben los que van con otra carpeta personal: ver `programas_entorno`.
+/// `entorno` es el que reciben todos: ver `programas_entorno`. A los que van con otra carpeta
+/// personal se les quitan además las variables que llevan a la del usuario.
 pub layer Programas.DelSistema(carpeta: Option<str>, entorno: Vec<str>): Programas needs { std.sys.Process, std.sys.Clock } {
     fn ejecutar(orden: Orden) -> Salida fails { FalloPrograma } {
         let ruta = match carpeta {
@@ -67,13 +70,14 @@ priv fn programas_ejecutar(ruta: str, orden: Orden, entorno: Vec<str>) -> Salida
     let comando = std.sys.command(ruta)
     comando.args = orden.argumentos.clone()
     comando.cwd = orden.carpeta.clone()
-    if !orden.casa.is_empty() {
-        let suyo = entorno.clone()
-        suyo.push("HOME=${orden.casa}")
-        comando.env = .Some(suyo)
+    let suyo: Vec<str> = []
+    for variable in entorno {
+        if orden.casa.is_empty() || !(variable.starts_with("HOME=") || variable.starts_with("XDG_")) { suyo.push(variable.clone()) }
     }
+    if !orden.casa.is_empty() { suyo.push("HOME=${orden.casa}") }
+    comando.env = .Some(suyo)
     let opciones = std.sys.SpawnOptions {
-        stdin: .Null,
+        stdin: if orden.entrada.is_empty() { .Null } else { .Pipe },
         stdout: .Capture,
         stderr: .Capture,
         own_group: true,
@@ -89,14 +93,19 @@ priv fn programas_ejecutar(ruta: str, orden: Orden, entorno: Vec<str>) -> Salida
     }
     // Se ejecuta siempre, también si terminó bien: acaba con los procesos que haya dejado sueltos.
     defer hijo.abort()
+    if !orden.entrada.is_empty() {
+        // Si no la lee, su salida o su código dirán por qué.
+        let _ = try hijo.write_all(std.bytes.of_str(orden.entrada))
+        hijo.close_stdin()
+    }
     programas_seguir(mut hijo, orden)?
 }
 
-/// El entorno del servidor sin las variables que llevan a la carpeta personal del usuario.
+/// El entorno que heredan los programas: el del servidor sin la clave de Gemini.
 pub fn programas_entorno() -> Vec<str> needs { std.sys.Env } {
     let entorno: Vec<str> = []
     for (nombre, valor) in std.sys.Env.vars() {
-        if nombre != "HOME" && !nombre.starts_with("XDG_") { entorno.push("$nombre=$valor") }
+        if nombre != CLAVE_VARIABLE { entorno.push("$nombre=$valor") }
     }
     entorno
 }

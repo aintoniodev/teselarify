@@ -1,0 +1,69 @@
+/// Los vídeos que ha visto Gemini, en el panel.
+namespace teselarify
+
+/// Qué vídeos se eligieron, por qué y cómo fue. Nada si no hay de qué hablar.
+fn panel_videos(id: i64, v: VideosDeInvestigacion) -> html.Html {
+    if v.elegidos.is_empty() && v.aviso.is_empty() { return html.Html.empty() }
+    let filas: Vec<html.Html> = []
+    for e in v.elegidos {
+        let resultado = if e.estado == "visto" { "visto por ${e.modelo}, ${e.notas} notas" } else { e.estado.clone() }
+        filas.push(html"""
+        <li>${e.fuente}. <a href="/investigaciones/$id/fuentes/${e.fuente}#notas"><strong>${e.titulo}</strong></a> $resultado<br><span class="estado">${e.motivo} ${e.detalle}</span></li>
+        """)
+    }
+    let hasta = match v.espera_hasta { .Some(h) => html"<p>Seguirá después de <time datetime=\"$h\">$h</time>.</p>", .None => html.Html.empty() }
+    html"""
+        <h2>Vídeos vistos</h2>
+        <p>${v.aviso}</p>
+        $hasta
+        <ul class="lista">$filas</ul>
+        """
+}
+
+/// Las notas en la página de su fuente, separadas de lo que se dice en el vídeo.
+fn panel_notas(f: Fuente, n: NotasDeVideo, cita: Option<Cita>) -> html.Html {
+    if n.notas.is_empty() { return html.Html.empty() }
+    let filas: Vec<html.Html> = []
+    for i in 0..n.notas.len() {
+        filas.push(html"""
+        <p dir="auto"><a href="${visual_enlace(f.enlace, n.notas[i].inicio_ms ?? 0)}" rel="noreferrer">${panel_minuto(n.notas[i].inicio_ms)}</a> ${panel_tramo(n.notas[i].texto, i, cita)}</p>
+        """)
+    }
+    html"""
+        <section id="notas" class="notas">
+        <h2>Lo que se ve</h2>
+        <p class="estado">Notas de ${n.modelo} al ver el vídeo. Son su interpretación, no palabras del autor: compruébalas en su minuto.</p>
+        $filas
+        </section>
+        <h2>Lo que se dice</h2>
+        """
+}
+
+fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>) -> html.Html {
+    if lista.is_empty() {
+        return html"""
+        <h2>Hallazgos visuales</h2>
+        <p class="vacio">No se vio ningún vídeo o no mostró nada que destacar.</p>
+        """
+    }
+    let partes: Vec<html.Html> = []
+    for h in lista {
+        let momentos: Vec<html.Html> = []
+        for m in h.momentos {
+            momentos.push(html"""
+        <a href="${m.enlace}" rel="noreferrer">Ver la fuente ${m.fuente} en el ${m.minuto}</a>
+        """)
+        }
+        partes.push(html"""
+        <h3>${h.hallazgo}</h3>
+        <p><span class="estado">Por qué importa:</span> ${h.por_que_importa}</p>
+        <p class="momentos">$momentos</p>
+        ${panel_citas(id, h.citas, fuentes)}
+        """)
+    }
+    html"""
+        <h2>Hallazgos visuales</h2>
+        <p class="estado">Citan las notas de Gemini, que son su interpretación de lo que aparece en pantalla.</p>
+        $partes
+        """
+}

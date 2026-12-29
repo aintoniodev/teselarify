@@ -36,6 +36,14 @@ _Avoid_: Dossier, reporte
 Lo que enseña una sola fuente, en lecciones, cifras, trampas y pasos que citan su texto.
 _Avoid_: Resumen, lesson guide
 
+**Nota de vídeo**:
+Lo que un modelo dice haber visto en un momento de un vídeo. Es una interpretación, no palabras del autor.
+_Avoid_: Transcripción, fotograma
+
+**Hallazgo visual**:
+Una afirmación del informe que se apoya en notas de vídeo y enlaza a su minuto.
+_Avoid_: Captura
+
 **Addon**:
 Una mejora opcional que se compara con la réplica base antes de adoptarse.
 _Avoid_: Plugin, modo

@@ -62,6 +62,17 @@ priv fn servir(configuracion: Configuracion) -> ()
                 })
             }
             defer std.tasks.Task.cancel(move recogida)
+            let videos = fork {
+                videos_atender(Videos {
+                    carpeta: std.path.join(configuracion.datos, "de-paso-videos"),
+                    clave: configuracion.clave_gemini.clone(),
+                    modelo: configuracion.modelo_gemini.clone(),
+                    espera_ms: configuracion.espera_ms,
+                    pausa_ms: configuracion.pausa_ms,
+                    espera_diaria_s: configuracion.espera_gemini_s,
+                })
+            }
+            defer std.tasks.Task.cancel(move videos)
             provide { Servidor.Entrada(puerto), http.WorkerLane.FromPool(hilos), http.Ticker.None, http.PipeLane.None } {
                 servidor.run_on_signals(senales)?
             }

@@ -107,11 +107,12 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64) -> Option
     let lista = Almacen.fuentes(id, numero, 1)?.fuentes
     if lista.is_empty() || lista[0].numero != numero { return .None }
     let citada: Option<Cita> = .None
+    let visual = false
     if cita > 0 && Almacen.informe(id)? is .Some(g) {
         let informe = g.informe.clone()
-        informe_recorrer(mut informe, { _, mut citas =>
+        informe_recorrer(mut informe, { parte, mut citas =>
             for c in citas {
-                if c.numero == cita && c.fuente == numero { citada = .Some(c.clone()) }
+                if c.numero == cita && c.fuente == numero { citada = .Some(c.clone()); visual = parte.seccion == SECCION_VISUAL }
             }
         })
     }
@@ -119,9 +120,10 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64) -> Option
     if servidor_cita_de_guia(id, numero, de_guia)? is .Some(c) {
         vuelta = "/investigaciones/$id/fuentes/$numero/guia#cita-${c.numero}"
         citada = .Some(c.clone())
+        visual = false
     }
     let guia = panel_guia_en_fuente(id, lista[0], Almacen.guia(id, numero)?.is_some(), Almacen.guia_pedida(id, numero)?)
-    .Some(panel_fuente(lista[0], Almacen.texto_de_fuente(id, numero)?, citada, vuelta, guia))
+    .Some(panel_fuente(lista[0], Almacen.texto_de_fuente(id, numero)?, Almacen.notas_de_video(id, numero)?, citada, visual, vuelta, guia))
 }
 
 /// El número que sigue a `clave` (`cita=` o `guia=`) en la dirección, o 0.

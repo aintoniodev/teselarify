@@ -1,0 +1,58 @@
+/// Los hallazgos visuales del informe: lo que se vio en pantalla, probado con las notas de Gemini.
+///
+/// Son la única sección que cita las notas; las demás citan lo que dice la fuente. El minuto no lo
+/// da el agente: sale de la nota citada, que ya se comprobó que cabe en el vídeo.
+namespace teselarify
+
+@derive(std.Json)
+pub struct HallazgoVisual {
+    pub hallazgo: str = ""
+    pub por_que_importa: str = ""
+    pub citas: Vec<Cita> = []
+    /// Uno por cita. Los pone Teselarify.
+    pub momentos: Vec<Momento> = []
+}
+
+/// Dónde comprobar en el vídeo lo que dice una cita.
+@derive(std.Json)
+pub struct Momento {
+    /// El número de la cita dentro del informe.
+    pub cita: i64 = 0
+    pub fuente: i64 = 0
+    /// Como 1:05.
+    pub minuto: str = ""
+    /// Abre YouTube en ese segundo.
+    pub enlace: str = ""
+}
+
+pub const SECCION_VISUAL: str = "visuales"
+
+/// El vídeo de YouTube en ese milisegundo.
+pub fn visual_enlace(video: str, ms: i64) -> str { "$video&t=${ms / 1000}s" }
+
+/// Se llama con las citas ya localizadas.
+pub fn visual_poner_momentos(id: i64, mut i: Informe) needs { Almacen } fails { FalloAlmacen } {
+    for n in 0..i.visuales.len() {
+        let momentos: Vec<Momento> = []
+        for c in i.visuales[n].citas {
+            let fuente = Almacen.fuentes(id, c.fuente, 1)?.fuentes
+            if fuente.is_empty() || fuente[0].numero != c.fuente { continue }
+            momentos.push(Momento { cita: c.numero, fuente: c.fuente, minuto: panel_minuto(.Some(c.inicio_ms ?? 0)), enlace: visual_enlace(fuente[0].enlace, c.inicio_ms ?? 0) })
+        }
+        i.visuales[n].momentos = momentos
+    }
+}
+
+/// Con vídeos vistos, la sección puede ir vacía, pero no olvidarse.
+pub fn visual_revisar_seccion(id: i64, entregado: std.json.Value) -> Vec<ErrorDeInforme> needs { Almacen } fails { FalloAlmacen } {
+    let errores: Vec<ErrorDeInforme> = []
+    if entregado.get_view(SECCION_VISUAL).is_some() { return errores }
+    let .Some(i) = Almacen.investigacion(id)? else { return errores }
+    for v in i.videos.elegidos {
+        if v.notas > 0 {
+            errores.push(ErrorDeInforme { seccion: SECCION_VISUAL, motivo: "Falta esta sección y hay vídeos vistos. Lee sus notas con leer_notas_de_video; si no aportan nada, envíala como una lista vacía." })
+            return errores
+        }
+    }
+    errores
+}
