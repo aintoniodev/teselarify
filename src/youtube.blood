@@ -82,7 +82,7 @@ pub fn youtube_buscar(e: Encargo) -> Busqueda needs { Programas } fails { FalloC
     }
     let aviso = std.text.join(avisos, " ")
     if listas.is_empty() && lista.is_empty() { fail .Fallo { motivo: aviso } }
-    for c in elegidas_por_turnos(listas) { lista.push(c.clone()) }
+    for c in elegidas_por_turnos(listas, e.peticion.orden) { lista.push(c.clone()) }
     Busqueda { candidatas: lista, aviso }
 }
 

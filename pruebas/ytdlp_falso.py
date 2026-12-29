@@ -23,6 +23,10 @@ def salir(mensaje, codigo=1):
     sys.exit(codigo)
 
 
+def leer_video(clave):
+    return json.loads((pathlib.Path(guion["videos"]) / f"{clave}.json").read_text())
+
+
 def comportarse(modo, bueno=""):
     """Los fallos que una prueba puede pedir en cualquier llamada."""
     if modo == "colgado":
@@ -44,7 +48,7 @@ if "--load-info-json" in argumentos:
     if "--skip-download" not in argumentos:
         salir("falso: iba a descargar el vídeo", 91)
     info = json.loads(pathlib.Path(argumentos[argumentos.index("--load-info-json") + 1]).read_text())
-    video = guion["videos"][info["id"]]
+    video = leer_video(info["id"])
     comportarse(video.get("subtitulos"))
     [idioma] = [a.removeprefix("--sub-langs=") for a in argumentos if a.startswith("--sub-langs=")]
     lista = "automatic_captions" if "--write-auto-subs" in argumentos else "subtitles"
@@ -77,7 +81,7 @@ if direccion.path == "/results" or direccion.path.endswith("/videos"):
     comportarse(guion.get("buscar"), entradas)
     print(entradas)
 elif direccion.path == "/watch":
-    video = guion["videos"][consulta["v"][0]]
+    video = leer_video(consulta["v"][0])
     espera = pathlib.Path(sys.argv[1]).with_name("retener-" + consulta["v"][0])
     while espera.exists():
         time.sleep(0.02)

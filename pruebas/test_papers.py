@@ -345,10 +345,8 @@ class ConOtrosCanales(ConPapers):
 
     def test_no_vuelve_a_un_canal_que_pidio_parar(self):
         self.videos(4)
-        guion = self.servidor.programas.carpeta / "youtube.json"
-        datos = json.loads(guion.read_text())
-        datos["videos"]["aaaaaaaaa01"]["leer"] = "error:ERROR: HTTP Error 429: Too Many Requests"
-        guion.write_text(json.dumps(datos))
+        [guion] = self.servidor.programas.carpeta.glob("videos-*/aaaaaaaaa01.json")
+        guion.write_text(json.dumps({**json.loads(guion.read_text()), "leer": "error:ERROR: HTTP Error 429: Too Many Requests"}))
         self.papers(modo_openalex="sin red", modo_arxiv="sin red")
         i, _ = self.recoger(max_fuentes=10, canales=["youtube", "papers"])
         self.assertEqual(self.repartidas(i), {"youtube": ("corto", 1), "papers": ("fallido", 0)})

@@ -39,6 +39,19 @@ Leído, en blogs de terceros y no en anuncios oficiales: Reddit cerró el `.json
 
 Conclusión: no hay forma probada de leer Reddit sin cuenta. Usar una copia hecha por terceros, si alguna vuelve a funcionar, sería una decisión aparte.
 
+## YouTube
+
+Probado el 2026-12-29 con yt-dlp 2026.08.19 y sin cuenta. **Activo.**
+
+| Qué | Resultado |
+|---|---|
+| Buscar por tema | Sí. Los términos excluidos van en la búsqueda, como `-"palabra"` |
+| Ordenar por vistas | Sí |
+| Ordenar por fecha | No: devuelve lo mismo que por relevancia. Se ordena aquí, con la fecha aproximada que da la búsqueda |
+| Listar una cuenta (`/@CUENTA/videos`) | Sí, de más nuevo a más antiguo, con vistas y sin fecha. Una que no existe da un 404 |
+
+Leído, en la [wiki de yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Extractors): sin cuenta se pueden leer unos 300 vídeos por hora y conviene dejar de 5 a 10 segundos entre dos descargas.
+
 ## TikTok
 
 Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo solo por cuentas y enlaces concretos.**
@@ -68,5 +81,5 @@ Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo.** Para busc
 
 - Una cuenta o una publicación que no existe da una página normal con `contextJSON` a `null`. Si `contextJSON` no está, Instagram está enseñando otra cosa y el canal para.
 - La fecha sale del código, que es un número en base 64: `(número >> 23) + 1314220021721` son milisegundos desde 1970. En dos publicaciones se desvió 0 y 36 segundos de la que da Instagram.
-- Chromium abre una página por investigación, con un perfil vacío que se borra después y sin ver la carpeta personal del usuario.
+- Chromium abre una página por búsqueda, una tras otra, con un perfil vacío que se borra después y sin ver la carpeta personal del usuario.
 - Con la antigüedad normal de 30 días quedan pocos de los 12 reels: los temas populares mezclan fechas.

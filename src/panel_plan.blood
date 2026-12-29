@@ -160,16 +160,16 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>) -> html.Html {
         <form class="plan" method="post" action="$ruta">
         <label>Tema <input name="tema" required value="${formulario_valor(campos, "tema")}"></label>
         <label>Objetivo <textarea name="objetivo" rows="2">${formulario_valor(campos, "objetivo")}</textarea></label>
-        <div class="varios">
         ${panel_opciones(campos, "profundidad", "Profundidad", OPCIONES_DE_PROFUNDIDAD)}
-        <label>Total de fuentes, de 10 a 1000 <input name="max_fuentes" inputmode="numeric" placeholder="Las de la profundidad o el reparto" value="${formulario_valor(campos, "max_fuentes")}"></label>
         ${panel_opciones(campos, "antiguedad", "Antigüedad máxima", OPCIONES_DE_ANTIGUEDAD)}
         ${panel_opciones(campos, "orden", "Leer antes", OPCIONES_DE_ORDEN)}
+        ${panel_opciones(campos, "cuota_agotada", "Si se acaba la cuota de Gemini", OPCIONES_DE_CUOTA)}
+        <div class="varios">
+        <label>Total de fuentes, de 10 a 1000 <input name="max_fuentes" inputmode="numeric" placeholder="Las de la profundidad o el reparto" value="${formulario_valor(campos, "max_fuentes")}"></label>
         <label>Idioma de las fuentes <input name="idioma_fuentes" placeholder="Cualquiera (o es, en…)" value="${formulario_valor(campos, "idioma_fuentes")}"></label>
         <label>Idioma del informe <input name="idioma" value="${formulario_valor(campos, "idioma")}"></label>
         <label>Me gusta y comentarios, como mínimo <input name="interaccion_minima" inputmode="numeric" value="${formulario_valor(campos, "interaccion_minima")}"></label>
         <label>Vídeos que ve Gemini, de 0 a 25 <input name="videos" inputmode="numeric" placeholder="Automático" value="${formulario_valor(campos, "videos")}"></label>
-        ${panel_opciones(campos, "cuota_agotada", "Si se acaba la cuota de Gemini", OPCIONES_DE_CUOTA)}
         </div>
         <label>Términos excluidos, uno por línea <textarea name="excluidos" rows="2">${formulario_valor(campos, "excluidos")}</textarea></label>
         <label>Vídeos y publicaciones propios: enlaces de YouTube, TikTok o Instagram, uno por línea <textarea name="enlaces" rows="2">${formulario_valor(campos, "enlaces")}</textarea></label>
@@ -262,7 +262,7 @@ priv fn panel_estimacion(e: Estimacion) -> html.Html {
     let cuotas: Vec<html.Html> = []
     for c in e.cuotas {
         let cabe = match c.cabe { .Some(true) => "Cabe.", .Some(false) => "No cabe.", .None => "No se sabe si cabe." }
-        cuotas.push(panel_cuota(c.cuota, "Hacen falta unas ${c.necesita}. $cabe"))
+        cuotas.push(panel_cuota(c.cuota, "Se necesitan ${c.necesita}. $cabe"))
     }
     html"""
         <h2>Estimación</h2>

@@ -183,7 +183,7 @@ pub fn estimacion_cuotas() -> Vec<Cuota> needs { Almacen } fails { FalloAlmacen 
         unidad: "páginas de resultados",
         restante: .None,
         limite: OPENALEX_PAGINAS_AL_DIA,
-        detalle: "No se conoce: hoy todavía no se le ha preguntado nada. La comparte toda tu red.",
+        detalle: "La dice en cada respuesta y hoy todavía no se le ha preguntado nada. La comparte toda tu red.",
     }
     if Almacen.cuota("openalex")? is .Some(vista) {
         openalex.restante = .Some(vista.restante)

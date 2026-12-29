@@ -38,7 +38,7 @@ pub fn canal_buscar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Program
     let avisos: Vec<str> = []
     if !b.aviso.is_empty() { avisos.push(b.aviso.clone()) }
     for aviso in filtros_avisos(e.peticion, canal) { avisos.push("Aviso: $aviso") }
-    Busqueda { candidatas: filtros_ordenar(b.candidatas, e.peticion.orden), aviso: std.text.join(avisos, " ") }
+    Busqueda { candidatas: b.candidatas.clone(), aviso: std.text.join(avisos, " ") }
 }
 
 priv fn canal_buscar_sin_ordenar(canal: str, e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {

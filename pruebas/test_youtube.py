@@ -158,7 +158,7 @@ class Recoger(PruebaConServidor):
                 doblado("aaaaaaaaaa4", None, ["ar-orig", "en-orig"], ["ar", "en-US"]),
             ]
         )
-        numero = self.servidor.investigar(max_fuentes=4)
+        numero = self.servidor.investigar(max_fuentes=10)
         self.servidor.esperar_estado(numero, "redactando")
         fuentes = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
         self.assertEqual([f["idioma_texto"] for f in fuentes], ["en", "", "iw", ""])

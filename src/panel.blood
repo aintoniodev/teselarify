@@ -235,7 +235,7 @@ mark { scroll-margin-top: 30vh; }
 .plan label { display: block; margin: .75rem 0; }
 .plan label.usar { font-weight: 700; margin: 0; }
 .plan input:not([type=checkbox], [type=radio]), .plan textarea { display: block; box-sizing: border-box; width: 100%; font: inherit; }
-.plan .varios { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; align-items: end; }
+.plan .varios { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; align-items: start; }
 .plan fieldset { margin: 1rem 0; border: 1px solid #8886; }
 fieldset.opciones label { display: inline-block; margin: 0 1.25rem 0 0; }
 .botones { display: flex; gap: .75rem; }

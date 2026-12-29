@@ -24,7 +24,9 @@ Este comando compila y arranca:
 
 La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. Para pararlo, pulsa Ctrl+C.
 
-Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini, y, para buscar por tema en Instagram, `chromium`.
+Para empezar, abre «Nueva investigación» o [conecta un agente](#conectar-un-agente-por-mcp).
+
+Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en Instagram, `chromium`.
 
 `./compilar` solo compila, y deja el programa en `build/teselarify`.
 
@@ -59,7 +61,10 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 
 | Herramienta | Qué hace |
 |---|---|
-| `iniciar_investigacion` | Empieza a recoger fuentes de un `tema`. Admite `objetivo`, `max_fuentes` (180), `antiguedad` (`24h`, `7d`, `30d`, `90d`, `365d` o `todo`; `30d`), `canales` (todos), `idioma` del informe (`es`), `cuentas`, `enlaces`, `videos` (automático) y `cuota_agotada` (`terminar`) |
+| `planificar_investigacion` | Guarda un [plan](#planificar) sin iniciarlo y da su estimación. Con `id`, corrige uno guardado |
+| `estimar_investigacion` | Vuelve a estimar un plan guardado |
+| `iniciar_investigacion` | Inicia un plan guardado, con `id`, o empieza directamente con un `tema`. Admite los mismos campos que el plan |
+| `consultar_cuota` | Cuota gratuita que queda hoy de Gemini y OpenAlex, si se conoce |
 | `consultar_investigacion` | Estado, avance de cada canal, qué vídeos se ven y por qué, y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
@@ -73,9 +78,73 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 | `listar_investigaciones` | Todas las guardadas |
 | `comprobar_programas` | Qué programas externos hay |
 
+## Planificar
+
+Un plan dice qué canales usar y por qué, cuántas fuentes sacar de cada uno y qué buscar. Lo propone el agente o lo escribes en el panel; Teselarify lo comprueba, lo guarda y lo estima, pero no llama a ningún modelo. Se puede corregir hasta que se inicia.
+
+```json
+{
+  "tema": "Baterías de sodio",
+  "por_canal": [
+    { "canal": "youtube", "motivo": "Hay pruebas y análisis", "fuentes": 120, "busquedas": ["batería de sodio", "sodium ion battery review"] },
+    { "canal": "papers", "motivo": "Datos de laboratorio", "fuentes": 60, "busquedas": ["sodium-ion battery", "hard carbon anode"] }
+  ],
+  "excluidos": ["cripto"]
+}
+```
+
+| Campo | Qué hace | Si no se indica |
+|---|---|---|
+| `profundidad` | `rapida`, `normal` o `profunda`: 60, 180 o 300 fuentes | `normal` |
+| `max_fuentes` | Total, de 10 a 1.000. Manda sobre la profundidad | La suma del reparto, si está completo, o la profundidad |
+| `canales` | Cuáles y en qué orden | Los de `por_canal` o, si tampoco, todos |
+| `por_canal` | `motivo`, `fuentes` y hasta 20 `busquedas` de cada canal | A partes iguales y buscando el tema |
+| `antiguedad` | `24h`, `7d`, `30d`, `90d`, `365d` o `todo` | `30d` |
+| `orden` | Qué se lee antes: `relevancia`, `interaccion` o `recientes` | `relevancia` |
+| `idioma_fuentes` | Solo fuentes en ese idioma | Cualquiera |
+| `cuentas`, `enlaces` | [Cuentas y publicaciones concretas](#cuentas-y-enlaces) | Ninguna |
+| `excluidos` | Palabras o frases que descartan una fuente si salen enteras en su título, autor, descripción o resumen | Ninguna |
+| `interaccion_minima` | «Me gusta» más comentarios | 0 |
+| `videos`, `cuota_agotada` | [Vídeos que ve Gemini](#ver-los-vídeos) | Automático y `terminar` |
+| `objetivo`, `idioma` | Para qué se investiga e idioma del informe | Vacío y `es` |
+
+Con una sola búsqueda no se llega a 180 fuentes. Las búsquedas y cuentas de un canal se reparten por turnos, cada una en el orden pedido, y lo repetido entra una vez.
+
+### Filtros
+
+Cada filtro se aplica al buscar, si el canal lo permite, y si no al leer. El canal cuenta lo que descarta y por qué, y avisa de lo que no puede cumplir. Un campo mal escrito se rechaza.
+
+| | YouTube | Papers | TikTok | Instagram |
+|---|---|---|---|---|
+| Más interacción | Vistas | Citas; arXiv no las da | Vistas | «Me gusta», solo en cuentas |
+| Más recientes | Entre lo encontrado: YouTube ignora ese orden | Sí | Sí | Sí |
+| Idioma | El hablado. Si no se sabe, se descarta | Sí; arXiv solo entra en inglés | Solo si hay subtítulos | No lo dice: no se aplica |
+| Términos excluidos | Sí | Sí | Sí | Sí |
+| Interacción mínima | Sí. Si no se conoce, se descarta | No se aplica | Sí | Sí |
+
+Los enlaces propios entran siempre, sin pasar por los filtros.
+
+### Estimación
+
+Dice cuánto se tarda en recoger y ver vídeos, sin contar el informe, y qué cuota hace falta. Avisa si no cabe, si las búsquedas no dan para tantas fuentes o si YouTube puede limitar las peticiones.
+
+El tiempo parte de estos valores, medidos a mano el 29-12-2026, y se corrige con lo que tarda de verdad cada canal en tus 30 últimas recogidas:
+
+| Canal | Por búsqueda o cuenta | Por fuente |
+|---|---|---|
+| YouTube | 5 s | 7 s |
+| Papers | 5 s | 0 s |
+| Instagram | 8 s | 4 s |
+| TikTok | 3 s | 5 s |
+
+Un minuto por vídeo que ve Gemini es una suposición sin medir.
+
+- **OpenAlex** dice su cuota en cada respuesta. Hasta que se le pregunta algo ese día, no se conoce.
+- **Gemini** no la dice. Se restan de las 8 horas gratuitas las que ha visto Teselarify: es lo máximo que puede quedar, no lo que queda seguro.
+
 ### Cuentas y enlaces
 
-`iniciar_investigacion` admite cuentas (hasta 50) y publicaciones concretas (hasta 200) de TikTok e Instagram:
+Se admiten cuentas (hasta 50) y publicaciones concretas (hasta 200) de YouTube, TikTok e Instagram:
 
 ```json
 {
@@ -89,7 +158,8 @@ Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus
 
 ## Cómo recoge
 
-- Las investigaciones se recogen de una en una. Con YouTube, cada vídeo tarda unos 7 segundos.
+- Las investigaciones se recogen de una en una; las demás esperan «en cola». Con YouTube, cada vídeo tarda unos 7 segundos.
+- Los vídeos también se leen de uno en uno. Sin cuenta, YouTube deja leer [unos 300 por hora](https://github.com/yt-dlp/yt-dlp/wiki/Extractors), así que leer varios a la vez solo adelantaría el bloqueo. Por eso 1.000 fuentes solo de YouTube no caben en una hora: repártelas.
 - Si se cierra Teselarify a mitad, al arrancar continúa sin repetir lo recogido.
 - Después ve los vídeos elegidos («viendo vídeos»), si hay clave de Gemini. Mientras, se puede recoger otra investigación.
 - Al terminar queda en «redactando», a la espera del informe, y con él pasa a «completa». Sin ninguna fuente, termina fallida y dice por qué.
@@ -100,7 +170,7 @@ Los enlaces se recogen primero y aunque sean antiguos. De cada cuenta entran sus
 - De los papers guarda el resumen, y la fuente lo dice: «resumen». No descarga el texto completo.
 - Un paper que está en OpenAlex y en arXiv aparece una vez, con el texto y el enlace de arXiv y el número de citas de OpenAlex.
 - Si OpenAlex o arXiv falla, sigue con el otro y lo dice en el motivo del canal.
-- De tu investigación, OpenAlex y arXiv solo reciben las palabras del tema y la fecha desde la que buscar. Casi todos sus papers están en inglés: con un tema corto y en inglés salen más.
+- De tu investigación, OpenAlex y arXiv solo reciben las búsquedas y los filtros. Casi todos sus papers están en inglés: con búsquedas cortas y en inglés salen más.
 - A arXiv le hace como mucho una petición cada tres segundos, como piden sus condiciones. OpenAlex funciona sin clave, con unas 100 búsquedas gratis al día que comparte toda tu red.
 - De YouTube solo lee datos y subtítulos: no descarga vídeos ni usa tu cuenta, tus cookies o tu configuración de yt-dlp. Prefiere los subtítulos escritos a los automáticos, en el idioma en que se habla, y nunca usa los traducidos por YouTube.
 - TikTok solo se puede leer por cuentas y enlaces: su búsqueda pide resolver un captcha. Sin ellos, queda desactivado.
@@ -125,7 +195,7 @@ El segundo comando se queda esperando: pega la clave y pulsa Intro. **La clave t
 - **Sin clave**, se salta este paso, lo dice y la investigación sigue.
 - **Límite por minuto**: espera y continúa.
 - **Cuota diaria agotada**: con `cuota_agotada: "terminar"`, la investigación acaba «incompleta» y admite informe con lo que haya, sin perder ese aviso. Con `"esperar"`, sigue cuando se renueve, aunque se reinicie Teselarify y sin parar otras investigaciones.
-- **Cuánta cuota queda** no se sabe: Google solo la enseña en [AI Studio](https://aistudio.google.com/rate-limit). Teselarify guarda lo que ha gastado y se para a las 8 horas de vídeo al día, el único límite gratuito que publica.
+- **Cuánta cuota queda** solo se sabe a medias: Google la enseña en [AI Studio](https://aistudio.google.com/rate-limit). Teselarify guarda lo que ha gastado y se para a las 8 horas de vídeo al día, el único límite gratuito que publica.
 
 Las notas son la interpretación de un modelo y puede equivocarse. Se guardan aparte de la transcripción y solo las cita la sección «visuales» del informe, con un enlace al segundo exacto del vídeo.
 
@@ -225,6 +295,9 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/servidor.blood` | Rutas HTTP |
 | `src/acceso.blood` | Qué peticiones se aceptan |
 | `src/peticion.blood` | Qué se puede pedir en una investigación |
+| `src/plan.blood` | El plan: completarlo, comprobarlo, repartirlo e iniciarlo |
+| `src/filtros.blood` | Qué fuentes se descartan, en qué orden se leen y qué no puede cumplir cada canal |
+| `src/estimacion.blood` | Tiempo, cuota y avisos de un plan |
 | `src/recogida.blood` | Recoge, continúa, cancela y decide cuándo parar |
 | `src/canales.blood` | Lista de canales y cómo añadir uno |
 | `src/youtube.blood` | El canal de YouTube |
@@ -245,17 +318,21 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/guia.blood` | Partes de una guía y cuándo se acepta |
 | `src/cifras.blood` | Comprueba que una cifra está en su cita |
 | `src/mcp.blood` | Herramientas para agentes |
+| `src/mcp_plan.blood` | Planificar, estimar e iniciar |
 | `src/mcp_informe.blood` | Entregar y leer el informe |
 | `src/informe_visual.blood` | Los hallazgos visuales y su minuto |
 | `src/mcp_videos.blood` | Leer las notas de un vídeo |
 | `src/mcp_guia.blood` | Pedir y entregar guías |
 | `src/panel.blood` | Páginas del panel |
+| `src/panel_plan.blood` | Formulario del plan y su estimación, y dónde se pedirá a un agente (#12) |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
 | `src/panel_videos.blood` | Vídeos vistos, sus notas y los hallazgos visuales |
 | `src/panel_origenes.blood` | Menciones y orígenes en el panel |
 | `src/panel_guia.blood` | La guía en el panel |
 | `src/servidor_guia.blood` | Rutas de la guía, y dónde se iniciará un agente (#12) |
 | `src/almacen.blood` | Datos guardados, en SQLite |
+| `src/servidor_plan.blood` | Rutas del formulario del plan |
+| `src/almacen_plan.blood` | Planes, tiempos medidos y cuota vista |
 | `src/almacen_videos.blood` | Vídeos elegidos, notas y uso de Gemini |
 | `src/almacen_guia.blood` | Guías guardadas y pedidas |
 | `src/programas.blood` | La única pieza que lanza programas externos |

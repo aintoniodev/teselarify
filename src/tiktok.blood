@@ -79,7 +79,7 @@ pub fn tiktok_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.tasks.
             .Err(otro) => fail otro.clone(),
         }
     }
-    for c in elegidas_por_turnos(listas) { lista.push(c.clone()) }
+    for c in elegidas_por_turnos(listas, e.peticion.orden) { lista.push(c.clone()) }
     lista
 }
 

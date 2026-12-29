@@ -84,9 +84,11 @@ class ProgramasFalsos:
         guion = self.carpeta / "youtube.json"
         nuevo = self.carpeta / ".youtube.json.nuevo"
         busqueda = [{"id": v["info"]["id"], "title": v["info"]["title"]} for v in videos]
-        nuevo.write_text(
-            json.dumps({"busqueda": busqueda, "videos": {v["info"]["id"]: v for v in videos}, **resto})
-        )
+        # Cada vídeo en su archivo: con mil, leerlos todos en cada llamada tardaría segundos.
+        aparte = pathlib.Path(tempfile.mkdtemp(prefix="videos-", dir=self.carpeta))
+        for v in videos:
+            (aparte / f"{v['info']['id']}.json").write_text(json.dumps(v))
+        nuevo.write_text(json.dumps({"busqueda": busqueda, "videos": str(aparte), **resto}))
         nuevo.replace(guion)
         falso = [sys.executable, "-I", str(RAIZ / "pruebas" / "ytdlp_falso.py"), str(guion), str(self.registro)]
         self.poner("yt-dlp", f'exec {shlex.join(falso)} "$@"\n')

@@ -103,6 +103,17 @@ class YouTube(ConFiltros):
                 self.assertEqual(claves, esperado)
                 self.assertEqual(self.busqueda()["sp"], filtro)
 
+    def test_una_cuenta_con_muchas_vistas_no_tapa_las_busquedas(self):
+        famosos = [f"famosa{n:05}" for n in range(12)]
+        entradas = [{"id": c, "view_count": 10**6 - n} for n, c in enumerate(famosos)]
+        self.servidor.programas.youtube(
+            [video(c) for c in (*famosos, UNO, DOS, TRES)],
+            busqueda=[{"id": UNO, "view_count": 5}, {"id": DOS, "view_count": 90}, {"id": TRES, "view_count": 7}],
+            cuentas={"famosa": entradas},
+        )
+        _, claves = self.recoger("youtube", orden="interaccion", cuentas=[{"canal": "youtube", "cuenta": "famosa"}])
+        self.assertEqual(claves[:6], [famosos[0], DOS, famosos[1], TRES, famosos[2], UNO])
+
     def test_recoge_cuentas_y_videos_propios(self):
         propio, antiguo, de_ana, de_blas, buscado = UNO, DOS, TRES, CUATRO, CINCO
         self.servidor.programas.youtube(

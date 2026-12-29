@@ -93,7 +93,7 @@ pub fn papers_buscar(e: Encargo) -> Busqueda needs { Almacen, Programas, std.sys
             interaccion: p.datos.citas,
         })
     }
-    Busqueda { candidatas, aviso }
+    Busqueda { candidatas: filtros_ordenar(candidatas, e.peticion.orden), aviso }
 }
 
 /// Lo que se pide en cada búsqueda. Con varias se repiten papers: se pide el doble de su parte.

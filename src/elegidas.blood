@@ -171,9 +171,11 @@ pub fn elegidas_comprobar(c: Candidata) fails { FalloCanal } {
 /// Lo que va antes que nada, en cualquier orden: lo pedido con su enlace y los avisos.
 pub fn elegidas_va_delante(c: Candidata) -> bool { elegidas_es(c) || c.datos.starts_with(NO_SE_PUDO) }
 
-/// Junta las listas por turnos, para que una cuenta o una búsqueda no tape a las demás. Si a una
+/// Ordena cada lista y las junta por turnos, para que una cuenta o una búsqueda no tape a las demás. Si a una
 /// le toca algo que ya dio otra, da lo siguiente que tenga.
-pub fn elegidas_por_turnos(listas: Vec<Vec<Candidata>>) -> Vec<Candidata> {
+pub fn elegidas_por_turnos(sin_ordenar: Vec<Vec<Candidata>>, orden: str) -> Vec<Candidata> {
+    let listas: Vec<Vec<Candidata>> = []
+    for lista in sin_ordenar { listas.push(filtros_ordenar(lista, orden)) }
     let juntas: Vec<Candidata> = []
     let vistas: std.Map<str, bool> = std.Map.new()
     let sitios: Vec<u64> = []

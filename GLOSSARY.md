@@ -8,6 +8,10 @@ Investigación de un tema a partir de fuentes recientes, con cada afirmación en
 Una ejecución completa sobre un tema, desde el plan hasta el informe.
 _Avoid_: Run, job, enjambre
 
+**Plan**:
+Lo que se va a investigar antes de iniciarlo: canales con su motivo, reparto, búsquedas y filtros.
+_Avoid_: Configuración, borrador
+
 **Canal**:
 Un lugar del que salen fuentes: X, YouTube, Reddit, TikTok, Instagram o papers.
 _Avoid_: Plataforma, proveedor

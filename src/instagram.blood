@@ -61,7 +61,7 @@ pub fn instagram_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.sys
             .Err(otro) => fail otro.clone(),
         }
     }
-    for c in elegidas_por_turnos(listas) { lista.push(c.clone()) }
+    for c in elegidas_por_turnos(listas, e.peticion.orden) { lista.push(c.clone()) }
     // Los avisos van delante para que se digan siempre, aunque lo demás baste.
     let primero: Vec<Candidata> = []
     let motivos: Vec<str> = []
@@ -82,7 +82,7 @@ pub fn instagram_buscar(e: Encargo) -> Vec<Candidata> needs { Programas, std.sys
     }
     if !elegidas && de_temas.is_empty() { fail .Fallo { motivo: std.text.join(motivos, " ") } }
     for c in lista { primero.push(c.clone()) }
-    for c in elegidas_por_turnos(de_temas) { primero.push(c.clone()) }
+    for c in elegidas_por_turnos(de_temas, e.peticion.orden) { primero.push(c.clone()) }
     primero
 }
 
