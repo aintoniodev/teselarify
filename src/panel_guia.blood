@@ -30,8 +30,8 @@ priv fn panel_guia_imposible(f: Fuente) -> html.Html {
         """
 }
 
-/// `idioma` es el de la guía y `anfitrion`, dónde escucha Teselarify.
-pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada>, pedida: bool, anfitrion: str) -> html.Html {
+/// `idioma` es el de la guía; `anfitrion`, dónde escucha Teselarify, y `s`, lo que hay que señalar.
+pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada>, pedida: bool, anfitrion: str, s: Option<Senalado>) -> html.Html {
     let fuente = "/investigaciones/$id/fuentes/${f.numero}"
     let partes: Vec<html.Html> = [html"""
         <p><a href="$fuente">Volver a la fuente</a></p>
@@ -48,7 +48,7 @@ pub fn panel_guia(id: i64, f: Fuente, idioma: str, guardada: Option<GuiaGuardada
         partes.push(panel_guia_pedir("$fuente/guia"))
     }
     if guardada is .Some(g) {
-        partes.push(panel_guia_contenido(fuente, f, idioma, g))
+        partes.push(panel_guia_contenido(fuente, f, idioma, g, s))
         if !pedida {
             partes.push(html"""
         <form method="post" action="$fuente/guia/rehacer"><button>Rehacer la guía</button> <span class="estado">Esta se conserva hasta que haya otra.</span></form>
@@ -74,7 +74,7 @@ priv fn panel_guia_espera(anfitrion: str, hay_otra: bool) -> html.Html {
         """
 }
 
-priv fn panel_guia_contenido(fuente: str, f: Fuente, idioma: str, guardada: GuiaGuardada) -> html.Html {
+priv fn panel_guia_contenido(fuente: str, f: Fuente, idioma: str, guardada: GuiaGuardada, s: Option<Senalado>) -> html.Html {
     let g = guardada.guia
     let lecciones: Vec<html.Html> = []
     if g.lecciones.len() < LECCIONES_MINIMAS {
@@ -84,43 +84,48 @@ priv fn panel_guia_contenido(fuente: str, f: Fuente, idioma: str, guardada: Guia
     }
     for n in 0..g.lecciones.len() {
         let l = g.lecciones[n]
+        let parte = "lecciones-${n + 1}"
         lecciones.push(html"""
-        <h3>${n + 1}. ${l.titulo}</h3>
-        <p>${l.explicacion}</p>
-        <p><span class="estado">Cómo aplicarlo:</span> ${l.aplicacion}</p>
+        <h3>${n + 1}. ${panel_senalado(s, parte, 0, l.titulo)}</h3>
+        <p>${panel_senalado(s, parte, 1, l.explicacion)}</p>
+        <p><span class="estado">Cómo aplicarlo:</span> ${panel_senalado(s, parte, 2, l.aplicacion)}</p>
         ${panel_guia_citas(fuente, f, l.citas)}
         """)
     }
     let cifras: Vec<html.Html> = []
-    for c in g.cifras {
+    for n in 0..g.cifras.len() {
+        let c = g.cifras[n]
+        let parte = "cifras-${n + 1}"
         let aviso = if c.aviso.is_empty() { html.Html.empty() } else { html"""
         <p class="fallo"><strong>Sin comprobar.</strong> ${c.aviso}</p>
         """ }
         cifras.push(html"""
-        <h3>${c.valor}</h3>
-        <p>${c.significado}</p>
+        <h3>${panel_senalado(s, parte, 0, c.valor)}</h3>
+        <p>${panel_senalado(s, parte, 1, c.significado)}</p>
         $aviso
         ${panel_guia_citas(fuente, f, c.citas)}
         """)
     }
     let trampas: Vec<html.Html> = []
-    for t in g.trampas {
+    for n in 0..g.trampas.len() {
+        let t = g.trampas[n]
+        let parte = "trampas-${n + 1}"
         trampas.push(html"""
-        <h3>${t.trampa}</h3>
-        <p><span class="estado">Cómo evitarla:</span> ${t.como_evitarla}</p>
+        <h3>${panel_senalado(s, parte, 0, t.trampa)}</h3>
+        <p><span class="estado">Cómo evitarla:</span> ${panel_senalado(s, parte, 1, t.como_evitarla)}</p>
         ${panel_guia_citas(fuente, f, t.citas)}
         """)
     }
     let pasos: Vec<html.Html> = []
-    for p in g.pasos {
+    for n in 0..g.pasos.len() {
         pasos.push(html"""
-        <li>$p</li>
+        <li>${panel_senalado(s, "pasos-${n + 1}", 0, g.pasos[n])}</li>
         """)
     }
     html"""
         <section class="informe" lang="$idioma">
         <h2>Idea central</h2>
-        <p>${g.idea_central.texto}</p>
+        <p>${panel_senalado(s, "idea_central", 0, g.idea_central.texto)}</p>
         ${panel_guia_citas(fuente, f, g.idea_central.citas)}
         <h2>Lecciones</h2>
         $lecciones

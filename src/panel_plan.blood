@@ -121,17 +121,22 @@ pub fn panel_plan_nuevo(cuotas: Vec<Cuota>) -> html.Html {
         if estimacion_sin_uso(p, canal).is_empty() { p.canales.push(canal.clone()) }
     }
     panel_pagina("Nueva investigación", html"""
-        ${panel_plan_formulario("/planes", formulario_de("", p))}
+        ${panel_plan_formulario("/planes", formulario_de("", p), false)}
         ${panel_cuotas(cuotas)}
         """)
 }
 
 pub fn panel_plan(g: PlanGuardado, e: Estimacion) -> html.Html {
+    let hecha = match e.ya_investigada {
+        .Some(id) => html"<p><a href=\"/investigaciones/$id\">Ver el informe que ya hay de este tema</a></p>",
+        .None => html.Html.empty(),
+    }
     panel_pagina(g.tema, html"""
         <p><strong>Plan guardado, sin iniciar.</strong> Un agente puede completarlo por MCP: es el plan número ${g.id}.</p>
+        $hecha
         ${panel_estimacion(e)}
         <h2>Plan</h2>
-        ${panel_plan_formulario("/planes/${g.id}", formulario_de(g.tema, g.peticion))}
+        ${panel_plan_formulario("/planes/${g.id}", formulario_de(g.tema, g.peticion), e.ya_investigada.is_some())}
         <form method="post" action="/investigaciones/${g.id}/cancelar"><button>Descartar el plan</button></form>
         """)
 }
@@ -140,13 +145,13 @@ pub fn panel_plan_con_error(id: Option<i64>, campos: Vec<(str, str)>, motivo: st
     let ruta = match id { .Some(n) => "/planes/$n", .None => "/planes" }
     panel_pagina("Corrige el plan", html"""
         <p class="fallo" role="alert">$motivo No se ha guardado nada.</p>
-        ${panel_plan_formulario(ruta, campos)}
+        ${panel_plan_formulario(ruta, campos, false)}
         """)
 }
 
 // --- Formulario ---
 
-priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>) -> html.Html {
+priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>, repetido: bool) -> html.Html {
     // Primero los elegidos, en su orden.
     let orden: Vec<str> = []
     for (nombre, _) in campos {
@@ -154,6 +159,11 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>) -> html.Html {
         if canal_existe(suyo) && !plan_esta(orden, suyo) { orden.push(suyo) }
     }
     for canal in CANALES { if !plan_esta(orden, canal) { orden.push(canal.clone()) } }
+    let iniciar = if repetido {
+        html"<button name=\"accion\" value=\"forzar\">Iniciar aunque ya haya informe</button>"
+    } else {
+        html"<button name=\"accion\" value=\"iniciar\">Iniciar</button>"
+    }
     let canales: Vec<html.Html> = []
     for canal in orden { canales.push(panel_plan_canal(campos, canal)) }
     html"""
@@ -175,7 +185,7 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>) -> html.Html {
         <label>Vídeos y publicaciones propios: enlaces de YouTube, TikTok o Instagram, uno por línea <textarea name="enlaces" rows="2">${formulario_valor(campos, "enlaces")}</textarea></label>
         <h3>Canales</h3>
         $canales
-        <p class="botones"><button name="accion" value="guardar">Guardar y estimar</button> <button name="accion" value="iniciar">Iniciar</button></p>
+        <p class="botones"><button name="accion" value="guardar">Guardar y estimar</button> $iniciar</p>
         </form>
         """
 }

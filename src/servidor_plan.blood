@@ -2,11 +2,11 @@
 namespace teselarify
 
 /// Un plan que aún no se ha iniciado se ve en su formulario.
-priv fn servidor_investigacion_o_plan(id: i64) -> http.Response needs { Almacen } {
+priv fn servidor_investigacion_o_plan(id: i64, senalado: Option<Senalado>) -> http.Response needs { Almacen } {
     if (try Almacen.plan(id)) is .Ok(.Some(g)) {
         if g.estado == "planificada" { return http.Response.empty(303).with_header("Location", "/planes/$id") }
     }
-    servidor_pagina(try servidor_investigacion(id))
+    servidor_pagina(try servidor_investigacion(id, senalado))
 }
 
 priv fn servidor_plan_nuevo() -> http.Response needs { Almacen } {
@@ -40,7 +40,10 @@ priv fn servidor_guardar_plan(id: Option<i64>, cuerpo: [u8]) -> http.Response ne
     }
     let destino = try {
         let (tema, p) = formulario_leer(campos)?
-        if formulario_valor(campos, "accion") == "iniciar" { "/investigaciones/${plan_empezar(id, tema, p)?}" } else { "/planes/${plan_poner(id, tema, p)?}" }
+        let accion = formulario_valor(campos, "accion")
+        // Si el tema ya está investigado, se guarda y su página lo avisa y deja iniciarlo igual.
+        let empieza = accion == "forzar" || (accion == "iniciar" && plan_ya_investigado(tema, p, RECIENTE_DIAS)?.is_none())
+        if empieza { "/investigaciones/${plan_empezar(id, tema, p)?}" } else { "/planes/${plan_poner(id, tema, p)?}" }
     } catch {
         PeticionNoValida { motivo } => return http.Response.html(422, panel_plan_con_error(id, campos, motivo)),
         FalloAlmacen { motivo } => return http.Response.html(500, panel_aviso("No se pudo guardar el plan", motivo)),

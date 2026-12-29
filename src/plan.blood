@@ -19,7 +19,7 @@ pub struct PlanDeCanal {
 const PROFUNDIDADES: [(str, i64); 3] = [("rapida", 60), ("normal", 180), ("profunda", 300)]
 const ORDENES: [str; 3] = ["relevancia", "interaccion", "recientes"]
 const BUSQUEDAS_MAXIMAS: u64 = 20
-const BUSQUEDA_MAXIMA: u64 = 200
+const PLAN_BUSQUEDA_MAXIMA: u64 = 200
 const MOTIVO_MAXIMO: u64 = 1000
 const EXCLUIDOS_MAXIMOS: u64 = 50
 const EXCLUIDO_MAXIMO: u64 = 100
@@ -145,7 +145,7 @@ pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
         if suyo.busquedas.len() > BUSQUEDAS_MAXIMAS { fail PeticionNoValida { motivo: "Caben $BUSQUEDAS_MAXIMAS búsquedas por canal como mucho, y $titulo tiene ${suyo.busquedas.len()}." } }
         if suyo.canal == "tiktok" && !suyo.busquedas.is_empty() { fail PeticionNoValida { motivo: "TikTok no se puede buscar por tema: quita sus búsquedas e indica cuentas o enlaces suyos." } }
         for busqueda in suyo.busquedas {
-            if busqueda.len() > BUSQUEDA_MAXIMA { fail PeticionNoValida { motivo: "La búsqueda «${texto_recortar(busqueda, 60)}» de $titulo es demasiado larga: caben $BUSQUEDA_MAXIMA bytes." } }
+            if busqueda.len() > PLAN_BUSQUEDA_MAXIMA { fail PeticionNoValida { motivo: "La búsqueda «${texto_recortar(busqueda, 60)}» de $titulo es demasiado larga: caben $PLAN_BUSQUEDA_MAXIMA bytes." } }
         }
         let fuentes = suyo.fuentes ?? 1
         if fuentes < 1 || fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "Las fuentes de $titulo tienen que estar entre 1 y $FUENTES_MAXIMAS. Para no usarlo, quítalo de los canales." } }
@@ -239,13 +239,14 @@ pub fn plan_poner(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almace
     suyo
 }
 
-/// Pone en cola un plan guardado, con lo que se corrija, o una petición nueva. Da su número.
-pub fn plan_iniciar(c: CambiosDePlan) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
-    let (tema, p) = plan_preparar(c)?
-    plan_empezar(c.id, tema, p)?
+/// El informe reciente del mismo tema, si lo hay. Quien pide cuentas o publicaciones concretas
+/// quiere esas, no un informe hecho sin ellas.
+pub fn plan_ya_investigado(tema: str, p: Peticion, dias: i64) -> Option<InvestigacionExistente> needs { Almacen } fails { FalloAlmacen } {
+    if !p.cuentas.is_empty() || !p.enlaces.is_empty() { return .None }
+    parecida_reciente(tema, dias)?
 }
 
-/// Lo mismo con una petición entera y ya comprobada.
+/// Pone en cola un plan guardado, con la petición entera y ya comprobada, o una nueva. Da su número.
 pub fn plan_empezar(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     let .Some(suyo) = id else { return Almacen.crear(tema, p)? }
     if !Almacen.iniciar_plan(suyo, tema, p)? { fail plan_ya_iniciado(suyo, "marcha") }

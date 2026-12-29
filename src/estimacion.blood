@@ -38,6 +38,8 @@ pub struct Estimacion {
     pub videos: EstimacionDeVideos
     pub cuotas: Vec<CuotaPrevista>
     pub avisos: Vec<str>
+    /// La investigación reciente del mismo tema, si la hay. Entonces, iniciar pide `forzar`.
+    pub ya_investigada: Option<i64>
 }
 
 @derive(std.Json)
@@ -80,6 +82,11 @@ pub struct CuotaPrevista {
 
 pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fails { FalloAlmacen } {
     let avisos: Vec<str> = []
+    let ya_investigada: Option<i64> = .None
+    if plan_ya_investigado(tema, p, RECIENTE_DIAS)? is .Some(hecha) {
+        ya_investigada = .Some(hecha.id)
+        avisos.push("La investigación ${hecha.id} trata el mismo tema y su informe es del ${hecha.informe_creado_en}. Para iniciar esta hay que confirmarlo.")
+    }
     let canales: Vec<EstimacionDeCanal> = []
     let total: i64 = 0
     let de_youtube: i64 = 0
@@ -128,7 +135,7 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
         }
         cuotas.push(CuotaPrevista { cuota: cuota.clone(), necesita, cabe })
     }
-    Estimacion { segundos: total + videos.segundos, canales, videos, cuotas, avisos }
+    Estimacion { segundos: total + videos.segundos, canales, videos, cuotas, avisos, ya_investigada }
 }
 
 /// Por qué se sabe ya que un canal no va a dar nada, o nada si se puede usar.

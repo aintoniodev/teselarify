@@ -1,0 +1,102 @@
+/// Las fuentes en el panel, con sus filtros. Todo son formularios y enlaces: no usa JavaScript.
+namespace teselarify
+
+pub fn servidor_explorar(id: i64, req: http.Request) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    let f = Filtro {
+        canal: servidor_consulta(req, "canal"),
+        texto: servidor_consulta(req, "texto"),
+        con_ruido: servidor_consulta(req, "ruido") == "si",
+        pagina: std.num.parse_i64(servidor_consulta(req, "pagina")) ?? 1,
+    }
+    .Some(panel_pagina("Fuentes de «${i.tema}»", html"""
+        <p><a href="/investigaciones/$id">Volver a la investigación</a></p>
+        ${panel_explorador(i, f, explorador_explorar(id, f)?)}
+        """))
+}
+
+/// Los filtros y una página de fuentes.
+pub fn panel_explorador(i: DetalleInvestigacion, f: Filtro, e: Exploracion) -> html.Html {
+    html"""
+        ${panel_filtros(i, f)}
+        ${panel_ocultas(i.id, f, e)}
+        ${panel_lista_de_fuentes(i.id, f, e)}
+        """
+}
+
+priv fn panel_filtros(i: DetalleInvestigacion, f: Filtro) -> html.Html {
+    let canales: Vec<html.Html> = [panel_opcion("", "Todos", f.canal)]
+    for c in i.canales { canales.push(panel_opcion(c.canal, canal_titulo(c.canal), f.canal)) }
+    let marcado = if f.con_ruido { html"""
+<input type="checkbox" name="ruido" value="si" checked>
+""" } else { html"""
+<input type="checkbox" name="ruido" value="si">
+""" }
+    html"""
+        <form action="/investigaciones/${i.id}/fuentes" class="filtros">
+        <label>Título, autor o conclusión <input type="search" name="texto" value="${f.texto}" maxlength="500"></label>
+        <label>Canal ${panel_desplegable("canal", canales)}</label>
+        <label>$marcado Enseñar lo que parece ruido</label>
+        <button>Filtrar</button>
+        </form>
+        <form action="/buscar" class="filtros" role="search">
+        <input type="hidden" name="investigacion" value="${i.id}"><input type="hidden" name="tipo" value="fuente">
+        <label>Buscar en su texto <input type="search" name="q" maxlength="500" required></label>
+        <button>Buscar</button>
+        </form>
+        """
+}
+
+priv fn panel_ocultas(id: i64, f: Filtro, e: Exploracion) -> html.Html {
+    if e.ocultas.is_empty() { return html.Html.empty() }
+    let total: u64 = 0
+    let motivos: Vec<str> = []
+    for o in e.ocultas {
+        total += o.cuantas
+        motivos.push("${o.cuantas} ${o.motivo}")
+    }
+    let cuantas = if total == 1 { "1 fuente oculta" } else { "$total fuentes ocultas" }
+    let todas = Filtro { canal: f.canal.clone(), texto: f.texto.clone(), con_ruido: true }
+    html"""
+        <p><strong>$cuantas</strong> porque parecen ruido: ${std.text.join(motivos, ", ")}. Las citadas en el informe no se ocultan nunca. <a href="${panel_ruta_de_filtro(id, todas)}">Enseñarlas</a></p>
+        """
+}
+
+/// La dirección de un filtro, sin su página.
+priv fn panel_ruta_de_filtro(id: i64, f: Filtro) -> str {
+    let ruta = "/investigaciones/$id/fuentes?"
+    std.url.push_query(mut ruta, "texto", f.texto)
+    ruta.push("&")
+    std.url.push_query(mut ruta, "canal", f.canal)
+    if f.con_ruido { ruta.push("&ruido=si") }
+    ruta
+}
+
+pub fn panel_lista_de_fuentes(id: i64, f: Filtro, e: Exploracion) -> html.Html {
+    if e.fuentes.is_empty() { return html"""
+        <p class="vacio">Ninguna fuente que enseñar con este filtro.</p>
+        """ }
+    let filas: Vec<html.Html> = []
+    for x in e.fuentes {
+        let partes: Vec<html.Html> = []
+        for c in x.citada_en {
+            let coma = if partes.is_empty() { "" } else { ", " }
+            partes.push(html"""
+$coma<a href="/investigaciones/$id#cita-${c.cita}">${c.parte}</a>
+""")
+        }
+        let citada = if partes.is_empty() { html.Html.empty() } else { html"""
+<br><span class="estado">Citada en:</span> $partes
+""" }
+        let ruido = if x.ruido.is_empty() { html.Html.empty() } else { html"""
+<br><span class="estado">Parece ruido: ${x.ruido}</span>
+""" }
+        filas.push(html"""
+        <li>${x.fuente.numero}. <a href="/investigaciones/$id/fuentes/${x.fuente.numero}"><strong>${x.fuente.titulo}</strong></a><br>${panel_ficha(x.fuente)}$citada$ruido</li>
+        """)
+    }
+    html"""
+        <ul class="lista">$filas</ul>
+        ${panel_paginas(panel_ruta_de_filtro(id, f), e.pagina, e.paginas)}
+        """
+}

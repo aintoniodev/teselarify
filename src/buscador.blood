@@ -1,0 +1,373 @@
+/// El buscador: un índice de palabras de todo lo guardado, y cómo se consulta.
+///
+/// Cada texto se guarda en trozos de `PROPIAS` palabras, y cada trozo lleva además las primeras
+/// del siguiente. Así se encuentra una frase aunque cruce dos trozos. Un resultado es un trozo
+/// donde están todas las palabras buscadas; se señala el tramo más corto que las contiene.
+namespace teselarify
+
+const PROPIAS: u64 = 60
+/// Palabras que caben en una búsqueda. No puede pasar de `PROPIAS`.
+const BUSCADAS: u64 = 24
+/// Resultados que se ordenan y se cuentan. Los demás casan peor.
+const RESULTADOS_MAXIMOS: u64 = 500
+const RESULTADOS_POR_PAGINA: u64 = 20
+/// Palabras que se enseñan antes y después de lo encontrado.
+const ALREDEDOR: u64 = 14
+const BUSQUEDA_MAXIMA: u64 = 1000
+
+/// El número de un trozo es el de su investigación, por esto, más su orden dentro de ella. Buscar
+/// en una sola investigación es quedarse con un intervalo.
+const TROZOS_POR_INVESTIGACION: i64 = 16_777_216
+
+pub const BUSCADOR_MIGRACION: str = r#"CREATE TABLE por_indexar (
+        tipo TEXT NOT NULL,
+        investigacion INTEGER NOT NULL,
+        numero INTEGER NOT NULL,
+        PRIMARY KEY (tipo, investigacion, numero)
+    );
+    CREATE TABLE indexados (
+        tipo TEXT NOT NULL,
+        investigacion INTEGER NOT NULL,
+        numero INTEGER NOT NULL,
+        palabras INTEGER NOT NULL,
+        huella INTEGER NOT NULL,
+        primero INTEGER NOT NULL,
+        ultimo INTEGER NOT NULL,
+        PRIMARY KEY (tipo, investigacion, numero)
+    );
+    CREATE TABLE trozos (
+        id INTEGER PRIMARY KEY,
+        tipo TEXT NOT NULL,
+        numero INTEGER NOT NULL,
+        parte TEXT NOT NULL,
+        palabra INTEGER NOT NULL,
+        texto TEXT NOT NULL
+    );
+    CREATE VIRTUAL TABLE indice USING fts5(texto, tipo, content='', contentless_delete=1);
+    INSERT INTO por_indexar SELECT 'fuente', investigacion, numero FROM fuentes;
+    INSERT INTO por_indexar SELECT 'informe', investigacion, 0 FROM informes;
+    INSERT INTO por_indexar SELECT 'guia', investigacion, fuente FROM guias;
+    INSERT INTO por_indexar SELECT 'notas', investigacion, fuente FROM videos WHERE cuantas > 0"#
+
+// --- Guardar ---
+
+/// Mete en el índice algo que se acaba de guardar, en lugar de lo que hubiera con ese número. Va en
+/// su misma transacción.
+pub fn buscador_indexar(mut t: bsqlite.Database, tipo: str, investigacion: i64, numero: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let anterior = t.query_params("SELECT primero, ultimo FROM indexados WHERE tipo = ? AND investigacion = ? AND numero = ?", [.text(tipo), .Int(investigacion), .Int(numero)])?
+    if !anterior.is_empty() {
+        let limites: Vec<bsqlite.OwnedVal> = [.Int(almacen_entero(anterior, 0, 0)), .Int(almacen_entero(anterior, 0, 1))]
+        let _ = t.exec_params("DELETE FROM indice WHERE rowid BETWEEN ? AND ?", limites)?
+        let _ = t.exec_params("DELETE FROM trozos WHERE id BETWEEN ? AND ?", limites)?
+        let _ = t.exec_params("DELETE FROM indexados WHERE tipo = ? AND investigacion = ? AND numero = ?", [.text(tipo), .Int(investigacion), .Int(numero)])?
+    }
+    let base = investigacion * TROZOS_POR_INVESTIGACION
+    let ultimo = t.query_params("SELECT id FROM trozos WHERE id >= ? AND id < ? ORDER BY id DESC LIMIT 1", [.Int(base), .Int(base + TROZOS_POR_INVESTIGACION)])?
+    let id = if ultimo.is_empty() { base } else { almacen_entero(ultimo, 0, 0) }
+    let primero = id + 1
+    let total: u64 = 0
+    let huella = std.hash.Fnv64.new()
+    for p in buscable_partes(mut t, tipo, investigacion, numero)? {
+        let palabras = palabras_de(buscador_unir(p.tramos).texto)
+        total += palabras.lista.len()
+        huella.update(std.bytes.of_str(palabras.plano))
+        let desde: u64 = 0
+        while desde < palabras.lista.len() {
+            let texto = palabras.trozo(desde, std.num.min(desde + PROPIAS + BUSCADAS - 1, palabras.lista.len()))
+            id += 1
+            let _ = t.exec_params("INSERT INTO trozos (id, tipo, numero, parte, palabra, texto) VALUES (?, ?, ?, ?, ?, ?)", [.Int(id), .text(tipo), .Int(numero), .text(p.parte), .Int(desde.to_i64()), .text(texto)])?
+            let _ = t.exec_params("INSERT INTO indice (rowid, texto, tipo) VALUES (?, ?, ?)", [.Int(id), .text(texto), .text(tipo)])?
+            desde += PROPIAS
+        }
+    }
+    let _ = t.exec_params(
+        "INSERT INTO indexados (tipo, investigacion, numero, palabras, huella, primero, ultimo) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        // Sin el último bit cabe en un entero con signo.
+        [.text(tipo), .Int(investigacion), .Int(numero), .Int(total.to_i64()), .Int((huella.finish() >> 1u64).to_i64()), .Int(primero), .Int(id)],
+    )?
+    let _ = t.exec_params("DELETE FROM por_indexar WHERE tipo = ? AND investigacion = ? AND numero = ?", [.text(tipo), .Int(investigacion), .Int(numero)])?
+}
+
+/// Indexa uno de los que se guardaron antes de que hubiera buscador. Da `false` si no queda ninguno.
+pub fn buscador_indexar_pendiente(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query("SELECT tipo, investigacion, numero FROM por_indexar LIMIT 1")?
+    if filas.is_empty() { return false }
+    db.transaction_immediate { mut t =>
+        buscador_indexar(mut t, almacen_texto(filas, 0, 0), almacen_entero(filas, 0, 1), almacen_entero(filas, 0, 2))?
+    }?
+    true
+}
+
+priv struct TextoUnido {
+    texto: str
+    /// Byte donde empieza cada tramo.
+    inicios: Vec<u64>
+}
+
+/// Une los tramos con un espacio: una frase puede empezar en uno y acabar en otro.
+priv fn buscador_unir(tramos: Vec<Tramo>) -> TextoUnido {
+    let texto = std.text.Builder.new()
+    let inicios: Vec<u64> = []
+    for t in tramos {
+        if !inicios.is_empty() { texto.push_str(" ") }
+        inicios.push(texto.len())
+        texto.push_str(t.texto)
+    }
+    TextoUnido { texto: std.text.Builder.finish(move texto), inicios }
+}
+
+// --- Consultar ---
+
+pub struct BusquedaNoValida { pub motivo: str }
+
+pub struct Buscado {
+    pub texto: str
+    /// Con 0, en todas.
+    pub investigacion: i64 = 0
+    /// Uno de `BUSCABLES`. Vacío, en todos.
+    pub tipo: str = ""
+    /// Desde 1.
+    pub pagina: i64 = 1
+}
+
+/// Una búsqueda ya comprobada.
+pub struct Consulta {
+    /// Lo que va separado por espacios. Cada elemento puede dar varias palabras seguidas: «1,5».
+    grupos: Vec<str>
+    investigacion: i64
+    tipo: str
+    pagina: u64
+}
+
+@derive(std.Json)
+pub struct Hallazgo {
+    pub investigacion: i64
+    pub tema: str
+    /// Uno de `BUSCABLES`.
+    pub tipo: str
+    /// El de la fuente, también en su guía. 0 en un informe.
+    pub numero: i64
+    pub titulo: str
+    pub antes: str
+    /// Lo encontrado, tal como está escrito.
+    pub fragmento: str
+    pub despues: str
+    pub inicio_ms: Option<i64>
+    /// En una fuente, el `desde` con el que leer_fuente empieza justo ahí.
+    pub tramo: u64
+    /// Página que lo señala.
+    pub enlace: str
+}
+
+@derive(std.Json)
+pub struct ResultadosDeBusqueda {
+    pub aviso: str = AVISO_DE_TERCEROS
+    pub resultados: Vec<Hallazgo>
+    /// Los que hay entre todas las páginas.
+    pub total: u64
+    /// Había más de los que se cuentan.
+    pub hay_mas: bool
+    pub pagina: u64
+    pub paginas: u64
+    /// Textos guardados que todavía no están en el índice.
+    pub sin_indexar: i64
+}
+
+pub fn buscador_preparar(b: Buscado) -> Consulta fails { BusquedaNoValida } {
+    if b.texto.len() > BUSQUEDA_MAXIMA { fail BusquedaNoValida { motivo: "La búsqueda es demasiado larga: caben $BUSCADAS palabras." } }
+    let conocido = b.tipo.is_empty()
+    for (tipo, _) in BUSCABLES { conocido = conocido || tipo == b.tipo }
+    if !conocido { fail BusquedaNoValida { motivo: "No existe el tipo «${b.tipo}»." } }
+    let grupos: Vec<str> = []
+    let total: u64 = 0
+    for trozo in std.text.split_whitespace(b.texto) {
+        let p = palabras_de(trozo)
+        if p.lista.is_empty() || grupos.contains(p.plano) { continue }
+        total += p.lista.len()
+        grupos.push(p.plano.clone())
+    }
+    if grupos.is_empty() { fail BusquedaNoValida { motivo: "Escribe al menos una palabra. Los signos no se buscan." } }
+    if total > BUSCADAS { fail BusquedaNoValida { motivo: "La búsqueda es demasiado larga: caben $BUSCADAS palabras." } }
+    Consulta { grupos, investigacion: b.investigacion, tipo: b.tipo.clone(), pagina: std.num.max(b.pagina, 1).to_u64() }
+}
+
+/// Un trozo que casa, y las palabras del trozo que hay que señalar.
+priv struct Acierto {
+    tipo: str
+    investigacion: i64
+    numero: i64
+    parte: str
+    /// Primera palabra y la que sigue a la última, contadas en toda la parte.
+    desde: u64
+    hasta: u64
+}
+
+pub fn buscador_buscar(mut db: bsqlite.Database, c: Consulta) -> ResultadosDeBusqueda needs { std.sys.Fs } fails { bsqlite.Error } {
+    let frase: Vec<str> = [std.text.join(c.grupos, " ")]
+    let aciertos: Vec<Acierto> = []
+    let vistos: std.Map<i64, bool> = std.Map.new()
+    let hay_mas = false
+    // Primero, donde están seguidas y en orden. Después, donde solo están cerca.
+    for grupos in [frase, c.grupos.clone()] {
+        let filas = buscador_consultar(mut db, c, grupos)?
+        hay_mas = hay_mas || filas.len() > 2 * RESULTADOS_MAXIMOS
+        for i in 0..filas.len() {
+            if aciertos.len() >= RESULTADOS_MAXIMOS { hay_mas = true; break }
+            let id = almacen_entero(filas, i, 0)
+            if vistos.contains(id) { continue }
+            vistos.insert(id, true)
+            let trozo = db.query_params("SELECT tipo, numero, parte, palabra, texto FROM trozos WHERE id = ?", [.Int(id)])?
+            // Si lo único que casa está en las palabras prestadas, ya sale en el trozo siguiente.
+            let .Some((desde, hasta)) = buscador_situar(almacen_texto(trozo, 0, 4), grupos) else { continue }
+            let primera = almacen_entero(trozo, 0, 3).to_u64()
+            aciertos.push(Acierto {
+                tipo: almacen_texto(trozo, 0, 0),
+                investigacion: id / TROZOS_POR_INVESTIGACION,
+                numero: almacen_entero(trozo, 0, 1),
+                parte: almacen_texto(trozo, 0, 2),
+                desde: primera + desde,
+                hasta: primera + hasta,
+            })
+        }
+        if c.grupos.len() == 1 { break }
+    }
+    let total = aciertos.len()
+    let paginas = std.num.max((total + RESULTADOS_POR_PAGINA - 1) / RESULTADOS_POR_PAGINA, 1)
+    let pagina = std.num.min(c.pagina, paginas)
+    let resultados: Vec<Hallazgo> = []
+    let n = (pagina - 1) * RESULTADOS_POR_PAGINA
+    while n < std.num.min(pagina * RESULTADOS_POR_PAGINA, total) {
+        if buscador_ensenar(mut db, aciertos[n])? is .Some(h) { resultados.push(h.clone()) }
+        n += 1
+    }
+    let pendientes = db.query("SELECT COUNT(*) FROM por_indexar")?
+    ResultadosDeBusqueda { resultados, total, hay_mas, pagina, paginas, sin_indexar: almacen_entero(pendientes, 0, 0) }
+}
+
+/// Los números de los trozos que contienen todos los grupos, del que mejor casa al que peor. Da
+/// hasta el doble de `RESULTADOS_MAXIMOS` y uno más: de lo que cae entre dos trozos salen los dos.
+priv fn buscador_consultar(mut db: bsqlite.Database, c: Consulta, grupos: Vec<str>) -> bsqlite.RowSet needs { std.sys.Fs } fails { bsqlite.Error } {
+    // Los grupos solo tienen letras, cifras y espacios: entre comillas, son texto y nada más.
+    let texto = std.text.Builder.new()
+    for g in grupos { texto.push_str("\"$g\" ") }
+    let desde: i64 = 0
+    let hasta = std.i64.MAX
+    if c.investigacion != 0 {
+        desde = c.investigacion * TROZOS_POR_INVESTIGACION
+        hasta = desde + TROZOS_POR_INVESTIGACION - 1
+    }
+    let y_tipo = if c.tipo.is_empty() { "" } else { " AND tipo MATCH ?" }
+    let valores: Vec<bsqlite.OwnedVal> = [.text(std.text.Builder.finish(move texto)), .Int(desde), .Int(hasta)]
+    if !c.tipo.is_empty() { valores.push(.text(c.tipo)) }
+    valores.push(.Int(2 * RESULTADOS_MAXIMOS.to_i64() + 1))
+    db.query_params("SELECT rowid, bm25(indice, 1.0, 0.0) AS nota FROM indice WHERE texto MATCH ? AND rowid BETWEEN ? AND ?$y_tipo ORDER BY nota, rowid LIMIT ?", valores)?
+}
+
+/// El intervalo más corto de un trozo que tiene todos los grupos y empieza en sus palabras propias.
+priv fn buscador_situar(trozo: str, grupos: Vec<str>) -> Option<(u64, u64)> {
+    let palabras = std.text.split(trozo, " ")
+    let buscados: Vec<Vec<str>> = []
+    for g in grupos { buscados.push(std.text.split(g, " ")) }
+    // Dónde se vio por última vez cada grupo, yendo del final al principio.
+    let visto: Vec<Option<(u64, u64)>> = Vec.filled(buscados.len(), .None)
+    let mejor: Option<(u64, u64)> = .None
+    let i = palabras.len()
+    while i > 0 {
+        i -= 1
+        let nuevo = false
+        for g in 0..buscados.len() {
+            if buscador_empieza(palabras, i, buscados[g]) {
+                visto[g] = .Some((i, i + buscados[g].len()))
+                nuevo = true
+            }
+        }
+        if !nuevo || i >= PROPIAS { continue }
+        let hasta: u64 = 0
+        let completo = true
+        for v in visto {
+            match v {
+                .Some((_, fin)) => hasta = std.num.max(hasta, fin),
+                .None => completo = false,
+            }
+        }
+        if !completo { continue }
+        let mejora = match mejor { .Some((a, b)) => hasta - i <= b - a, .None => true }
+        if mejora { mejor = .Some((i, hasta)) }
+    }
+    mejor
+}
+
+priv fn buscador_empieza(palabras: Vec<str>, donde: u64, grupo: Vec<str>) -> bool {
+    if donde + grupo.len() > palabras.len() { return false }
+    for k in 0..grupo.len() {
+        if palabras[donde + k] != grupo[k] { return false }
+    }
+    true
+}
+
+/// Pasa de palabras al texto original. Nada si el contenido ya no está.
+priv fn buscador_ensenar(mut db: bsqlite.Database, a: Acierto) -> Option<Hallazgo> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT tema FROM investigaciones WHERE id = ?", [.Int(a.investigacion)])?
+    for p in buscable_partes(mut db, a.tipo, a.investigacion, a.numero)? {
+        if p.parte != a.parte { continue }
+        let unido = buscador_unir(p.tramos)
+        let palabras = palabras_de(unido.texto).lista
+        if a.hasta > palabras.len() { return .None }
+        let desde = palabras[a.desde].desde
+        let hasta = palabras[a.hasta - 1].hasta
+        let principio = if a.desde > ALREDEDOR { palabras[a.desde - ALREDEDOR].desde } else { 0 }
+        let final = if a.hasta + ALREDEDOR < palabras.len() { palabras[a.hasta + ALREDEDOR].desde } else { unido.texto.len() }
+        let (primero, en_primero) = unido.situar(desde)
+        let (ultimo, en_ultimo) = unido.situar(hasta - 1)
+        let trozo = "$primero.$en_primero-$ultimo.${en_ultimo + 1}"
+        return .Some(Hallazgo {
+            investigacion: a.investigacion,
+            tema: almacen_texto(filas, 0, 0),
+            tipo: a.tipo.clone(),
+            numero: a.numero,
+            titulo: p.titulo.clone(),
+            antes: unido.texto[principio..desde].clone(),
+            fragmento: unido.texto[desde..hasta].clone(),
+            despues: unido.texto[hasta..final].clone(),
+            inicio_ms: p.tramos[primero].inicio_ms,
+            tramo: primero,
+            enlace: buscable_ruta(a.tipo, a.investigacion, a.numero, p.parte, trozo),
+        })
+    }
+    .None
+}
+
+/// El tramo que contiene ese byte, y en qué byte del tramo cae.
+priv fn TextoUnido.situar(t: TextoUnido, byte: u64) -> (u64, u64) {
+    let i = t.inicios.len() - 1
+    while i > 0 && t.inicios[i] > byte { i -= 1 }
+    (i, byte - t.inicios[i])
+}
+
+/// Lee `1.14-3.19`: tramo y byte donde empieza y donde acaba lo que hay que señalar.
+pub fn buscador_leer_trozo(texto: str) -> Option<Cita> {
+    let numeros: Vec<u64> = []
+    for extremo in std.text.split(texto, "-") {
+        for n in std.text.split(extremo, ".") {
+            let v: Option<u64> = try std.num.parse_u64(n)
+            let .Some(valor) = v else { return .None }
+            numeros.push(valor)
+        }
+    }
+    if numeros.len() != 4 { return .None }
+    .Some(Cita { tramo_inicio: numeros[0], desde: numeros[1], tramo_fin: numeros[2], hasta: numeros[3] })
+}
+
+/// Indexa, sin prisa y sin parar a nadie, lo que se guardó antes de que hubiera buscador.
+pub fn buscador_ponerse_al_dia() needs { Almacen, std.sys.Stdio, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        match try Almacen.indexar_pendiente() {
+            .Ok(true) => (),
+            .Ok(false) => return,
+            .Err(fallo) => {
+                std.sys.Stdio.eprintln("teselarify: no se pudo indexar lo guardado: ${fallo.motivo}")
+                return
+            }
+        }
+    }
+}

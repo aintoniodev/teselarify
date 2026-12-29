@@ -12,10 +12,10 @@ priv fn servidor_fuente_suelta(id: i64, numero: i64) -> Option<Fuente> needs { A
 }
 
 /// `anfitrion` ya se ha comprobado al aceptar la petición.
-priv fn servidor_guia(id: i64, numero: i64, anfitrion: str) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+priv fn servidor_guia(id: i64, numero: i64, anfitrion: str, s: Option<Senalado>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
     let .Some(f) = servidor_fuente_suelta(id, numero)? else { return .None }
-    .Some(panel_guia(id, f, i.idioma, Almacen.guia(id, numero)?, Almacen.guia_pedida(id, numero)?, anfitrion))
+    .Some(panel_guia(id, f, i.idioma, Almacen.guia(id, numero)?, Almacen.guia_pedida(id, numero)?, anfitrion, s))
 }
 
 /// Deja la guía pedida y vuelve a su página, que explica qué hacer.

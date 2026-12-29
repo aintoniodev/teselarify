@@ -50,6 +50,8 @@ class Mcp(PruebaConServidor):
                         "leer_notas_de_video",
                         "entregar_informe",
                         "leer_informe",
+                        "buscar",
+                        "explorar_fuentes",
                         "listar_investigaciones",
                         "consultar_cuota",
                         "comprobar_programas",

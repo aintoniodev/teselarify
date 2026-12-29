@@ -43,7 +43,7 @@ class Mil(PruebaConServidor):
         self.assertEqual(sum(c["fuentes"] for c in plan["estimacion"]["canales"]), 1000)
         numero = self.servidor.usar("iniciar_investigacion", id=plan["id"])["id"]
         i = self.servidor.esperar_estado(numero, "redactando", "fallida", segundos=400)
-        self.assertEqual({c["canal"]: c["recogidas"] for c in i["canales"]}, {"papers": PAPERS, "youtube": VIDEOS})
+        self.assertEqual({c["canal"]: c["recogidas"] for c in i["canales"]}, {"papers": PAPERS, "youtube": VIDEOS}, i)
         self.assertEqual(i["fuentes"], 1000)
 
         enlaces, desde = [], 1

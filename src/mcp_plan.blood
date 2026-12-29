@@ -12,7 +12,7 @@ Cómo hacer un buen plan:
 - X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: no cuentes con ellos.
 - Un vídeo de YouTube tarda unos 7 segundos en leerse, y sin cuenta YouTube deja leer unos 300 por hora."#
 
-const MCP_INICIAR_DESCRIPCION: str = "Inicia una investigación y devuelve su número sin esperar a que termine. Con «id», inicia un plan guardado con planificar_investigacion, tal cual o con lo que corrijas aquí. Sin él, empieza directamente con el tema y lo que indiques. Recoge vídeos recientes de YouTube con sus métricas y su transcripción, papers de OpenAlex y arXiv con su resumen (canal «papers»), reels de Instagram sobre el tema, y publicaciones de las cuentas y los enlaces de YouTube, TikTok e Instagram que se indiquen. Casi todos los papers están en inglés: para ellos conviene una búsqueda corta y en inglés. TikTok no se puede buscar por tema: sin cuentas ni enlaces suyos queda desactivado. X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: su parte de fuentes pasa a los demás canales."
+const MCP_INICIAR_DESCRIPCION: str = "Inicia una investigación y devuelve su número sin esperar a que termine. Si ya hay un informe reciente del mismo tema, tampoco inicia un plan guardado: devuelve esa investigación con «iniciada» a false y la fecha del informe. Ofrécesela al usuario y, si quiere otra nueva, repite con «forzar». Con «id», inicia un plan guardado con planificar_investigacion, tal cual o con lo que corrijas aquí. Sin él, empieza directamente con el tema y lo que indiques. Recoge vídeos recientes de YouTube con sus métricas y su transcripción, papers de OpenAlex y arXiv con su resumen (canal «papers»), reels de Instagram sobre el tema, y publicaciones de las cuentas y los enlaces de YouTube, TikTok e Instagram que se indiquen. Casi todos los papers están en inglés: para ellos conviene una búsqueda corta y en inglés. TikTok no se puede buscar por tema: sin cuentas ni enlaces suyos queda desactivado. X (canal «x») y Reddit (canal «reddit») están desactivados porque piden cuenta: su parte de fuentes pasa a los demás canales."
 
 const MCP_PLAN: str = r#"{"type":"object","properties":{
 "id":{"type":"integer","description":"Número de un plan guardado y sin iniciar. Sin él, se crea una investigación y hace falta «tema»."},
@@ -34,6 +34,14 @@ const MCP_PLAN: str = r#"{"type":"object","properties":{
 "idioma":{"type":"string","default":"es","description":"Idioma del informe, como código: es, en, pt-BR. Las citas quedan siempre en el idioma de su fuente."}
 },"additionalProperties":false}"#
 
+/// Solo al iniciar. No forman parte del plan.
+const MCP_REPETIR: str = r#"
+"reciente_dias":{"type":"integer","minimum":0,"maximum":3650,"default":7,"description":"Días que vale un informe anterior del mismo tema."},
+"forzar":{"type":"boolean","default":false,"description":"Investigar de nuevo aunque haya un informe reciente del mismo tema."},"#
+
+@derive(std.Json)
+priv struct ArgumentosRepetir { reciente_dias: i64 = RECIENTE_DIAS, forzar: bool = false }
+
 const MCP_PLAN_CLAVES: [str; 17] = ["id", "tema", "objetivo", "profundidad", "max_fuentes", "canales", "por_canal", "antiguedad", "orden", "idioma_fuentes", "cuentas", "enlaces", "excluidos", "interaccion_minima", "videos", "cuota_agotada", "idioma"]
 const MCP_PLAN_CLAVES_DE_CANAL: [str; 4] = ["canal", "motivo", "fuentes", "busquedas"]
 
@@ -43,7 +51,7 @@ fn mcp_herramienta_planificar() -> mcp.Tool fails { mcp.Error } {
 }
 
 fn mcp_herramienta_iniciar() -> mcp.Tool fails { mcp.Error } {
-    mcp.Tool.new("iniciar_investigacion", MCP_INICIAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_PLAN)?)
+    mcp.Tool.new("iniciar_investigacion", MCP_INICIAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_PLAN.replace("\"properties\":{\n\"id\"", "\"properties\":{$MCP_REPETIR\n\"id\""))?)
         .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(true) })
 }
 
@@ -60,9 +68,11 @@ priv struct PlanLeido {
 struct CuotasDisponibles { cuotas: Vec<Cuota> }
 
 /// Un filtro mal escrito no puede quedarse sin aplicar en silencio.
-priv fn mcp_cambios(llamada: mcp.Tool.Call) -> CambiosDePlan fails { ErrorDeUso, std.json.Bad } {
+priv fn mcp_cambios(llamada: mcp.Tool.Call, ademas: Vec<str>) -> CambiosDePlan fails { ErrorDeUso, std.json.Bad } {
     let todo = llamada.decode<std.json.Value>()?
-    mcp_claves(todo, MCP_PLAN_CLAVES.to_vec(), "")?
+    let conocidas = MCP_PLAN_CLAVES.to_vec()
+    for clave in ademas { conocidas.push(clave.clone()) }
+    mcp_claves(todo, conocidas, "")?
     if (try todo.get("por_canal")) is .Ok(lista) {
         if lista is .List { items } {
             for i in 0..items.len() { mcp_claves(items.get(i), MCP_PLAN_CLAVES_DE_CANAL.to_vec(), " en por_canal")? }
@@ -81,16 +91,24 @@ priv fn mcp_claves(valor: std.json.Value, conocidas: Vec<str>, donde: str) fails
     }
 }
 
-fn mcp_iniciar(llamada: mcp.Tool.Call) -> DetalleInvestigacion needs { Almacen } fails { ErrorDeUso, FalloAlmacen, std.json.Bad } {
-    let id = try { plan_iniciar(mcp_cambios(llamada)?)? } catch {
+fn mcp_iniciar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error, ErrorDeUso, FalloAlmacen, std.json.Bad } {
+    let cambios = mcp_cambios(llamada, ["reciente_dias", "forzar"])?
+    let r = llamada.decode<ArgumentosRepetir>()?
+    if r.reciente_dias < 0 || r.reciente_dias > RECIENTE_DIAS_MAXIMO { fail ErrorDeUso { motivo: "reciente_dias tiene que estar entre 0 y $RECIENTE_DIAS_MAXIMO." } }
+    try {
+        let (tema, p) = plan_preparar(cambios)?
+        if !r.forzar {
+            if plan_ya_investigado(tema, p, r.reciente_dias)? is .Some(existente) { return mcp.Tool.Result.structured(existente)? }
+        }
+        mcp.Tool.Result.structured(mcp_consultar(plan_empezar(cambios.id, tema, p)?)?)?
+    } catch {
         PeticionNoValida { motivo } => fail ErrorDeUso { motivo }
         _ => ?
     }
-    mcp_consultar(id)?
 }
 
 fn mcp_planificar(llamada: mcp.Tool.Call) -> PlanLeido needs { Almacen } fails { ErrorDeUso, FalloAlmacen, std.json.Bad } {
-    let id = try { plan_guardar(mcp_cambios(llamada)?)? } catch {
+    let id = try { plan_guardar(mcp_cambios(llamada, [])?)? } catch {
         PeticionNoValida { motivo } => fail ErrorDeUso { motivo }
         _ => ?
     }
