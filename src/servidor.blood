@@ -72,6 +72,10 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
 /// Contesta cada petición en un hilo de trabajo.
 pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Programas, Imprenta, std.tasks.Tasks } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let inicia_programas = meta.route_id == RUTA_EXPORTAR || meta.route_id == RUTA_PROGRAMAS || meta.route_id == RUTA_API_PROGRAMAS
+        if inicia_programas && acceso_de_otra_web(req) {
+            return .Reply(http.Response.html(403, panel_aviso("Ábrelo desde el panel", "Otra web no puede iniciar esto. Vuelve al inicio de Teselarify y ábrelo desde ahí.")))
+        }
         .Reply(match meta.route_id {
             RUTA_INICIO => servidor_pagina(try servidor_inicio(req)),
             RUTA_LISTA => servidor_pagina(try servidor_lista(req)),

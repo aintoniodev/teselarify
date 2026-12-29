@@ -78,7 +78,9 @@ Con [Claude Code](https://code.claude.com/docs/en/setup) o [Codex](https://learn
 - El modelo es opcional. Se recuerdan el agente y el modelo de la última vez.
 - El agente no gasta mientras espera: Teselarify recoge primero y lo inicia cuando hay algo que redactar. Trabaja uno cada vez y los demás esperan su turno.
 - El panel enseña qué está haciendo, qué herramientas ha usado, cuánto lleva y, al acabar, los tokens. No guarda lo que piensa el agente ni el texto que lee.
-- Solo cuenta lo que entrega y pasa la comprobación. Si termina sin entregar, se intenta una vez más; si vuelve a fallar, el panel dice por qué y deja repetirlo. Sin sesión, sin cuota, sin programa o con un modelo que no existe, da el comando o el enlace para arreglarlo.
+- Solo cuenta lo que entrega y pasa la comprobación. Si termina sin entregar, se intenta una vez más; si vuelve a fallar, el panel dice por qué y deja repetirlo. Sin sesión, sin cuota, sin programa o con un modelo que no existe, da el comando o el enlace para arreglarlo. Si usas `CLAUDE_CONFIG_DIR` o `CODEX_HOME`, Teselarify tiene que arrancar con esa misma variable; sin ella no encuentra tu sesión.
+- Al proponer un plan, el agente solo rellena lo que has dejado abierto: el reparto, las búsquedas y los motivos de los canales que marcaste. No cambia tus canales, filtros ni límites. Puede dejar un canal sin usar o sugerir otro, siempre con su motivo, y tú decides.
+- Si pides el informe o inicias la recogida mientras un agente prepara el plan, ese agente se detiene. También se detiene si otro agente entrega antes el informe o la guía que se le había encargado.
 - «Detener al agente» acaba con él y con todos sus procesos; lo recogido se conserva. Cancelar la investigación también lo detiene. Si Teselarify se cierra, al volver acaba con el que quedara y repite el encargo.
 
 Qué puede hacer cada uno está en [Seguridad](#seguridad).
@@ -305,7 +307,7 @@ Una guía guardada se devuelve sin escribir otra. Si pides rehacerla, la anterio
 En la página de una investigación con informe, «Descargar el informe» lo da en tres formatos que se leen sin Teselarify. Todos llevan las mismas secciones, las fuentes con sus fragmentos citados, las notas de vídeo, las guías ya escritas y «Lo que falta»: canales que dieron menos, fuentes que fallaron o una investigación incompleta.
 
 - **HTML**: un solo archivo que funciona sin conexión y no pide nada a internet. Tiene índice, filtro de fuentes, tema claro y oscuro, y enlaces de cada cita a su fragmento y de vuelta.
-- **PDF**: lo crea Chromium a partir de ese HTML, sin ventana, sin red y con un perfil vacío. De uno en uno y en cinco minutos como mucho. Si no se puede, el panel explica cómo imprimirlo desde tu navegador.
+- **PDF**: lo crea Chromium a partir de ese HTML, sin ventana, sin red y con un perfil vacío. De uno en uno, con un límite de cinco minutos más uno por cada MB del HTML. Si no se puede, el panel explica cómo imprimirlo desde tu navegador.
 - **Markdown**: con las citas numeradas.
 
 Los textos completos de las fuentes van fuera si no marcas la casilla: son de sus autores y compartirlos puede no estar permitido. Aun así, cada cita conserva su fragmento con unos 200 caracteres a cada lado.
@@ -379,7 +381,8 @@ Teselarify no pide contraseña: cualquier programa de tu ordenador puede usarlo.
 
 - Solo escucha en 127.0.0.1.
 - Rechaza las peticiones con un `Host` que no sea el suyo, para que otra web no llegue haciendo que su dominio apunte a tu ordenador.
-- Rechaza las peticiones que el navegador envía desde otra web.
+- Rechaza las peticiones que el navegador envía desde otra web. Las descargas y la comprobación de programas tampoco se abren desde un enlace de otra web, porque inician programas.
+- No abre los datos de una versión más nueva, para no estropearlos.
 
 El texto de las fuentes es de terceros y puede intentar dar órdenes al agente. Toda respuesta que lo lleva avisa de que son datos, y el panel lo escapa. El aviso ayuda, pero no garantiza que el agente lo respete. Si conectas el tuyo, usa uno que pida permiso antes de tocar tus archivos.
 
@@ -407,7 +410,7 @@ La clave de Gemini solo la recibe `curl`, por su entrada estándar. No va en arg
 
 ```sh
 ./probar              # compila y ejecuta todas las pruebas
-./probar acceso       # solo las que llevan «acceso» en el nombre
+./probar acceso       # solo las que llevan «acceso» en el nombre; admite varios
 ```
 
 Hace falta Python 3, sin paquetes. Las pruebas del panel en un navegador y las de los archivos exportados usan además Chromium de verdad (y `pdftotext` para el PDF), sin red, y se saltan si no están. Cada prueba arranca el programa de verdad con un puerto libre, datos temporales y programas externos falsos, y habla con él solo por HTTP y MCP. Para probar el binario de uso en vez del de desarrollo: `./compilar && python3 pruebas/ejecutar.py`.

@@ -651,6 +651,10 @@ priv fn almacen_abrir(carpeta: str) -> bsqlite.Database needs { std.sys.Fs } fai
         e => fail FalloAlmacen { motivo: "no se puede abrir $ruta: ${bsqlite.error_text(e)}" }
     }
     errdefer db.close()
+    let version = almacen_version(mut db) catch { e => fail FalloAlmacen { motivo: "no se puede leer $ruta: ${bsqlite.error_text(e)}" } }
+    if version > MIGRACIONES.len() {
+        fail FalloAlmacen { motivo: "$ruta la ha usado una versión más nueva de Teselarify (datos de la versión $version; esta llega a la ${MIGRACIONES.len()}). No se ha tocado nada: usa esa versión, u otra carpeta con TESELARIFY_DATOS" }
+    }
     try {
         almacen_migrar(mut db)?
     } catch {
@@ -664,11 +668,14 @@ priv fn almacen_cerrar(move base: std.sync.Mutex<bsqlite.Database>) needs { std.
     db.close()
 }
 
-priv fn almacen_migrar(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let version: u64 = 0
+/// Cuántas migraciones tiene hechas.
+priv fn almacen_version(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let filas = db.query("PRAGMA user_version")?
-    if filas.cell(0, 0) is .Some(celda) { version = (celda.as_i64() ?? 0).to_u64() }
-    for i in version..MIGRACIONES.len() {
+    if filas.cell(0, 0) is .Some(celda) { (celda.as_i64() ?? 0).to_u64() } else { 0 }
+}
+
+priv fn almacen_migrar(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    for i in almacen_version(mut db)?..MIGRACIONES.len() {
         db.transaction_immediate { mut t =>
             let _ = t.exec(MIGRACIONES[i])?
             let _ = t.exec("PRAGMA user_version = ${i + 1}")?

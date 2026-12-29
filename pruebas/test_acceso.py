@@ -91,6 +91,18 @@ class Acceso(PruebaConServidor):
                 self.assertEqual(self.servidor.ver("/", cabeceras=marco).estado, 403)
                 self.assertEqual(self.servidor.ver("/", cabeceras=enlace).estado, 200)
 
+    def test_otra_web_no_inicia_programas_ni_con_un_enlace(self):
+        self.servidor.programas.poner("yt-dlp", f"touch '{self.servidor.temporal}/iniciado'\n")
+        for ruta in ["/programas", "/api/programas", "/investigaciones/1/exportar?formato=pdf"]:
+            for sitio, estado in [("cross-site", 403), ("same-site", 403)]:
+                enlace = {"Sec-Fetch-Site": sitio, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+                with self.subTest(ruta=ruta, sitio=sitio):
+                    self.assertEqual(self.servidor.ver(ruta, cabeceras=enlace).estado, estado)
+        self.assertFalse((self.servidor.temporal / "iniciado").exists())
+        for sitio in ["none", "same-origin"]:
+            propio = {"Sec-Fetch-Site": sitio, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+            self.assertEqual(self.servidor.ver("/api/programas", cabeceras=propio).estado, 200)
+
     def test_no_da_permiso_a_otras_webs_y_protege_las_paginas(self):
         r = self.servidor.pedir(
             "OPTIONS",

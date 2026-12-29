@@ -113,8 +113,9 @@ pub fn agente_no_instalado(programa: str) -> FalloAgente {
 }
 
 priv fn agente_sin_sesion(programa: str) -> FalloAgente {
+    let carpeta = if programa == "codex" { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" }
     FalloAgente {
-        motivo: "${agente_titulo(programa)} no tiene la sesión iniciada con tu suscripción. Ejecuta esto en una terminal y vuelve a intentarlo:",
+        motivo: "${agente_titulo(programa)} no tiene la sesión iniciada con tu suscripción. Si usas la variable $carpeta, inicia Teselarify con ella: sin verla, busca la sesión en otra carpeta. Si no, ejecuta esto en una terminal y vuelve a intentarlo:",
         arreglo: if programa == "codex" { "codex login" } else { "claude auth login" },
     }
 }

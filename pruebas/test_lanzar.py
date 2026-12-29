@@ -286,6 +286,7 @@ class LanzarInforme(ConAgentes, Informes):
             ("claude", {}, [decir(type="assistant", error="authentication_failed", message={"content": []}), fin], "<code>claude auth login</code>", 1),
             ("codex", {}, [decir(type="turn.failed", error={"message": "You've hit your usage limit. Try again in 3 hours"}), fin], "https://chatgpt.com/codex/settings/usage", 1),
             ("codex", {"modelos": []}, [], "<code>codex update</code>", 0),
+            ("claude", {"sesion": "no"}, [], "Si usas la variable CLAUDE_CONFIG_DIR, inicia Teselarify con ella", 0),
             ("claude", {}, [{"hacer": "errores", "texto": "<b>algo raro</b>"}, fin], "&lt;b&gt;algo raro&lt;/b&gt;", 2),
         ]
         for programa, guion, pasos, texto, veces in casos:

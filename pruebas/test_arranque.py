@@ -1,5 +1,7 @@
 """Qué dice Teselarify cuando no puede arrancar."""
 
+import contextlib
+import sqlite3
 import subprocess
 import unittest
 
@@ -59,6 +61,18 @@ class Arranque(unittest.TestCase):
         r = self.intentar()
         self.assertEqual(r.returncode, 1)
         self.assertIn("teselarify.db", r.stderr)
+        self.assertEqual(archivo.read_bytes(), antes)
+
+    def test_no_abre_los_datos_de_una_version_mas_nueva(self):
+        self.servidor.arrancar()
+        self.servidor.parar()
+        archivo = self.servidor.datos / "teselarify.db"
+        with contextlib.closing(sqlite3.connect(archivo)) as base:
+            base.execute("PRAGMA user_version = 99")
+        antes = archivo.read_bytes()
+        r = self.intentar()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("una versión más nueva de Teselarify", r.stderr)
         self.assertEqual(archivo.read_bytes(), antes)
 
     def test_sin_indicarla_guarda_los_datos_en_la_carpeta_del_usuario(self):

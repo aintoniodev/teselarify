@@ -29,7 +29,10 @@ pub layer Imprenta.ConChromium(carpeta: str): Imprenta needs { Programas, std.sy
     }
 }
 
+/// Uno de 12 MB, con mil fuentes y sus textos, tardó 158 s. En un equipo cargado o más lento puede
+/// tardar varias veces más: el límite crece con el documento.
 const PDF_LIMITE_MS: u64 = 300_000
+const PDF_LIMITE_POR_MB_MS: u64 = 60_000
 
 priv fn pdf_imprimir(carpeta: str, documento: str) -> Vec<u8> needs { Programas, std.sys.Fs } fails { FalloDePdf } {
     try {
@@ -49,7 +52,7 @@ priv fn pdf_imprimir(carpeta: str, documento: str) -> Vec<u8> needs { Programas,
             "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
             "--no-pdf-header-footer", "--generate-pdf-document-outline", "--print-to-pdf=informe.pdf", "informe.html",
         ],
-        limite_ms: PDF_LIMITE_MS,
+        limite_ms: PDF_LIMITE_MS + documento.len() * PDF_LIMITE_POR_MB_MS / 1_048_576,
         max_salida: 1_048_576,
         carpeta: carpeta.clone(),
         casa: std.path.join(carpeta, "casa"),
