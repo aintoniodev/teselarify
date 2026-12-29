@@ -271,6 +271,7 @@ pub fn instagram_leer(c: Candidata, e: Encargo) -> Lectura needs { Programas, st
             } else {
                 .Hay { tipo: if es_video { "descripción, sin transcripción" } else { "descripción" }, idioma: "sin indicar", tramos }
             },
+            enlaces: .Some(enlaces_de(descripcion)),
         },
         parar: .None,
     }

@@ -1,0 +1,42 @@
+/// Las menciones y los orígenes de un consenso en el panel.
+namespace teselarify
+
+pub fn panel_recuento(id: i64, recuento: Option<Recuento>) -> html.Html {
+    let .Some(r) = recuento else {
+        return html"""
+        <p class="estado">Este informe es anterior al recuento de orígenes: sus fuentes pueden copiarse entre sí.</p>
+        """
+    }
+    let grupos: Vec<html.Html> = []
+    for g in r.grupos {
+        let detalles: Vec<html.Html> = []
+        for u in g.uniones {
+            let quien = if u.propuesta_por == "agente" { "propuesto por el agente" } else { "comprobado por Teselarify" }
+            detalles.push(html"""
+        <li>Fuentes ${origenes_numeros(u.fuentes)}: ${u.motivo} <span class="estado">($quien)</span></li>
+        """)
+        }
+        if !g.sin_confirmar.is_empty() {
+            detalles.push(html"""
+        <li>Sin confirmar: ${g.sin_confirmar}.</li>
+        """)
+        }
+        let nombre = if g.fuentes.len() == 1 { "Fuente" } else { "Fuentes" }
+        grupos.push(html"""
+        <li>$nombre ${panel_numeros(id, g.fuentes)}<ul>$detalles</ul></li>
+        """)
+    }
+    html"""
+        <p><strong>${r.menciones} menciones</strong> · ${r.explicacion}</p>
+        <details><summary>Cómo se han contado los orígenes</summary><ol>$grupos</ol></details>
+        """
+}
+
+priv fn panel_numeros(id: i64, fuentes: Vec<i64>) -> html.Html {
+    let enlaces: Vec<html.Html> = []
+    for n in 0..fuentes.len() {
+        let coma = if n == 0 { "" } else { ", " }
+        enlaces.push(html"$coma<a href='/investigaciones/$id/fuentes/${fuentes[n]}'>${fuentes[n]}</a>")
+    }
+    html"$enlaces"
+}

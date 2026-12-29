@@ -141,7 +141,7 @@ Lo redacta el agente y lo comprueba Teselarify. Tiene veredicto, acciones, playb
 - Todo menos las siguientes investigaciones lleva una o más citas: el número de una fuente y un trozo literal de su texto, en su idioma original.
 - Solo se perdonan diferencias de espacios, mayúsculas y tipo de comillas. Una cita puede cruzar varios subtítulos.
 - Se rechaza la que cambia una palabra, parte una palabra o una cifra, tiene menos de 3 palabras o 12 letras, o pasa de 1.000 caracteres.
-- Un consenso cita al menos dos fuentes distintas. Todavía no se comprueba si son independientes.
+- Un consenso necesita al menos dos [orígenes](#menciones-y-orígenes), no solo dos fuentes.
 - Se guarda entero o no se guarda. Si algo falla, el agente recibe todos los errores, con su sección, elemento, cita y motivo.
 - Los hallazgos visuales citan las notas de los vídeos; las demás secciones, lo que dice la fuente. El minuto lo pone Teselarify, no el agente. Si se vio algún vídeo, la sección tiene que estar, aunque sea vacía.
 - En el panel, cada cita abre la página de su fuente con el trozo señalado.
@@ -149,6 +149,30 @@ Lo redacta el agente y lo comprueba Teselarify. Tiene veredicto, acciones, playb
 - Caben 2.000 citas y 4 MiB.
 
 Que una cita exista prueba de dónde sale la afirmación, no que la fuente tenga razón ni que el agente la haya entendido bien.
+
+### Menciones y orígenes
+
+Diez vídeos que repiten el mismo hilo son diez menciones y un solo origen. Cada elemento de consenso enseña las dos cifras. Las calcula Teselarify comparando entre sí las fuentes que cita ese elemento, y une las que:
+
+- son la misma publicación, aunque su dirección esté escrita de otra forma;
+- llevan en su descripción un enlace a la misma pieza concreta: un vídeo, un hilo, un paper o un artículo. No cuentan portadas, perfiles, listas, tiendas, repositorios ni enlaces acortados;
+- tienen un texto casi idéntico: comparten al menos la mitad de sus grupos de tres palabras seguidas. Eso aguanta una palabra distinta de cada ocho. Dos textos propios sobre lo mismo comparten muchos menos;
+- el agente propone juntar en `origenes_comunes`, con un motivo. El informe enseña que es una propuesta suya. No puede separar lo que ha unido Teselarify.
+
+Si A comparte origen con B y B con C, los tres cuentan como uno. Una fuente que no se cita en ese elemento no hace de puente.
+
+El número es un tope, «hasta 4 orígenes», porque no encontrar relación entre dos fuentes no demuestra que sean independientes. Además dice cuántos no ha podido confirmar. Son los que no se pueden comparar bien, porque:
+
+- su texto es demasiado corto;
+- están en un idioma distinto del más común, o desconocido, y una traducción no se detecta;
+- su canal no dice qué enlaces llevan;
+- no se conoce su autor, o es el mismo que el de otro origen.
+
+Que no haya ninguno sin confirmar solo significa que se han comparado todos y no ha salido nada.
+
+Si queda un solo origen, el informe se rechaza y el agente recibe el motivo: por definición, un consenso tiene varios. Puede añadir otra fuente o llevar la afirmación a la síntesis, diciendo de dónde sale.
+
+No se detecta una copia parcial, una traducción ni un hilo contado con otras palabras y sin enlazarlo. Para eso están las propuestas del agente.
 
 ## Guías de lecciones
 
@@ -215,6 +239,9 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/desactivados.blood` | Canales desactivados y su motivo |
 | `src/citas.blood` | Busca una cita en el texto de su fuente |
 | `src/informe.blood` | Secciones del informe y cuándo se acepta |
+| `src/origenes.blood` | Une las fuentes que comparten origen y las cuenta |
+| `src/enlaces.blood` | Qué enlaces llevan a la misma pieza |
+| `src/huella.blood` | Reconoce textos casi idénticos |
 | `src/guia.blood` | Partes de una guía y cuándo se acepta |
 | `src/cifras.blood` | Comprueba que una cifra está en su cita |
 | `src/mcp.blood` | Herramientas para agentes |
@@ -225,6 +252,7 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/panel.blood` | Páginas del panel |
 | `src/panel_informe.blood` | El informe y sus citas en el panel |
 | `src/panel_videos.blood` | Vídeos vistos, sus notas y los hallazgos visuales |
+| `src/panel_origenes.blood` | Menciones y orígenes en el panel |
 | `src/panel_guia.blood` | La guía en el panel |
 | `src/servidor_guia.blood` | Rutas de la guía, y dónde se iniciará un agente (#12) |
 | `src/almacen.blood` | Datos guardados, en SQLite |
@@ -232,6 +260,7 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/almacen_guia.blood` | Guías guardadas y pedidas |
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
+| `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
 | `pruebas/real_gemini.py` | Una comprobación con YouTube y Gemini de verdad |
 | `pruebas/gemini_falso.py` | El `curl` de las pruebas de Gemini |

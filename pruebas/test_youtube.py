@@ -196,9 +196,10 @@ class Recoger(PruebaConServidor):
         self.assertEqual(self.servidor.usar("leer_fuente", id=numero, numero=1, desde=5000)["tramos"], [])
 
 
-class Fallos(PruebaConServidor):
+class Colgados(PruebaConServidor):
     def preparar(self):
-        self.servidor.espera = 1
+        # Da tiempo a contestar a los que no se cuelgan, aunque la máquina esté cargada.
+        self.servidor.espera = 4
 
     def test_un_video_que_falla_no_detiene_los_demas_y_se_dice_por_que(self):
         lista = videos(7)
@@ -213,14 +214,14 @@ class Fallos(PruebaConServidor):
         self.servidor.programas.youtube(lista)
 
         numero = self.servidor.investigar(max_fuentes=7)
-        i = self.servidor.esperar_estado(numero, "redactando")
+        i = self.servidor.esperar_estado(numero, "redactando", segundos=60)
         [canal] = i["canales"]
         self.assertEqual((canal["estado"], canal["recogidas"], canal["fallidas"]), ("corto", 3, 4))
         self.assertEqual([f["titulo"] for f in i["faltan"]], ["Vídeo 1", "Vídeo 2", "Vídeo 3", "Vídeo 4"])
         motivos = [f["motivo"] for f in i["faltan"]]
         self.assertIn("Private <b>video</b>", motivos[0])
         self.assertIn("cortados", motivos[1])
-        self.assertIn("no contestó en 1 segundos", motivos[2])
+        self.assertIn("no contestó en 4 segundos", motivos[2])
         self.assertIn("confirm your age", motivos[3])
         fuentes = self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
         self.assertIn("no contestó", fuentes[0]["sin_texto"])
@@ -230,10 +231,18 @@ class Fallos(PruebaConServidor):
         self.assertIn("Private &lt;b&gt;video&lt;/b&gt;", panel)
         self.assertNotIn("<b>video", panel)
 
+    def test_si_la_busqueda_no_contesta_termina_fallida(self):
+        self.servidor.programas.youtube(videos(2), buscar="colgado")
+        i = self.servidor.esperar_estado(self.servidor.investigar(), "fallida", segundos=60)
+        self.assertIn("No se ha recogido ninguna fuente", i["motivo"])
+        self.assertIn("no contestó", i["motivo"])
+        self.assertEqual(i["canales"][0]["estado"], "fallido")
+
+
+class Fallos(PruebaConServidor):
     def test_si_no_se_puede_buscar_termina_fallida_y_explica_por_que(self):
         for modo, motivo in [
             ("cortado", "cortada"),
-            ("colgado", "no contestó"),
             (LIMITADO.replace("ERROR", "error:ERROR", 1), "limitando"),
         ]:
             with self.subTest(modo):

@@ -1,0 +1,88 @@
+/// Reconoce textos casi idénticos sin compararlos enteros.
+///
+/// Cada texto se parte en grupos de tres palabras seguidas, y de cada grupo se guarda un número.
+/// La huella son los 256 más pequeños: una muestra que sale igual en dos textos iguales. Cuántos
+/// comparten dos huellas dice, con unos 3 puntos de error, cuántos grupos comparten los textos.
+/// Dos textos sobre lo mismo, escritos por separado, comparten muy pocos.
+namespace teselarify
+
+const HUELLA_TAMANO: u64 = 256
+/// Con menos grupos distintos no se compara: «[Música] [Música]» es igual en muchos vídeos.
+const HUELLA_MINIMA: u64 = 30
+
+pub fn huella_de(tramos: Vec<Tramo>) -> Vec<u64> {
+    let palabras: Vec<u64> = []
+    for t in tramos {
+        let actual: u64 = 0
+        for c in t.texto.chars() {
+            let suelta = citas_sin_espacios(c) && std.text.is_alphanumeric(c)
+            if suelta || citas_es_letra(c) {
+                if suelta && actual != 0 { palabras.push(actual); actual = 0 }
+                let letra: u32 = std.text.lower_char(c)
+                actual = huella_mezclar(actual, letra.to_u64())
+                if !suelta { continue }
+            }
+            if actual != 0 { palabras.push(actual); actual = 0 }
+        }
+        if actual != 0 { palabras.push(actual) }
+    }
+    let grupos: Vec<u64> = []
+    for i in 2..palabras.len() {
+        grupos.push(huella_mezclar(huella_mezclar(palabras[i - 2], palabras[i - 1]), palabras[i]))
+    }
+    grupos.sort_unstable()
+    let huella: Vec<u64> = []
+    for g in grupos {
+        if huella.len() == HUELLA_TAMANO { break }
+        if huella.is_empty() || huella[huella.len() - 1] != g { huella.push(g) }
+    }
+    huella
+}
+
+/// Reparte los números por igual (es el final de SplitMix64).
+priv fn huella_mezclar(a: u64, b: u64) -> u64 {
+    let x = a.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(b).wrapping_add(0x9E3779B97F4A7C15)
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D049BB133111EB)
+    x ^ (x >> 31)
+}
+
+pub fn huella_basta(h: Vec<u64>) -> bool { h.len() >= HUELLA_MINIMA }
+
+/// Si al menos la mitad de los grupos distintos de los dos textos están en ambos. Equivale a
+/// cambiar una palabra de cada ocho: aguanta los errores de los subtítulos automáticos.
+pub fn huella_casi_igual(a: Vec<u64>, b: Vec<u64>) -> bool {
+    if !huella_basta(a) || !huella_basta(b) { return false }
+    let (i, j, vistos, comunes): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    while vistos < HUELLA_TAMANO && (i < a.len() || j < b.len()) {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            comunes += 1
+            i += 1
+            j += 1
+        } else if j >= b.len() || (i < a.len() && a[i] < b[j]) {
+            i += 1
+        } else {
+            j += 1
+        }
+        vistos += 1
+        // Ya no puede llegar a la mitad: casi todas las parejas acaban aquí.
+        if (vistos - comunes) * 2 > HUELLA_TAMANO { return false }
+    }
+    comunes * 2 >= vistos
+}
+
+pub fn huella_a_bytes(h: Vec<u64>) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(h.len() * 8)
+    for n in h { b.push_u64_le(n) }
+    b
+}
+
+pub fn huella_de_bytes(b: [u8]) -> Vec<u64> {
+    let h: Vec<u64> = Vec.with_capacity(b.len / 8)
+    for i in 0..b.len / 8 {
+        let n: u64 = 0
+        for k in 0..8 { n = (n << 8) | b[i * 8 + 7 - k].to_u64() }
+        h.push(n)
+    }
+    h
+}

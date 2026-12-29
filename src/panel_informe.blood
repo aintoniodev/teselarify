@@ -27,6 +27,7 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         consenso.push(html"""
         <h3>${c.afirmacion}</h3>
         <p>${c.explicacion}</p>
+        ${panel_recuento(i.id, c.recuento)}
         ${panel_citas(i.id, c.citas, fuentes)}
         """)
     }
