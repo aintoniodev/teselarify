@@ -10,7 +10,6 @@
 ///   peticiones por segundo. https://help.openalex.org/api/authentication/
 namespace teselarify
 
-const PAPERS_MAX_BYTES: u64 = 16 * 1024 * 1024
 /// Lo que da OpenAlex por página, como mucho. Pedir menos cuesta lo mismo.
 const PAPERS_PAGINA: i64 = 100
 /// Tres segundos y un margen, porque se cuenta desde que se lanza curl.
@@ -105,8 +104,8 @@ priv fn papers_parametro(mut direccion: str, nombre: str, valor: str) {
 }
 
 /// Pide una dirección y da su contenido solo si la respuesta es buena.
-priv fn papers_pedir(sitio: str, direccion: str, e: Encargo) -> std.bytes.Bytes needs { Programas } fails { FalloCanal } {
-    let r = descargar(direccion, e, PAPERS_MAX_BYTES)?
+priv fn papers_pedir(sitio: str, direccion: str, e: Encargo) -> std.bytes.Bytes needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    let r = descargar(direccion, e)?
     if r.estado == 200 { return r.cuerpo.clone() }
     if r.estado == 429 {
         if std.text.from_utf8_lossy(r.cuerpo.view_of()).contains("daily_budget") {
@@ -147,7 +146,7 @@ priv struct OpenAlexAutor { display_name: Option<str> = .None }
 @derive(std.Json)
 priv struct OpenAlexLugar { landing_page_url: Option<str> = .None }
 
-priv fn openalex_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Programas } fails { FalloCanal } {
+priv fn openalex_buscar(palabras: Vec<str>, cuantos: i64, e: Encargo, mut papers: Vec<Paper>) -> () needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     let filtro = "is_retracted:false,has_abstract:true,type:$PAPERS_TIPOS"
     if e.desde is .Some(desde) { filtro.push(",from_publication_date:${papers_dia(desde)}") }
     let direccion = "https://api.openalex.org/works"

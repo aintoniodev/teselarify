@@ -25,6 +25,7 @@ BINARIO = pathlib.Path(os.environ.get("TESELARIFY_BINARIO", RAIZ / "build" / "te
 VERSIONES_FALSAS = {
     "yt-dlp": "2099.01.01-falso",
     "curl": "curl 99.0-falso",
+    "chromium": "Chromium 99.0-falso",
     "claude": "99.1-falso (Claude Code)",
     "codex": "codex-cli 99.2-falso",
 }
@@ -119,6 +120,7 @@ class Servidor:
         self.proceso = None
         self.puerto = None
         self.espera = 20
+        self.pausa = 0
 
     def entorno(self, **cambios):
         entorno = {
@@ -128,6 +130,7 @@ class Servidor:
             "TESELARIFY_DATOS": str(self.datos),
             "TESELARIFY_PROGRAMAS": str(self.programas.carpeta),
             "TESELARIFY_ESPERA": str(self.espera),
+            "TESELARIFY_PAUSA": str(self.pausa),
         }
         entorno.update(cambios)
         return entorno

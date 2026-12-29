@@ -1,32 +1,35 @@
-/// Peticiones HTTPS con curl, para los canales que leen una API o una página.
+/// Pide páginas por HTTPS con curl, para los canales que las leen directamente.
+///
+/// Va sin la configuración del usuario, sin cookies ni sesiones, y no sigue redirecciones: quien
+/// llama ve a dónde llevaban. Toda respuesta es de terceros y puede traer cualquier cosa.
 namespace teselarify
 
-pub struct Descargado {
-    /// El código de la respuesta: un 404 o un 429 no son un `FalloCanal`.
+const DESCARGA_MAXIMO: u64 = 5 * 1024 * 1024
+const DESCARGA_MARCA: str = "respuesta "
+
+pub struct Descarga {
     pub estado: i64
+    /// A dónde redirige, si redirige.
+    pub hacia: str
     pub cuerpo: std.bytes.Bytes
 }
 
-/// Pide una dirección sin leer la configuración del usuario ni enviar sus cookies o claves.
-/// Solo por HTTPS, también al seguir una redirección. Si falta curl da `.Parar`: ninguna otra
-/// petición va a funcionar.
-pub fn descargar(direccion: str, e: Encargo, max_bytes: u64) -> Descargado needs { Programas } fails { FalloCanal } {
+/// Espera la pausa del encargo y pide una dirección, una sola vez.
+pub fn descargar(direccion: str, e: Encargo) -> Descarga needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    if descarga_anfitrion(direccion) is .None { fail .Fallo { motivo: "La dirección no es válida." } }
+    descarga_pausa(e)?
     let orden = Orden {
         programa: "curl",
+        // `--disable` solo vale en primer lugar. El resultado va a la salida de errores para que
+        // no se mezcle con la página.
         argumentos: [
-            // Tiene que ir la primera.
-            "-q", "--silent", "--show-error",
-            "--proto", "=https", "--proto-redir", "=https",
-            "--location", "--max-redirs", "3", "--max-filesize", "$max_bytes",
-            // Sin esto, curl interpreta los corchetes y las llaves de la dirección.
-            "--globoff",
-            // Por la salida de errores, para no mezclarlo con el contenido.
-            "--write-out", "%{stderr}\\n%{http_code}",
-            "--url", direccion.clone(),
+            "--disable", "--silent", "--show-error", "--proto", "=https", "--globoff",
+            "--max-filesize", "$DESCARGA_MAXIMO", "--user-agent", "generic-research-client/0.1",
+            "--write-out", "%{stderr}\\n${DESCARGA_MARCA}%{http_code} %{redirect_url}\\n",
+            "--", direccion.clone(),
         ],
         limite_ms: e.espera_ms,
-        // --max-filesize no basta si el servidor no dice el tamaño en versiones antiguas de curl.
-        max_salida: max_bytes + 65_536,
+        max_salida: DESCARGA_MAXIMO + 65_536,
         carpeta: e.carpeta.clone(),
     }
     let salida = match try Programas.ejecutar(orden) {
@@ -34,19 +37,103 @@ pub fn descargar(direccion: str, e: Encargo, max_bytes: u64) -> Descargado needs
         .Err(fallo) => match fallo {
             .Cancelado => fail .Cancelado,
             .NoInstalado => fail .Parar { motivo: "curl no está instalado." },
-            .TiempoAgotado(_) => fail .Fallo { motivo: "${fallo.explicar()}." },
             _ => fail .Fallo { motivo: "curl ${fallo.explicar()}." },
         },
     }
     let errores = std.text.from_utf8_lossy(salida.errores.view_of())
-    let codigo = ""
-    let error = "curl falló sin decir por qué."
+    let bien = salida.fin is .Code(0)
+    let aviso = ""
+    let resultado = ""
     for linea in errores.lines() {
-        codigo = linea.trim().clone()
-        if linea.starts_with("curl:") { error = texto_en_una_linea(linea) }
+        if linea.starts_with(DESCARGA_MARCA) { resultado = linea.replace(DESCARGA_MARCA, "") }
+        else if !linea.trim().is_empty() { aviso = texto_en_una_linea(linea) }
     }
-    if !(salida.fin is .Code(0)) { fail .Fallo { motivo: error } }
-    let leido: Option<i64> = try std.num.parse_i64(codigo)
-    let .Some(estado) = leido else { fail .Fallo { motivo: "curl no dijo el código de la respuesta." } }
-    Descargado { estado, cuerpo: salida.salida.clone() }
+    if !bien { fail .Fallo { motivo: if aviso.is_empty() { "curl falló sin decir por qué." } else { texto_recortar(aviso, 300) } } }
+    let partes: Vec<str> = []
+    for parte in resultado.split(" ") { partes.push(parte.clone()) }
+    let estado = if partes.len() > 0 { std.num.parse_i64(partes[0]) ?? 0 } else { 0 }
+    Descarga { estado, hacia: if partes.len() > 1 { partes[1].clone() } else { "" }, cuerpo: salida.salida }
+}
+
+/// Lo que se espera antes de cada petición, para no agobiar a nadie.
+pub fn descarga_pausa(e: Encargo) needs { std.tasks.Tasks } fails { FalloCanal } {
+    if (try std.tasks.sleep(std.time.Duration { ns: (e.pausa_ms * 1_000_000).to_i64() })).is_err() { fail .Cancelado }
+}
+
+/// Da la página, o el fallo que corresponde. Ante un límite, un rechazo o una petición de iniciar
+/// sesión hay que parar el canal: insistir sería intentar saltárselo.
+pub fn Descarga.pagina(d: Descarga, red: str) -> std.bytes.Bytes fails { FalloCanal } {
+    if d.estado == 200 { return d.cuerpo.clone() }
+    if d.estado == 429 { fail .Parar { motivo: "$red está limitando las peticiones (429). Prueba más tarde." } }
+    if d.estado == 401 || d.estado == 403 { fail .Parar { motivo: "$red rechazó la petición (${d.estado})." } }
+    if d.estado >= 300 && d.estado < 400 {
+        for senal in ["login", "challenge", "captcha", "verify", "checkpoint"] {
+            if d.hacia.contains(senal) { fail .Parar { motivo: "$red pide iniciar sesión o superar un reto." } }
+        }
+        fail .Fallo { motivo: "$red lo ha movido a otra dirección." }
+    }
+    if d.estado == 400 || d.estado == 404 || d.estado == 410 { fail .Fallo { motivo: "$red dice que no existe (${d.estado})." } }
+    fail .Fallo { motivo: "$red contestó con un error (${d.estado})." }
+}
+
+/// El dominio de una dirección `https://`, en minúsculas. Nada si lleva usuario, puerto o
+/// caracteres raros: así lo que se comprueba aquí es lo mismo que entiende curl.
+pub fn descarga_anfitrion(direccion: str) -> Option<str> {
+    if !direccion.starts_with("https://") || direccion.len() > 4096 { return .None }
+    let anfitrion = ""
+    let dentro = true
+    for i in 8..direccion.len() {
+        let b = direccion.byte(i)
+        // Solo ASCII visible, y sin comillas, ángulos, barra invertida ni acento grave.
+        if b < 33 || b > 126 || b == 34 || b == 60 || b == 62 || b == 92 || b == 96 { return .None }
+        if b == 47 || b == 63 || b == 35 { dentro = false }
+        if !dentro { continue }
+        if !(std.text.is_ascii_alnum(b) || b == 45 || b == 46) { return .None }
+        anfitrion.push(std.text.from_scalar(b.to_u32()))
+    }
+    if anfitrion.is_empty() { return .None }
+    .Some(std.text.ascii_lower_str(anfitrion))
+}
+
+/// Lo que hay entre `<script id="...">` y su cierre.
+pub fn pagina_bloque(pagina: std.bytes.Bytes, id: str) -> Option<std.bytes.Bytes> {
+    let todo = pagina.view_of()
+    let marca = "<script id=\"$id\""
+    let abre = std.bytes.find(todo, 0, todo.len, std.bytes.of_str(marca))
+    if abre == todo.len { return .None }
+    let inicio = std.bytes.find_byte(todo, abre, todo.len, 62)
+    if inicio == todo.len { return .None }
+    let fin = std.bytes.find(todo, inicio, todo.len, std.bytes.of_str("</script>"))
+    if fin == todo.len { return .None }
+    let dentro = std.bytes.Bytes.new()
+    dentro.push_bytes(todo[inicio + 1..fin])
+    .Some(dentro)
+}
+
+/// Un recuento que puede venir como número o como texto. Lo que no lo sea, o sea negativo, no se sabe.
+pub fn pagina_cuenta(valor: Option<std.json.Value>) -> Option<i64> {
+    let .Some(v) = valor else { return .None }
+    let n = v.as_i64() ?? (std.num.parse_i64(v.as_str() ?? "") ?? -1)
+    if n < 0 { .None } else { .Some(n) }
+}
+
+/// Una descripción larga, línea a línea y sin las vacías.
+pub fn pagina_lineas(texto: str) -> Vec<Tramo> {
+    let tramos: Vec<Tramo> = []
+    for linea in texto.lines() {
+        let limpia = texto_en_una_linea(linea)
+        if !limpia.is_empty() { tramos.push(Tramo { texto: limpia }) }
+    }
+    tramos
+}
+
+/// Las publicaciones no tienen título: se usa su primera línea.
+pub fn pagina_titulo(texto: str, si_no: str) -> str {
+    let lineas = pagina_lineas(texto)
+    if lineas.is_empty() { si_no.clone() } else { texto_recortar(lineas[0].texto, 120) }
+}
+
+pub fn texto_recortar(texto: str, maximo: u64) -> str {
+    if texto.len() <= maximo { return texto.clone() }
+    "${texto[0..texto.floor_char_boundary(maximo)]}…"
 }

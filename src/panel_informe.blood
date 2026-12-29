@@ -1,0 +1,124 @@
+/// El informe en el panel, y las citas señaladas en la página de su fuente.
+namespace teselarify
+
+pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<Fuente>) -> html.Html {
+    let r = g.informe
+    let acciones: Vec<html.Html> = []
+    for a in r.acciones {
+        acciones.push(html"""
+        <h3>${a.titulo} <span class="estado">prioridad ${a.prioridad}</span></h3>
+        <p>${a.recomendacion}</p>
+        <p><span class="estado">Impacto esperado:</span> ${a.impacto_esperado}</p>
+        ${panel_citas(i.id, a.citas, fuentes)}
+        """)
+    }
+    let playbook: Vec<html.Html> = []
+    for n in 0..r.playbook.len() {
+        let p = r.playbook[n]
+        playbook.push(html"""
+        <h3>${n + 1}. ${p.paso}</h3>
+        <p>${p.accion}</p>
+        <p><span class="estado">Por qué:</span> ${p.motivo}</p>
+        ${panel_citas(i.id, p.citas, fuentes)}
+        """)
+    }
+    let consenso: Vec<html.Html> = []
+    for c in r.consenso {
+        consenso.push(html"""
+        <h3>${c.afirmacion}</h3>
+        <p>${c.explicacion}</p>
+        ${panel_citas(i.id, c.citas, fuentes)}
+        """)
+    }
+    let contrarias: Vec<html.Html> = []
+    for c in r.contrarias {
+        contrarias.push(html"""
+        <h3>${c.opinion}</h3>
+        <p><span class="estado">Por qué importa:</span> ${c.por_que_importa}</p>
+        ${panel_citas(i.id, c.citas, fuentes)}
+        """)
+    }
+    let sintesis: Vec<html.Html> = []
+    for a in r.sintesis {
+        let puntos: Vec<html.Html> = []
+        for p in a.puntos {
+            puntos.push(html"""
+        <li>${p.texto}${panel_citas(i.id, p.citas, fuentes)}</li>
+        """)
+        }
+        sintesis.push(html"""
+        <h3>${a.titulo}</h3>
+        <p>${a.resumen}</p>
+        ${panel_citas(i.id, a.citas, fuentes)}
+        <ul>$puntos</ul>
+        """)
+    }
+    let siguientes: Vec<html.Html> = []
+    for s in r.siguientes {
+        siguientes.push(html"""
+        <h3>${s.tema}</h3>
+        <p>${s.motivo}</p>
+        """)
+    }
+    html"""
+        <section class="informe" lang="${i.idioma}">
+        ${panel_seccion("Veredicto", [html"<p>${r.veredicto.texto}</p>", panel_citas(i.id, r.veredicto.citas, fuentes)])}
+        ${panel_seccion("Acciones", acciones)}
+        ${panel_seccion("Playbook", playbook)}
+        ${panel_seccion("Consenso", consenso)}
+        ${panel_seccion("Opiniones contrarias", contrarias)}
+        ${panel_seccion("Síntesis", sintesis)}
+        ${panel_seccion("Siguientes investigaciones", siguientes)}
+        </section>
+        """
+}
+
+priv fn panel_seccion(titulo: str, partes: Vec<html.Html>) -> html.Html {
+    if partes.is_empty() {
+        return html"""
+        <h2>$titulo</h2>
+        <p class="vacio">Las fuentes no dan para esta sección.</p>
+        """
+    }
+    html"""
+        <h2>$titulo</h2>
+        $partes
+        """
+}
+
+/// Cada cita con su fuente y un enlace al fragmento exacto.
+priv fn panel_citas(id: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>) -> html.Html {
+    let filas: Vec<html.Html> = []
+    for c in citas {
+        let titulo = ""
+        let idioma = ""
+        for f in fuentes {
+            if f.numero == c.fuente {
+                titulo = f.titulo.clone()
+                idioma = f.idioma_texto.clone()
+            }
+        }
+        let minuto = panel_minuto(c.inicio_ms)
+        filas.push(html"""
+        <li id="cita-${c.numero}"><q dir="auto" lang="$idioma">${c.texto}</q> <a href="/investigaciones/$id/fuentes/${c.fuente}?cita=${c.numero}#cita">Fuente ${c.fuente}: $titulo $minuto</a></li>
+        """)
+    }
+    html"""
+        <ul class="citas">$filas</ul>
+        """
+}
+
+/// El texto de un tramo, con la parte citada señalada. Una cita puede ocupar varios tramos.
+pub fn panel_tramo(texto: str, n: u64, cita: Option<Cita>) -> html.Html {
+    let .Some(c) = cita else { return html"$texto" }
+    if n < c.tramo_inicio || n > c.tramo_fin { return html"$texto" }
+    let desde = if n == c.tramo_inicio { c.desde } else { 0 }
+    let hasta = if n == c.tramo_fin { c.hasta } else { texto.len() }
+    if desde > hasta || hasta > texto.len() || !texto.is_char_boundary(desde) || !texto.is_char_boundary(hasta) { return html"$texto" }
+    let (antes, dentro, despues) = (texto[0..desde].clone(), texto[desde..hasta].clone(), texto[hasta..texto.len()].clone())
+    // Solo la primera marca lleva el nombre al que apunta el enlace.
+    if n == c.tramo_inicio { return html"""
+${antes}<mark id="cita">$dentro</mark>$despues
+""" }
+    html"$antes<mark>$dentro</mark>$despues"
+}

@@ -5,7 +5,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
             let configuracion = Configuracion.leer()?
-            provide { Almacen.EnDisco(configuracion.datos), Programas.DelSistema(configuracion.programas) } {
+            provide { Almacen.EnDisco(configuracion.datos), Programas.DelSistema(configuracion.programas, programas_entorno()) } {
                 servir(configuracion)?
             }
             0
@@ -58,6 +58,7 @@ priv fn servir(configuracion: Configuracion) -> ()
                 recogida_atender(Recogida {
                     carpeta: std.path.join(configuracion.datos, "de-paso"),
                     espera_ms: configuracion.espera_ms,
+                    pausa_ms: configuracion.pausa_ms,
                 })
             }
             defer std.tasks.Task.cancel(move recogida)

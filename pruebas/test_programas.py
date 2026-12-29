@@ -28,6 +28,7 @@ class Programas(PruebaConServidor):
             "programas": [
                 {"nombre": "yt-dlp", "disponible": True, "detalle": "2099.01.01-falso"},
                 {"nombre": "curl", "disponible": True, "detalle": "curl 99.0-falso"},
+                {"nombre": "chromium", "disponible": True, "detalle": "Chromium 99.0-falso"},
                 {"nombre": "claude", "disponible": True, "detalle": "99.1-falso (Claude Code)"},
                 {"nombre": "codex", "disponible": False, "detalle": "no está instalado"},
             ]

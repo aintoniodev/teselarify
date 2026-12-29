@@ -12,6 +12,7 @@ pub struct Recogida {
     /// Carpeta para archivos de paso.
     pub carpeta: str
     pub espera_ms: u64
+    pub pausa_ms: u64
 }
 
 /// Atiende investigaciones hasta que se cancela la tarea.
@@ -108,6 +109,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
         desde: recogida_desde(p),
         carpeta: r.carpeta.clone(),
         espera_ms: r.espera_ms,
+        pausa_ms: r.pausa_ms,
     }
     if !canal.buscado {
         recogida_preparar_carpeta(r.carpeta)?

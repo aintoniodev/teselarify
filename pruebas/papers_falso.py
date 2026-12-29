@@ -32,14 +32,17 @@ def opcion(nombre):
     return argumentos[argumentos.index(nombre) + 1]
 
 
-if argumentos[0] != "-q":
+if argumentos[0] not in ("-q", "--disable"):
     salir("falso: iba a leer la configuración del usuario", 91)
-if opcion("--proto") != "=https" or opcion("--proto-redir") != "=https":
+if opcion("--proto") != "=https":
     salir("falso: solo HTTPS", 92)
-if not 0 < int(opcion("--max-redirs")) <= 5 or not 0 < int(opcion("--max-filesize")) <= 64 * 1024 * 1024:
-    salir("falso: sin límite de redirecciones o de tamaño", 93)
+if "--globoff" not in argumentos or not 0 < int(opcion("--max-filesize")) <= 10_000_000:
+    salir("falso: falta el tamaño máximo o una dirección podría convertirse en varias", 93)
+if {"--location", "-L", "--cookie", "-b", "--netrc", "-n", "--user", "-u"} & set(argumentos):
+    salir("falso: ni redirecciones ni sesiones", 97)
 
-url = urllib.parse.urlsplit(opcion("--url"))
+[direccion] = argumentos[argumentos.index("--") + 1 :]
+url = urllib.parse.urlsplit(direccion)
 consulta = {k: v[0] for k, v in urllib.parse.parse_qs(url.query, strict_parsing=True).items()}
 with open(sys.argv[2], "a") as registro:
     registro.write(
@@ -91,7 +94,8 @@ elif modo.startswith("http:"):
     codigo = int(numero)
 sys.stdout.write(cuerpo)
 sys.stdout.flush()
-# Lo que curl escribiría con --write-out, si se le pidió el código por la salida de errores.
-if opcion("--write-out") != "%{stderr}\\n%{http_code}":
-    salir("falso: no se pidió el código de respuesta", 96)
-sys.stderr.write(f"\n{codigo}")
+formato = opcion("--write-out")
+if not formato.startswith("%{stderr}"):
+    salir("falso: el código de respuesta se mezclaría con el contenido", 96)
+formato = formato.removeprefix("%{stderr}").replace("\\n", "\n")
+sys.stderr.write(formato.replace("%{http_code}", str(codigo)).replace("%{redirect_url}", ""))
