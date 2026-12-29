@@ -1,0 +1,495 @@
+/// Lo que lleva un informe exportado, sea cual sea el formato.
+///
+/// Aquí se decide qué secciones hay y qué dicen. `exportar_html.blood` y `exportar_markdown.blood`
+/// solo les dan forma: una sección nueva del informe se añade en `exportar_secciones` y sale en los
+/// tres formatos.
+namespace teselarify
+
+pub struct Exportacion {
+    pub tema: str
+    pub objetivo: str
+    pub idioma: str
+    /// Cuándo se guardó el informe.
+    pub creado_en: str
+    pub incompleta: bool
+    /// Van los textos enteros de las fuentes, además de los fragmentos citados.
+    pub con_textos: bool
+    pub secciones: Vec<Seccion>
+    /// Por número y sin saltos.
+    pub fuentes: Vec<FuenteExportada>
+}
+
+pub struct Seccion {
+    /// Su nombre en los enlaces del archivo.
+    pub clave: str
+    pub titulo: str
+    pub nota: str = ""
+    /// Lo que se dice si no tiene bloques.
+    pub vacia: str = "Las fuentes no dan para esta sección."
+    pub bloques: Vec<Bloque>
+}
+
+pub struct Bloque {
+    pub titulo: str = ""
+    pub detalle: str = ""
+    pub parrafos: Vec<Parrafo> = []
+    pub citas: Vec<Cita> = []
+    pub elementos: Vec<Elemento> = []
+    pub puntos: Vec<Afirmacion> = []
+}
+
+pub struct Parrafo {
+    pub etiqueta: str = ""
+    pub texto: str
+}
+
+pub struct Elemento {
+    pub texto: str
+    /// Vacía, sin enlace. Hay que pasarla por `exportar_direccion`.
+    pub enlace: str = ""
+    pub detalle: str = ""
+}
+
+pub struct FuenteExportada {
+    pub ficha: Fuente
+    /// Lo que se cita de ella, en el informe y en su guía.
+    pub fragmentos: Vec<Fragmento>
+    /// Las partes de su guía, si ya está escrita.
+    pub guia: Vec<Seccion>
+    pub notas: NotasDeVideo
+    /// Vacío si no se piden los textos enteros.
+    pub tramos: Vec<Tramo>
+}
+
+/// Una cita con algo de lo que tiene alrededor.
+pub struct Fragmento {
+    /// Los de las citas que lo usan. Las de las guías siguen la cuenta de las del informe.
+    pub numeros: Vec<i64>
+    pub inicio_ms: Option<i64>
+    pub antes: str
+    pub texto: str
+    pub despues: str
+    /// Sale de lo que vio Gemini y no de lo que dice la fuente.
+    pub de_notas: bool
+}
+
+pub struct NoExportable {
+    pub existe: bool
+    pub motivo: str
+}
+
+priv struct CitaDeFuente {
+    cita: Cita
+    de_notas: bool
+}
+
+/// Lee todo lo que hace falta. No sale nada de la carpeta de datos ni del servidor.
+pub fn exportar_preparar(id: i64, con_textos: bool) -> Exportacion needs { Almacen } fails { FalloAlmacen, NoExportable } {
+    let .Some(i) = Almacen.investigacion(id)? else { fail NoExportable { existe: false, motivo: "No existe la investigación $id." } }
+    let .Some(g) = Almacen.informe(id)? else { fail NoExportable { existe: true, motivo: "La investigación $id todavía no tiene informe que exportar." } }
+    let informe = g.informe.clone()
+    let citas: Vec<CitaDeFuente> = []
+    let siguiente: i64 = 0
+    informe_recorrer(mut informe, { parte, mut lista =>
+        for n in 0..lista.len() {
+            siguiente += 1
+            lista[n].numero = siguiente
+            citas.push(CitaDeFuente { cita: lista[n].clone(), de_notas: parte.seccion == SECCION_VISUAL })
+        }
+    })
+    let fuentes: Vec<FuenteExportada> = []
+    for f in Almacen.fuentes(id, 1, 1000)?.fuentes {
+        let suyas: Vec<CitaDeFuente> = []
+        for c in citas {
+            if c.cita.fuente == f.numero { suyas.push(c.clone()) }
+        }
+        let guia: Vec<Seccion> = []
+        if Almacen.guia(id, f.numero)? is .Some(guardada) {
+            let suya = guardada.guia.clone()
+            guia_recorrer(mut suya, { _, mut lista =>
+                for n in 0..lista.len() {
+                    siguiente += 1
+                    lista[n].numero = siguiente
+                    suyas.push(CitaDeFuente { cita: lista[n].clone(), de_notas: false })
+                }
+            })
+            guia = exportar_guia(suya)
+        }
+        let del_texto = con_textos
+        for c in suyas { del_texto = del_texto || !c.de_notas }
+        let tramos: Vec<Tramo> = if del_texto { Almacen.texto_de_fuente(id, f.numero)? } else { [] }
+        let notas = Almacen.notas_de_video(id, f.numero)?
+        let fragmentos: Vec<Fragmento> = []
+        for n in 0..suyas.len() {
+            let c = suyas[n]
+            let repetida = false
+            let numeros: Vec<i64> = []
+            for k in 0..suyas.len() {
+                if !exportar_mismo_lugar(suyas[k], c) { continue }
+                repetida = repetida || k < n
+                numeros.push(suyas[k].cita.numero)
+            }
+            if repetida { continue }
+            let g = if c.de_notas { exportar_fragmento(c.cita, notas.notas, true) } else { exportar_fragmento(c.cita, tramos, false) }
+            g.numeros = numeros
+            fragmentos.push(g)
+        }
+        let ficha = f.clone()
+        ficha.sin_texto = exportar_sin_rutas(f.sin_texto)
+        fuentes.push(FuenteExportada { ficha, fragmentos, guia, notas, tramos: if con_textos { exportar_parrafos(tramos) } else { [] } })
+    }
+    let secciones = exportar_secciones(informe)
+    secciones.push(exportar_huecos(i, fuentes))
+    secciones.push(exportar_reparto(i))
+    Exportacion {
+        tema: i.tema.clone(),
+        objetivo: i.objetivo.clone(),
+        idioma: i.idioma.clone(),
+        creado_en: g.creado_en.clone(),
+        incompleta: i.estado == "incompleta",
+        con_textos,
+        secciones,
+        fuentes,
+    }
+}
+
+// --- El informe ---
+
+priv fn exportar_secciones(r: Informe) -> Vec<Seccion> {
+    let acciones: Vec<Bloque> = []
+    for a in r.acciones {
+        acciones.push(Bloque {
+            titulo: a.titulo.clone(),
+            detalle: "prioridad ${a.prioridad}",
+            parrafos: [Parrafo { texto: a.recomendacion.clone() }, Parrafo { etiqueta: "Impacto esperado", texto: a.impacto_esperado.clone() }],
+            citas: a.citas.clone(),
+        })
+    }
+    let playbook: Vec<Bloque> = []
+    for n in 0..r.playbook.len() {
+        let p = r.playbook[n]
+        playbook.push(Bloque {
+            titulo: "${n + 1}. ${p.paso}",
+            parrafos: [Parrafo { texto: p.accion.clone() }, Parrafo { etiqueta: "Por qué", texto: p.motivo.clone() }],
+            citas: p.citas.clone(),
+        })
+    }
+    let contrarias: Vec<Bloque> = []
+    for c in r.contrarias {
+        contrarias.push(Bloque { titulo: c.opinion.clone(), parrafos: [Parrafo { etiqueta: "Por qué importa", texto: c.por_que_importa.clone() }], citas: c.citas.clone() })
+    }
+    let visuales: Vec<Bloque> = []
+    for v in r.visuales {
+        visuales.push(Bloque { titulo: v.hallazgo.clone(), parrafos: [Parrafo { etiqueta: "Por qué importa", texto: v.por_que_importa.clone() }], citas: v.citas.clone() })
+    }
+    let sintesis: Vec<Bloque> = []
+    for a in r.sintesis {
+        sintesis.push(Bloque { titulo: a.titulo.clone(), parrafos: [Parrafo { texto: a.resumen.clone() }], citas: a.citas.clone(), puntos: a.puntos.clone() })
+    }
+    let siguientes: Vec<Bloque> = []
+    for s in r.siguientes { siguientes.push(Bloque { titulo: s.tema.clone(), parrafos: [Parrafo { texto: s.motivo.clone() }] }) }
+    [
+        Seccion { clave: "veredicto", titulo: "Veredicto", bloques: [Bloque { parrafos: [Parrafo { texto: r.veredicto.texto.clone() }], citas: r.veredicto.citas.clone() }] },
+        Seccion { clave: "acciones", titulo: "Acciones", bloques: acciones },
+        Seccion { clave: "playbook", titulo: "Playbook", bloques: playbook },
+        Seccion { clave: "consenso", titulo: "Consenso", bloques: exportar_consenso(r) },
+        Seccion { clave: "contrarias", titulo: "Opiniones contrarias", bloques: contrarias },
+        Seccion {
+            clave: "visuales",
+            titulo: "Hallazgos visuales",
+            nota: if visuales.is_empty() { "" } else { "Citan las notas de Gemini, que son su interpretación de lo que aparece en pantalla." },
+            vacia: "No se vio ningún vídeo o no mostró nada que destacar.",
+            bloques: visuales,
+        },
+        Seccion { clave: "sintesis", titulo: "Síntesis", bloques: sintesis },
+        Seccion { clave: "siguientes", titulo: "Siguientes investigaciones", bloques: siguientes },
+    ]
+}
+
+priv fn exportar_consenso(r: Informe) -> Vec<Bloque> {
+    let bloques: Vec<Bloque> = []
+    for c in r.consenso {
+        let b = Bloque { titulo: c.afirmacion.clone(), parrafos: [Parrafo { texto: c.explicacion.clone() }], citas: c.citas.clone() }
+        if c.recuento is .Some(cuenta) {
+            b.parrafos.push(Parrafo { etiqueta: "${cuenta.menciones} menciones", texto: cuenta.explicacion.clone() })
+            for g in cuenta.grupos {
+                let nombre = if g.fuentes.len() == 1 { "Fuente" } else { "Fuentes" }
+                let razones: Vec<str> = []
+                for u in g.uniones {
+                    let quien = if u.propuesta_por == "agente" { "propuesto por el agente" } else { "comprobado por Teselarify" }
+                    razones.push("Fuentes ${exportar_numeros(u.fuentes)}: ${u.motivo} ($quien)")
+                }
+                if !g.sin_confirmar.is_empty() { razones.push("Sin confirmar: ${g.sin_confirmar}.") }
+                b.elementos.push(Elemento { texto: "Un origen: $nombre ${exportar_numeros(g.fuentes)}", detalle: std.text.join(razones, " ") })
+            }
+        } else {
+            b.parrafos.push(Parrafo { texto: "Este informe es anterior al recuento de orígenes: sus fuentes pueden copiarse entre sí." })
+        }
+        bloques.push(b)
+    }
+    if !r.origenes_comunes.is_empty() {
+        let propuestas: Vec<Elemento> = []
+        for o in r.origenes_comunes { propuestas.push(Elemento { texto: "Fuentes ${exportar_numeros(o.fuentes)}: ${o.motivo}" }) }
+        bloques.push(Bloque { titulo: "Orígenes comunes que propone el agente", elementos: propuestas })
+    }
+    bloques
+}
+
+/// Lo que el informe no pudo tener en cuenta.
+priv fn exportar_huecos(i: DetalleInvestigacion, fuentes: Vec<FuenteExportada>) -> Seccion {
+    let bloques: Vec<Bloque> = []
+    let motivo = exportar_sin_rutas(i.motivo)
+    if i.estado == "incompleta" || !motivo.is_empty() {
+        bloques.push(Bloque {
+            titulo: if i.estado == "incompleta" { "Investigación incompleta" } else { "Aviso" },
+            parrafos: [Parrafo { texto: if motivo.is_empty() { "Terminó antes de tiempo." } else { motivo } }],
+        })
+    }
+    let canales: Vec<Elemento> = []
+    let fallidas: i64 = 0
+    for c in i.canales {
+        fallidas += c.fallidas
+        if c.estado != "activo" || !c.motivo.is_empty() {
+            canales.push(Elemento { texto: "${canal_titulo(c.canal)}: ${c.estado}", detalle: exportar_sin_rutas(c.motivo) })
+        }
+    }
+    if !canales.is_empty() { bloques.push(Bloque { titulo: "Canales que faltaron o dieron menos", elementos: canales }) }
+    let videos: Vec<Elemento> = []
+    for v in i.videos.elegidos {
+        if v.estado != "visto" { videos.push(Elemento { texto: "Fuente ${v.fuente}: ${v.titulo}", detalle: "${v.estado}. ${exportar_sin_rutas(v.detalle)}" }) }
+    }
+    if !videos.is_empty() || !i.videos.aviso.is_empty() {
+        let b = Bloque { titulo: "Vídeos que no se vieron", elementos: videos }
+        if !i.videos.aviso.is_empty() { b.parrafos.push(Parrafo { texto: exportar_sin_rutas(i.videos.aviso) }) }
+        bloques.push(b)
+    }
+    if !i.faltan.is_empty() {
+        let faltan: Vec<Elemento> = []
+        for f in i.faltan {
+            faltan.push(Elemento { texto: "${canal_titulo(f.canal)}: ${f.titulo}", enlace: f.enlace.clone(), detalle: exportar_sin_rutas(f.motivo) })
+        }
+        let b = Bloque { titulo: "No se pudo recoger", elementos: faltan }
+        if fallidas > i.faltan.len().to_i64() { b.parrafos.push(Parrafo { texto: "Son $fallidas en total. Aquí van las ${i.faltan.len()} primeras." }) }
+        bloques.push(b)
+    }
+    let sin_texto: Vec<i64> = []
+    for f in fuentes {
+        if f.ficha.tipo_texto.is_empty() { sin_texto.push(f.ficha.numero) }
+    }
+    if !sin_texto.is_empty() {
+        bloques.push(Bloque { titulo: "Fuentes sin texto", parrafos: [Parrafo { texto: "No se pudieron leer ni citar: ${exportar_numeros(sin_texto)}." }] })
+    }
+    Seccion { clave: "huecos", titulo: "Lo que falta", vacia: "No consta que faltara nada de lo pedido.", bloques }
+}
+
+priv fn exportar_reparto(i: DetalleInvestigacion) -> Seccion {
+    let canales: Vec<Elemento> = []
+    for c in i.canales {
+        canales.push(Elemento { texto: "${canal_titulo(c.canal)}: ${c.recogidas} fuentes", detalle: "${c.descartadas} descartadas, ${c.fallidas} con fallo" })
+    }
+    Seccion { clave: "reparto", titulo: "Reparto por canal", bloques: [Bloque { elementos: canales }] }
+}
+
+priv fn exportar_guia(g: Guia) -> Vec<Seccion> {
+    let lecciones: Vec<Bloque> = []
+    for n in 0..g.lecciones.len() {
+        let l = g.lecciones[n]
+        lecciones.push(Bloque {
+            titulo: "${n + 1}. ${l.titulo}",
+            parrafos: [Parrafo { texto: l.explicacion.clone() }, Parrafo { etiqueta: "Cómo aplicarlo", texto: l.aplicacion.clone() }],
+            citas: l.citas.clone(),
+        })
+    }
+    let cifras: Vec<Bloque> = []
+    for c in g.cifras {
+        let b = Bloque { titulo: c.valor.clone(), parrafos: [Parrafo { texto: c.significado.clone() }], citas: c.citas.clone() }
+        if !c.aviso.is_empty() { b.parrafos.push(Parrafo { etiqueta: "Sin comprobar", texto: c.aviso.clone() }) }
+        cifras.push(b)
+    }
+    let trampas: Vec<Bloque> = []
+    for t in g.trampas {
+        trampas.push(Bloque { titulo: t.trampa.clone(), parrafos: [Parrafo { etiqueta: "Cómo evitarla", texto: t.como_evitarla.clone() }], citas: t.citas.clone() })
+    }
+    let pasos: Vec<Elemento> = []
+    for n in 0..g.pasos.len() { pasos.push(Elemento { texto: "${n + 1}. ${g.pasos[n]}" }) }
+    let nada = "La fuente no da ninguna."
+    [
+        Seccion { clave: "", titulo: "Idea central", bloques: [Bloque { parrafos: [Parrafo { texto: g.idea_central.texto.clone() }], citas: g.idea_central.citas.clone() }] },
+        Seccion { clave: "", titulo: "Lecciones", nota: if g.lecciones.len() < LECCIONES_MINIMAS { g.por_que_menos.clone() } else { "" }, bloques: lecciones },
+        Seccion { clave: "", titulo: "Cifras", vacia: nada.clone(), bloques: cifras },
+        Seccion { clave: "", titulo: "Trampas", vacia: nada.clone(), bloques: trampas },
+        Seccion { clave: "", titulo: "Lista de pasos", bloques: [Bloque { elementos: pasos }] },
+    ]
+}
+
+/// Todos, a diferencia de `origenes_numeros`, que los recorta para el panel.
+priv fn exportar_numeros(fuentes: Vec<i64>) -> str {
+    let lista: Vec<str> = []
+    for n in fuentes { lista.push("$n") }
+    std.text.join(lista, ", ")
+}
+
+/// Junta los subtítulos, de pocas palabras cada uno, en párrafos con el minuto del primero.
+priv fn exportar_parrafos(tramos: Vec<Tramo>) -> Vec<Tramo> {
+    let parrafos: Vec<Tramo> = []
+    let texto = ""
+    let inicio: Option<i64> = .None
+    for t in tramos {
+        // Lo que no lleva tiempo ya viene en párrafos.
+        if !texto.is_empty() && (texto.len() >= EXPORTAR_PARRAFO || t.inicio_ms.is_none() || inicio.is_none()) {
+            parrafos.push(Tramo { inicio_ms: inicio, texto })
+            texto = ""
+        }
+        if texto.is_empty() { inicio = t.inicio_ms } else { texto.push(" ") }
+        texto.push(t.texto)
+    }
+    if !texto.is_empty() { parrafos.push(Tramo { inicio_ms: inicio, texto }) }
+    parrafos
+}
+
+/// Bytes a partir de los que se empieza otro párrafo.
+const EXPORTAR_PARRAFO: u64 = 600
+
+// --- Fragmentos ---
+
+/// Bytes que se enseñan a cada lado de una cita.
+const EXPORTAR_CONTEXTO: u64 = 200
+
+priv fn exportar_mismo_lugar(a: CitaDeFuente, b: CitaDeFuente) -> bool {
+    a.de_notas == b.de_notas && a.cita.tramo_inicio == b.cita.tramo_inicio && a.cita.desde == b.cita.desde && a.cita.tramo_fin == b.cita.tramo_fin && a.cita.hasta == b.cita.hasta
+}
+
+priv fn exportar_fragmento(c: Cita, tramos: Vec<Tramo>, de_notas: bool) -> Fragmento {
+    let f = Fragmento { numeros: [c.numero], inicio_ms: c.inicio_ms, antes: "", texto: c.texto.clone(), despues: "", de_notas }
+    if c.tramo_inicio > c.tramo_fin || c.tramo_fin >= tramos.len() { return f }
+    let primero = tramos[c.tramo_inicio].texto.clone()
+    let ultimo = tramos[c.tramo_fin].texto.clone()
+    if c.desde > primero.len() || c.hasta > ultimo.len() || !primero.is_char_boundary(c.desde) || !ultimo.is_char_boundary(c.hasta) { return f }
+    let antes = primero[0..c.desde].clone()
+    let despues = ultimo[c.hasta..ultimo.len()].clone()
+    let a = c.tramo_inicio
+    let b = c.tramo_fin
+    // Dos notas seguidas hablan de momentos distintos: una no es contexto de la otra.
+    while !de_notas && a > 0 && antes.len() < EXPORTAR_CONTEXTO {
+        a -= 1
+        antes = "${tramos[a].texto} $antes"
+    }
+    while !de_notas && b + 1 < tramos.len() && despues.len() < EXPORTAR_CONTEXTO {
+        b += 1
+        despues = "$despues ${tramos[b].texto}"
+    }
+    let cortado_antes = !de_notas && a > 0
+    let cortado_despues = !de_notas && b + 1 < tramos.len()
+    if antes.len() > EXPORTAR_CONTEXTO {
+        let corte = antes.floor_char_boundary(antes.len() - EXPORTAR_CONTEXTO)
+        // Desde la primera palabra entera, si la hay.
+        antes = antes[antes.find_from(" ", corte) ?? corte..antes.len()].clone()
+        cortado_antes = true
+    }
+    if despues.len() > EXPORTAR_CONTEXTO {
+        let trozo = despues[0..despues.floor_char_boundary(EXPORTAR_CONTEXTO)].clone()
+        despues = trozo[0..trozo.rfind(" ") ?? trozo.len()].clone()
+        cortado_despues = true
+    }
+    f.antes = if cortado_antes { "…$antes" } else { antes }
+    f.despues = if cortado_despues { "$despues…" } else { despues }
+    f
+}
+
+/// El vídeo de YouTube en ese momento, si se puede enlazar.
+pub fn exportar_enlace_minuto(f: Fuente, inicio_ms: Option<i64>) -> Option<str> {
+    let .Some(ms) = inicio_ms else { return .None }
+    if f.canal != "youtube" || !f.enlace.contains("?") { return .None }
+    .Some(visual_enlace(f.enlace, ms))
+}
+
+// --- Lo que no puede salir ---
+
+/// La dirección si se puede enlazar, o nada. Solo páginas web, y sin nada que la corte.
+pub fn exportar_direccion(enlace: str) -> Option<str> {
+    let inicio = std.text.ascii_lower_str(enlace)
+    if !(inicio.starts_with("https://") || inicio.starts_with("http://")) { return .None }
+    for c in enlace.chars() {
+        if c <= 32 || c == 34 || c == 60 || c == 62 || c == 92 || c == 96 || exportar_invisible(c) { return .None }
+    }
+    .Some(enlace.clone())
+}
+
+/// Caracteres de control, y los que cambian el orden en que se lee el texto que tienen al lado.
+priv fn exportar_invisible(c: u32) -> bool {
+    (c < 32 && c != 9 && c != 10) || (c >= 127 && c < 160) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c == 0xFEFF
+}
+
+/// Quita los caracteres de `exportar_invisible`. Va a trozos: un archivo puede ocupar muchos megas.
+pub fn exportar_limpiar(texto: str) -> str {
+    let limpio = ""
+    let desde: u64 = 0
+    let n: u64 = 0
+    let total = texto.len()
+    while n < total {
+        let b = texto.byte(n)
+        // Los demás bytes no pueden empezar ninguno de ellos.
+        if (b >= 32 && b < 127) || b == 9 || b == 10 || (b > 127 && b != 0xC2 && b != 0xE2 && b != 0xEF) {
+            n += 1
+            continue
+        }
+        // Un texto válido trae completos los dos o tres bytes de estos caracteres.
+        let largo: u64 = if b < 128 { 1 } else if b == 0xC2 { 2 } else { 3 }
+        let segundo = if largo > 1 { texto.byte(n + 1) } else { 0 }
+        let tercero = if largo > 2 { texto.byte(n + 2) } else { 0 }
+        let sobra = b < 128
+            || (b == 0xC2 && segundo < 0xA0)
+            || (b == 0xE2 && segundo == 0x80 && tercero >= 0xAA && tercero <= 0xAE)
+            || (b == 0xE2 && segundo == 0x81 && tercero >= 0xA6 && tercero <= 0xA9)
+            || (b == 0xEF && segundo == 0xBB && tercero == 0xBF)
+        if sobra {
+            limpio.push(texto[desde..n])
+            desde = n + largo
+        }
+        n += largo
+    }
+    limpio.push(texto[desde..total])
+    limpio
+}
+
+/// Los motivos de un fallo pueden traer lo que escribió un programa, con carpetas de este
+/// ordenador o la dirección del servidor. No se aplica al texto de las fuentes.
+pub fn exportar_sin_rutas(texto: str) -> str {
+    let palabras: Vec<str> = []
+    // Una carpeta con espacios llega en varias palabras.
+    let en_ruta = false
+    for palabra in texto.split(" ") {
+        let baja = std.text.ascii_lower_str(palabra)
+        let web = baja.contains("https://") || baja.contains("http://")
+        let local = baja.contains("127.0.0.1") || baja.contains("localhost") || baja.contains("file:")
+        let ruta = !web && (exportar_empieza_ruta(baja) || (en_ruta && baja.contains("/")))
+        en_ruta = ruta || (en_ruta && !baja.contains("/") && !web && !palabra.ends_with(":") && !palabra.ends_with("."))
+        if local || ruta { palabras.push("[dato local]") } else { palabras.push(palabra.clone()) }
+    }
+    std.text.join(palabras, " ")
+}
+
+/// `/home/...`, `~/...` o lo mismo entre comillas o paréntesis, o detrás de `=` o `:`.
+priv fn exportar_empieza_ruta(palabra: str) -> bool {
+    if palabra.starts_with("/") || palabra.starts_with("~/") { return palabra.len() > 1 }
+    for signo in ["'", "\"", "(", "[", "«", "=", ":", "`", "<"] {
+        if palabra.contains("$signo/") || palabra.contains("$signo~/") { return true }
+    }
+    false
+}
+
+/// `teselarify-baterias-de-sodio.html`. Solo letras sin tilde, cifras y guiones.
+pub fn exportar_nombre(tema: str, extension: str) -> str {
+    let nombre = "teselarify"
+    let separar = true
+    for c in tema.chars() {
+        let letra = instagram_letra(c)
+        if letra.is_empty() || !std.text.is_ascii(letra) { separar = true; continue }
+        if nombre.len() > 70 { break }
+        if separar { nombre.push("-") }
+        separar = false
+        nombre.push(letra)
+    }
+    if nombre == "teselarify" { nombre = "teselarify-informe" }
+    "$nombre.$extension"
+}

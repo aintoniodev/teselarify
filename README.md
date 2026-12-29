@@ -67,6 +67,7 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 | `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
 | `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
+| `exportar_informe` | Da dónde descargar el informe en HTML, PDF o Markdown, o el Markdown por partes |
 | `obtener_guia` | Guía de lecciones de una fuente, o el encargo de escribirla con el texto por partes |
 | `entregar_guia` | Comprueba la guía y la guarda si todo está en la fuente; si no, da todos los errores |
 | `listar_guias_pedidas` | Guías pedidas desde el panel que faltan por escribir |
@@ -193,6 +194,25 @@ La escribe el agente y la comprueba Teselarify, con las mismas reglas de citas q
 
 Una guía guardada se devuelve sin escribir otra. Si pides rehacerla, la anterior se conserva hasta que haya una nueva válida.
 
+## Descargar el informe
+
+En la página de una investigación con informe, «Descargar el informe» lo da en tres formatos que se leen sin Teselarify. Todos llevan las mismas secciones, las fuentes con sus fragmentos citados, las notas de vídeo, las guías ya escritas y «Lo que falta»: canales que dieron menos, fuentes que fallaron o una investigación incompleta.
+
+- **HTML**: un solo archivo que funciona sin conexión y no pide nada a internet. Tiene índice, filtro de fuentes, tema claro y oscuro, y enlaces de cada cita a su fragmento y de vuelta.
+- **PDF**: lo crea Chromium a partir de ese HTML, sin ventana, sin red y con un perfil vacío. De uno en uno y en cinco minutos como mucho. Si no se puede, el panel explica cómo imprimirlo desde tu navegador.
+- **Markdown**: con las citas numeradas.
+
+Los textos completos de las fuentes van fuera si no marcas la casilla: son de sus autores y compartirlos puede no estar permitido. Aun así, cada cita conserva su fragmento con unos 200 caracteres a cada lado.
+
+El archivo lleva el tema, el objetivo y el texto de los fallos, sin las rutas de tus carpetas ni la dirección del servidor. El PDF dice además con qué versión de Chromium se hizo. Revísalo antes de compartirlo.
+
+Con 1.000 fuentes de 1.500 palabras, y el ordenador muy ocupado:
+
+| | HTML | Markdown | PDF |
+|---|---|---|---|
+| Sin los textos completos | 0,6 s, 1,4 MB | 0,5 s, 0,8 MB | 25 s, 7,5 MB, 333 páginas |
+| Con ellos | 0,7 s, 12 MB | 1,3 s, 11 MB | 158 s, 32 MB, 2.475 páginas |
+
 ## Seguridad
 
 Teselarify no pide contraseña: cualquier programa de tu ordenador puede usarlo. Desde fuera no se puede:
@@ -203,6 +223,8 @@ Teselarify no pide contraseña: cualquier programa de tu ordenador puede usarlo.
 
 El texto de las fuentes es de terceros y puede intentar dar órdenes al agente. Toda respuesta que lo lleva avisa de que son datos, y el panel lo escapa. El aviso ayuda, pero no garantiza que el agente lo respete: usa uno que pida permiso antes de tocar tus archivos.
 
+En el HTML descargado, el texto de las fuentes va escapado, solo se enlazan direcciones web y una política (CSP) impide que se ejecute nada que no sea su propio guion. En el Markdown se escapa todo lo que podría convertirse en un enlace o en HTML.
+
 La clave de Gemini solo la recibe `curl`, por su entrada estándar. No va en argumentos, registros, errores, base de datos ni informes, y ningún programa externo la hereda.
 
 ## Probar
@@ -212,7 +234,7 @@ La clave de Gemini solo la recibe `curl`, por su entrada estándar. No va en arg
 ./probar acceso       # solo las que llevan «acceso» en el nombre
 ```
 
-Hace falta Python 3, sin paquetes. Cada prueba arranca el programa de verdad con un puerto libre, datos temporales y programas externos falsos, y habla con él solo por HTTP y MCP. Para probar el binario de uso en vez del de desarrollo: `./compilar && python3 pruebas/ejecutar.py`.
+Hace falta Python 3, sin paquetes. Las pruebas de los archivos exportados usan además Chromium y `pdftotext` de verdad, sin red, y se saltan si no están. Cada prueba arranca el programa de verdad con un puerto libre, datos temporales y programas externos falsos, y habla con él solo por HTTP y MCP. Para probar el binario de uso en vez del de desarrollo: `./compilar && python3 pruebas/ejecutar.py`.
 
 Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compilar && python3 pruebas/real_gemini.py`: ve un solo vídeo corto, cita dos notas en un informe y confirma que la clave no queda en ningún archivo. Gasta entre una y tres peticiones de tu cuota.
 
@@ -255,12 +277,17 @@ Ninguna prueba llama a Gemini. Para comprobarlo de verdad con tu clave, `./compi
 | `src/panel_origenes.blood` | Menciones y orígenes en el panel |
 | `src/panel_guia.blood` | La guía en el panel |
 | `src/servidor_guia.blood` | Rutas de la guía, y dónde se iniciará un agente (#12) |
+| `src/exportar.blood` | Qué lleva un informe exportado y qué no puede salir |
+| `src/exportar_html.blood`, `src/exportar_markdown.blood`, `src/exportar_pdf.blood` | Los tres formatos |
+| `src/servidor_exportar.blood`, `src/panel_exportar.blood`, `src/mcp_exportar.blood` | La descarga, su formulario y su herramienta |
 | `src/almacen.blood` | Datos guardados, en SQLite |
 | `src/almacen_videos.blood` | Vídeos elegidos, notas y uso de Gemini |
 | `src/almacen_guia.blood` | Guías guardadas y pedidas |
 | `src/programas.blood` | La única pieza que lanza programas externos |
 | `pruebas/arnes.py` | Servidor de prueba y programas falsos |
 | `pruebas/medir_origenes.py` | Mide el recuento con 1.000 fuentes largas |
+| `pruebas/navegador.py` | Un Chromium de verdad para abrir lo exportado |
+| `pruebas/medir_exportar.py` | Mide la exportación con 1.000 fuentes |
 | `pruebas/ytdlp_falso.py` | El yt-dlp de las pruebas |
 | `pruebas/real_gemini.py` | Una comprobación con YouTube y Gemini de verdad |
 | `pruebas/gemini_falso.py` | El `curl` de las pruebas de Gemini |

@@ -1,0 +1,28 @@
+/// Descargar el informe desde el panel.
+namespace teselarify
+
+pub fn panel_exportar(id: i64) -> html.Html {
+    html"""
+        <form method="get" action="/investigaciones/$id/exportar">
+        <h2>Descargar el informe</h2>
+        <p><button name="formato" value="html">HTML</button> <button name="formato" value="pdf">PDF</button> <button name="formato" value="markdown">Markdown</button></p>
+        <p><label><input type="checkbox" name="transcripciones" value="si"> Incluir los textos completos de las fuentes</label></p>
+        <p class="estado">Los textos son de sus autores, y compartirlos enteros puede no estar permitido. Sin ellos, cada cita conserva su fragmento con algo de contexto. El PDF necesita Chromium y puede tardar.</p>
+        </form>
+        """
+}
+
+/// Qué hacer si no se puede crear el PDF aquí.
+pub fn panel_exportar_sin_pdf(id: i64, con_textos: bool, motivo: str) -> html.Html {
+    let textos = if con_textos { "&transcripciones=si" } else { "" }
+    let descarga = "/investigaciones/$id/exportar?formato=html$textos"
+    panel_pagina("No se ha creado el PDF", html"""
+        <p class="fallo">$motivo</p>
+        <p>También puedes crearlo con tu navegador:</p>
+        <ol>
+        <li><a href="$descarga">Descarga el informe en HTML</a> y ábrelo.</li>
+        <li>Pulsa «Imprimir o guardar como PDF» y elige guardar como PDF.</li>
+        </ol>
+        <p><a href="/investigaciones/$id">Volver a la investigación</a></p>
+        """)
+}

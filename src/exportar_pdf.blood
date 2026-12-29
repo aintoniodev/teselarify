@@ -1,0 +1,69 @@
+/// El PDF: Chromium sin ventana imprime el mismo HTML que se descarga.
+namespace teselarify
+
+pub enum FalloDePdf {
+    /// Se está creando otro.
+    Ocupado
+    NoSePudo { motivo: str }
+}
+
+pub shareable service Imprenta {
+    /// De uno en uno: con muchas fuentes tarda, y solo hay cuatro hilos para contestar.
+    fn imprimir(documento: str) -> Vec<u8> fails { FalloDePdf };
+}
+
+/// `carpeta` es de paso y se vacía cada vez.
+pub layer Imprenta.ConChromium(carpeta: str): Imprenta needs { Programas, std.sys.Fs } {
+    let en_marcha: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn imprimir(documento: str) -> Vec<u8> fails { FalloDePdf } {
+        defer { let _ = en_marcha.fetch_sub(1, .AcqRel) }
+        if en_marcha.fetch_add(1, .AcqRel) > 0 { fail .Ocupado }
+        let resultado = try pdf_imprimir(carpeta, documento)
+        // Lleva el informe entero y el perfil del navegador. Si algo queda, se borra la próxima vez.
+        let _ = try std.sys.Fs.remove_tree(carpeta)
+        match resultado {
+            .Ok(bytes) => bytes.clone(),
+            .Err(fallo) => fail fallo.clone(),
+        }
+    }
+}
+
+const PDF_LIMITE_MS: u64 = 300_000
+
+priv fn pdf_imprimir(carpeta: str, documento: str) -> Vec<u8> needs { Programas, std.sys.Fs } fails { FalloDePdf } {
+    try {
+        if std.sys.Fs.exists(carpeta)? { std.sys.Fs.remove_tree(carpeta)? }
+        std.sys.Fs.make_dir_all(carpeta)?
+        std.sys.Fs.write(std.path.join(carpeta, "informe.html"), std.bytes.of_str(documento))?
+    } catch {
+        std.sys.IoError { kind, .. } => fail .NoSePudo { motivo: "no se pudo escribir en la carpeta de datos ($kind)." }
+    }
+    let orden = Orden {
+        programa: "chromium",
+        argumentos: [
+            "--headless", "--user-data-dir=navegador", "--disable-extensions", "--disable-sync",
+            "--disable-background-networking", "--disable-component-update", "--disable-breakpad",
+            "--password-store=basic", "--no-first-run",
+            // El archivo no pide nada y su política lo impide. Además, aquí no hay red.
+            "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
+            "--no-pdf-header-footer", "--generate-pdf-document-outline", "--print-to-pdf=informe.pdf", "informe.html",
+        ],
+        limite_ms: PDF_LIMITE_MS,
+        max_salida: 1_048_576,
+        carpeta: carpeta.clone(),
+        casa: std.path.join(carpeta, "casa"),
+    }
+    match try Programas.ejecutar(orden) {
+        .Ok(s) => {
+            if !(s.fin is .Code(0)) { fail .NoSePudo { motivo: "Chromium terminó con un error." } }
+        }
+        .Err(fallo) => fail .NoSePudo { motivo: "Chromium ${fallo.explicar()}." },
+    }
+    let .Ok(bytes) = try std.sys.Fs.read(std.path.join(carpeta, "informe.pdf")) else {
+        fail .NoSePudo { motivo: "Chromium no dejó ningún PDF." }
+    }
+    let inicio = std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), 5)])
+    if inicio != "%PDF-" { fail .NoSePudo { motivo: "Chromium dejó un PDF que no vale." } }
+    bytes
+}

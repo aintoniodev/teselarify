@@ -1,0 +1,79 @@
+/// La herramienta con la que un agente exporta el informe.
+namespace teselarify
+
+const MCP_EXPORTAR_DESCRIPCION: str = "Exporta el informe de una investigación en un archivo que se lee sin Teselarify. En markdown da el texto por partes: si `siguiente` no es nulo, pide desde ahí la que sigue. En los tres formatos, `descarga` es la dirección del archivo entero en este ordenador: para guardarlo, descárgalo de ahí (por ejemplo, con curl -OJ) o dásela al usuario, sin leerlo. Los textos completos de las fuentes van fuera salvo con `transcripciones`: son de sus autores y compartirlos puede no estar permitido, así que inclúyelos solo si el usuario los pide."
+
+const MCP_EXPORTAR: str = r#"{"type":"object","properties":{"id":{"type":"integer","description":"Número de la investigación."},"formato":{"type":"string","enum":["html","pdf","markdown"],"default":"markdown"},"transcripciones":{"type":"boolean","default":false,"description":"Incluye los textos completos de las fuentes. Sin ellos, cada cita conserva su fragmento con algo de contexto."},"desde":{"type":"integer","minimum":0,"default":0,"description":"Solo en markdown: por dónde seguir, según `siguiente`."}},"required":["id"],"additionalProperties":false}"#
+
+@derive(std.Json)
+priv struct ArgumentosExportar { id: i64, formato: str = "markdown", transcripciones: bool = false, desde: i64 = 0 }
+
+@derive(std.Json)
+priv struct InformeExportado {
+    aviso: str = AVISO_DE_TERCEROS
+    id: i64
+    formato: str
+    archivo: str
+    descarga: str
+    /// Lo que conviene saber antes de usarlo.
+    nota: str
+    /// Una parte, solo en markdown.
+    texto: Option<str>
+    /// Bytes de todo el texto.
+    total: Option<u64>
+    siguiente: Option<u64>
+}
+
+/// `anfitrion` es donde escucha Teselarify, ya comprobado al aceptar la petición.
+priv fn mcp_exportar(a: ArgumentosExportar, anfitrion: str) -> InformeExportado needs { Almacen, Programas } fails { ErrorDeUso, FalloAlmacen } {
+    let extension = match a.formato {
+        "html" => "html",
+        "pdf" => "pdf",
+        "markdown" => "md",
+        _ => fail ErrorDeUso { motivo: "«formato» tiene que ser html, pdf o markdown." },
+    }
+    let i = mcp_consultar(a.id)?
+    if Almacen.informe(a.id)?.is_none() { fail ErrorDeUso { motivo: "La investigación ${a.id} todavía no tiene informe que exportar." } }
+    let notas: Vec<str> = []
+    if a.transcripciones { notas.push("Incluye los textos completos de las fuentes: compartirlos puede no estar permitido.") }
+    if a.formato == "pdf" {
+        let chromium = programas_estado("chromium")
+        notas.push(if chromium.disponible {
+            "Se crea al descargarlo. Con muchas fuentes puede tardar minutos."
+        } else {
+            "Ahora no se puede crear: Chromium no está disponible (${chromium.detalle}). El usuario puede descargar el HTML, abrirlo y usar «Imprimir o guardar como PDF»."
+        })
+    }
+    let textos = if a.transcripciones { "&transcripciones=si" } else { "" }
+    let r = InformeExportado {
+        id: a.id,
+        formato: a.formato.clone(),
+        archivo: exportar_nombre(i.tema, extension),
+        descarga: "http://$anfitrion/investigaciones/${a.id}/exportar?formato=${a.formato}$textos",
+        nota: std.text.join(notas, " "),
+        texto: .None,
+        total: .None,
+        siguiente: .None,
+    }
+    if a.formato != "markdown" { return r }
+    let entero = exportar_markdown(exportar_preparar(a.id, a.transcripciones) catch {
+        NoExportable { motivo, .. } => fail ErrorDeUso { motivo },
+        FalloAlmacen { motivo } => fail FalloAlmacen { motivo },
+    })
+    let desde = if a.desde > 0 { a.desde.to_u64() } else { 0 }
+    if desde > entero.len() || !entero.is_char_boundary(desde) { fail ErrorDeUso { motivo: "«desde» tiene que ser 0 o el `siguiente` de la parte anterior." } }
+    let hasta = mcp_exportar_corte(entero, desde)
+    r.texto = .Some(entero[desde..hasta].clone())
+    r.total = .Some(entero.len())
+    r.siguiente = if hasta < entero.len() { .Some(hasta) } else { .None }
+    r
+}
+
+/// Dónde acaba la parte: en el último fin de línea que quepa.
+priv fn mcp_exportar_corte(texto: str, desde: u64) -> u64 {
+    if texto.len() - desde <= MCP_PARTE { return texto.len() }
+    let tope = texto.floor_char_boundary(desde + MCP_PARTE)
+    let corte = tope
+    while corte > desde && texto.byte(corte - 1) != 10 { corte -= 1 }
+    if corte > desde { corte } else { tope }
+}

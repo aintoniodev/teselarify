@@ -1,0 +1,353 @@
+/// El informe en un solo archivo HTML, que se lee sin conexión y sin Teselarify.
+///
+/// El texto de las fuentes no puede ejecutar nada por dos motivos: las plantillas lo escapan, y el
+/// archivo lleva una política (CSP) que solo deja usar el guion y el estilo de aquí, por su huella,
+/// y no permite ninguna petición.
+namespace teselarify
+
+/// `para_imprimir` lo deja sin guion y con todo desplegado.
+pub fn exportar_html(e: Exportacion, para_imprimir: bool) -> str {
+    let indice: Vec<html.Html> = []
+    let secciones: Vec<html.Html> = []
+    for s in e.secciones {
+        indice.push(html"<li><a href='#${s.clave}'>${s.titulo}</a></li>")
+        secciones.push(html"""
+<section id="${s.clave}" lang="${e.idioma}">
+<h2>${s.titulo}</h2>
+${exportar_html_seccion(e, s, 3)}
+</section>
+""")
+    }
+    let canales: Vec<str> = []
+    let fuentes: Vec<html.Html> = []
+    for f in e.fuentes {
+        let titulo = canal_titulo(f.ficha.canal)
+        if !canales.contains(titulo) { canales.push(titulo) }
+        fuentes.push(exportar_html_fuente(e, f, para_imprimir))
+    }
+    let opciones: Vec<html.Html> = []
+    for c in canales { opciones.push(html"<option>$c</option>") }
+    let objetivo = if e.objetivo.is_empty() { html.Html.empty() } else { html"<p>${e.objetivo}</p>" }
+    let incompleta = if e.incompleta { html"<p class='aviso'>La investigación terminó incompleta. <a href='#huecos'>Qué falta</a></p>" } else { html.Html.empty() }
+    let textos = if e.con_textos {
+        "Incluye los textos completos de las fuentes, que son de sus autores: compartirlos puede no estar permitido."
+    } else {
+        "No incluye los textos completos de las fuentes. Cada cita conserva su fragmento con algo de contexto."
+    }
+    let documento = html"""
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+${exportar_html_politica(para_imprimir)}
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${e.tema}</title>
+${html.Html.raw_trusted("<style>$EXPORTAR_ESTILO</style>")}
+</head>
+<body>
+<header>
+<p class="ficha">Informe de Teselarify · <time datetime="${e.creado_en}">${e.creado_en}</time> · ${e.fuentes.len()} fuentes</p>
+<h1>${e.tema}</h1>
+$objetivo
+$incompleta
+<p class="ficha">$textos</p>
+<p class="botones" data-con-guion hidden><button type="button" id="tema">Cambiar el tema</button> <button type="button" id="imprimir">Imprimir o guardar como PDF</button></p>
+</header>
+<div class="cuerpo">
+<nav aria-label="Índice"><ol>$indice<li><a href="#fuentes">Fuentes</a></li></ol></nav>
+<main>
+$secciones
+<section id="fuentes">
+<h2>Fuentes</h2>
+<div class="filtro" data-con-guion hidden>
+<label>Buscar <input type="search" id="buscar" placeholder="Título, autor o número"></label>
+<label>Canal <select id="canal"><option value="">Todos</option>$opciones</select></label>
+<label><input type="checkbox" id="citadas"> Solo las citadas</label>
+<output id="cuenta"></output>
+</div>
+$fuentes
+</section>
+</main>
+</div>
+${html.Html.raw_trusted(if para_imprimir { "" } else { "<script>$EXPORTAR_GUION</script>" })}
+</body>
+</html>
+"""
+    exportar_limpiar(documento.as_str())
+}
+
+/// Va antes que el estilo y el guion: solo vale para lo que tiene detrás.
+priv fn exportar_html_politica(sin_guion: bool) -> html.Html {
+    let guion = if sin_guion { "none" } else { exportar_html_huella(EXPORTAR_GUION) }
+    let politica = "default-src 'none'; script-src '$guion'; style-src '${exportar_html_huella(EXPORTAR_ESTILO)}'; base-uri 'none'; form-action 'none'"
+    html.Html.raw_trusted("<meta http-equiv=\"Content-Security-Policy\" content=\"$politica\">")
+}
+
+priv fn exportar_html_huella(texto: str) -> str {
+    let huella = std.crypto.sha256(std.bytes.of_str(texto))
+    "sha256-${std.enc.base64_str(huella[0..huella.len()], .Standard)}"
+}
+
+/// Los títulos de los bloques son de `nivel`.
+priv fn exportar_html_seccion(e: Exportacion, s: Seccion, nivel: u64) -> html.Html {
+    let partes: Vec<html.Html> = []
+    if !s.nota.is_empty() { partes.push(html"<p class='ficha'>${s.nota}</p>") }
+    if s.bloques.is_empty() { partes.push(html"<p class='ficha'>${s.vacia}</p>") }
+    for b in s.bloques { partes.push(exportar_html_bloque(e, b, nivel)) }
+    html"$partes"
+}
+
+priv fn exportar_html_bloque(e: Exportacion, b: Bloque, nivel: u64) -> html.Html {
+    let partes: Vec<html.Html> = []
+    if !b.titulo.is_empty() {
+        let detalle = if b.detalle.is_empty() { html.Html.empty() } else { html" <span class='ficha'>${b.detalle}</span>" }
+        partes.push(exportar_html_titulo(nivel, html"${b.titulo}$detalle"))
+    }
+    for p in b.parrafos {
+        partes.push(if p.etiqueta.is_empty() { html"<p dir='auto'>${p.texto}</p>" } else { html"<p dir='auto'><b>${p.etiqueta}:</b> ${p.texto}</p>" })
+    }
+    if !b.elementos.is_empty() {
+        let filas: Vec<html.Html> = []
+        for x in b.elementos {
+            let detalle = if x.detalle.is_empty() { html.Html.empty() } else { html"<br><span class='ficha'>${x.detalle}</span>" }
+            filas.push(html"<li dir='auto'>${exportar_html_enlace(x.enlace, x.texto)}$detalle</li>")
+        }
+        partes.push(html"<ul class='elementos'>$filas</ul>")
+    }
+    partes.push(exportar_html_citas(e, b.citas))
+    if !b.puntos.is_empty() {
+        let filas: Vec<html.Html> = []
+        for p in b.puntos { filas.push(html"<li dir='auto'>${p.texto}${exportar_html_citas(e, p.citas)}</li>") }
+        partes.push(html"<ul class='puntos'>$filas</ul>")
+    }
+    html"""
+<div class="bloque">$partes</div>
+"""
+}
+
+priv fn exportar_html_titulo(nivel: u64, contenido: html.Html) -> html.Html {
+    html.Html.concat([html.Html.raw_trusted("<h$nivel dir=\"auto\">"), contenido.clone(), html.Html.raw_trusted("</h$nivel>")])
+}
+
+/// Cada cita lleva a su fragmento, y de él se vuelve a ella.
+priv fn exportar_html_citas(e: Exportacion, citas: Vec<Cita>) -> html.Html {
+    if citas.is_empty() { return html.Html.empty() }
+    let filas: Vec<html.Html> = []
+    for c in citas {
+        let titulo = ""
+        let idioma = ""
+        if exportar_fuente(e, c.fuente) is .Some(n) {
+            titulo = texto_recortar(e.fuentes[n].ficha.titulo, 120)
+            idioma = e.fuentes[n].ficha.idioma_texto.clone()
+        }
+        let minuto = if c.inicio_ms.is_some() { " · ${panel_minuto(c.inicio_ms)}" } else { "" }
+        filas.push(html"""
+<li id="cita-${c.numero}"><a href="#fragmento-${c.numero}">[${c.numero}]</a> <q dir="auto" lang="$idioma">${c.texto}</q> <span class="ficha">Fuente ${c.fuente}: <bdi>$titulo</bdi>$minuto</span></li>
+""")
+    }
+    html"<ul class='citas'>$filas</ul>"
+}
+
+/// En qué posición está la fuente con ese número.
+pub fn exportar_fuente(e: Exportacion, numero: i64) -> Option<u64> {
+    if numero < 1 || numero > e.fuentes.len().to_i64() { return .None }
+    let n = (numero - 1).to_u64()
+    if e.fuentes[n].ficha.numero == numero { .Some(n) } else { .None }
+}
+
+priv fn exportar_html_enlace(direccion: str, texto: str) -> html.Html {
+    match exportar_direccion(direccion) {
+        .Some(d) => html"<a href='$d' rel='noreferrer noopener'>$texto</a>",
+        .None => html"$texto",
+    }
+}
+
+priv fn exportar_html_fuente(e: Exportacion, f: FuenteExportada, abierto: bool) -> html.Html {
+    let x = f.ficha
+    let partes: Vec<html.Html> = []
+    if !f.fragmentos.is_empty() {
+        let filas: Vec<html.Html> = []
+        for g in f.fragmentos {
+            let origen = if g.de_notas { "Nota de Gemini citada" } else { "Fragmento citado" }
+            let vueltas: Vec<html.Html> = []
+            for n in g.numeros { vueltas.push(html" <a id='fragmento-$n' href='#cita-$n'>[$n]&nbsp;↩</a>") }
+            let minuto = match exportar_enlace_minuto(x, g.inicio_ms) {
+                .Some(d) => html" · ${exportar_html_enlace(d, "Ver en el vídeo, ${panel_minuto(g.inicio_ms)}")}",
+                .None => html.Html.empty(),
+            }
+            filas.push(html"""
+<li><p class="ficha">$origen en$vueltas$minuto</p>
+<p dir="auto" lang="${x.idioma_texto}">${g.antes}<mark>${g.texto}</mark>${g.despues}</p></li>
+""")
+        }
+        partes.push(html"<ul class='fragmentos'>$filas</ul>")
+    }
+    if !f.guia.is_empty() {
+        let guia: Vec<html.Html> = []
+        for s in f.guia {
+            guia.push(exportar_html_titulo(4, html"${s.titulo}"))
+            guia.push(exportar_html_seccion(e, s, 5))
+        }
+        partes.push(exportar_html_desplegable("Guía de lecciones", abierto, html"<div lang='${e.idioma}'>$guia</div>"))
+    }
+    if !f.notas.notas.is_empty() {
+        let filas: Vec<html.Html> = []
+        for t in f.notas.notas {
+            let minuto = panel_minuto(t.inicio_ms)
+            let enlace = match exportar_enlace_minuto(x, t.inicio_ms) { .Some(d) => exportar_html_enlace(d, minuto), .None => html"$minuto" }
+            filas.push(html"<p dir='auto'>$enlace ${t.texto}</p>")
+        }
+        partes.push(exportar_html_desplegable("Lo que se ve: notas de ${f.notas.modelo}, que son su interpretación", abierto, html"$filas"))
+    }
+    if !f.tramos.is_empty() {
+        let filas: Vec<html.Html> = []
+        for t in f.tramos { filas.push(html"<p dir='auto'><span class='ficha'>${panel_minuto(t.inicio_ms)}</span> ${t.texto}</p>") }
+        partes.push(exportar_html_desplegable("Texto completo: ${x.tipo_texto}", abierto, html"<div class='texto' lang='${x.idioma_texto}'>$filas</div>"))
+    }
+    let citada = if f.fragmentos.is_empty() { "no" } else { "si" }
+    html"""
+<article id="fuente-${x.numero}" data-canal="${canal_titulo(x.canal)}" data-citada="$citada">
+<h3 dir="auto">${x.numero}. ${x.titulo}</h3>
+<p class="ficha">${exportar_ficha(x)} · ${exportar_html_original(x.enlace)}</p>
+$partes
+</article>
+"""
+}
+
+/// Lo que se sabe de una fuente, en una línea.
+pub fn exportar_ficha(f: Fuente) -> str {
+    let fecha = f.publicada_en ?? "fecha desconocida"
+    let texto = if f.tipo_texto.is_empty() { f.sin_texto.clone() } else { "${f.tipo_texto} (${f.idioma_texto})" }
+    "${canal_titulo(f.canal)} · ${f.autor} · $fecha · ${panel_metricas(f)} · $texto"
+}
+
+/// La dirección va también escrita, para leerla en papel.
+priv fn exportar_html_original(direccion: str) -> html.Html {
+    match exportar_direccion(direccion) {
+        .Some(d) => html"<a href='$d' rel='noreferrer noopener'>Ver original<span class='en-papel'>: $d</span></a>",
+        .None => html"sin enlace",
+    }
+}
+
+priv fn exportar_html_desplegable(titulo: str, abierto: bool, contenido: html.Html) -> html.Html {
+    let marca = html.Html.raw_trusted(if abierto { "<details open>" } else { "<details>" })
+    html"""
+$marca<summary>$titulo</summary>
+$contenido
+</details>
+"""
+}
+
+/// Sin él, el archivo se lee igual: faltan el filtro, el cambio de tema y el botón de imprimir.
+const EXPORTAR_GUION: str = r#"
+"use strict";
+const uno = (s) => document.querySelector(s), todos = (s) => [...document.querySelectorAll(s)];
+for (const e of todos("[data-con-guion]")) e.hidden = false;
+
+// Tema. Algunos navegadores no guardan nada en un archivo abierto del disco.
+const raiz = document.documentElement;
+const oscuro = () => raiz.dataset.tema ? raiz.dataset.tema === "oscuro" : matchMedia("(prefers-color-scheme: dark)").matches;
+const nombrar = () => { uno('#tema').textContent = oscuro() ? "Tema claro" : "Tema oscuro"; };
+try { const t = localStorage.getItem("teselarify-tema"); if (t === "claro" || t === "oscuro") raiz.dataset.tema = t; } catch {}
+uno('#tema').addEventListener("click", () => {
+  raiz.dataset.tema = oscuro() ? "claro" : "oscuro";
+  try { localStorage.setItem("teselarify-tema", raiz.dataset.tema); } catch {}
+  nombrar();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", nombrar);
+nombrar();
+
+// Filtro de fuentes.
+const simple = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const fuentes = todos("article").map((e) => ({ e, texto: simple(e.children[0].textContent + " " + e.children[1].textContent) }));
+const filtrar = () => {
+  const palabras = simple(uno('#buscar').value).split(/\s+/), canal = uno('#canal').value, citadas = uno('#citadas').checked;
+  let vistas = 0;
+  for (const { e, texto } of fuentes) {
+    e.hidden = !(palabras.every((p) => texto.includes(p)) && (!canal || e.dataset.canal === canal) && (!citadas || e.dataset.citada === "si"));
+    if (!e.hidden) vistas++;
+  }
+  uno('#cuenta').textContent = `${vistas} de ${fuentes.length}`;
+};
+for (const e of todos(".filtro input, .filtro select")) e.addEventListener("input", filtrar);
+filtrar();
+
+// Un enlace puede llevar a algo filtrado o plegado: se enseña antes de ir.
+const ir = () => {
+  const destino = document.getElementById(location.hash.slice(1));
+  if (!destino) return;
+  if (destino.closest("article[hidden]")) {
+    uno('#buscar').value = ""; uno('#canal').value = ""; uno('#citadas').checked = false;
+    filtrar();
+  }
+  for (let e = destino.closest("details"); e; e = e.parentElement.closest("details")) e.open = true;
+  destino.scrollIntoView();
+};
+addEventListener("hashchange", ir);
+// Pulsar dos veces el mismo enlace no cambia la dirección.
+document.addEventListener("click", (c) => { if (c.target.closest?.('a[href^="\u0023"]')) setTimeout(ir); });
+ir();
+
+// En papel no se puede desplegar.
+let plegados = [];
+addEventListener("beforeprint", () => { plegados = todos("details:not([open])"); for (const e of plegados) e.open = true; });
+addEventListener("afterprint", () => { for (const e of plegados) e.open = false; });
+uno('#imprimir').addEventListener("click", () => print());
+"#
+
+const EXPORTAR_ESTILO: str = r#"
+:root { color-scheme: light; --fondo: #fff; --tinta: #1c1c1a; --suave: #5f5f59; --linea: #d9d8d2; --enlace: #0b57a4; --marca: #ffe99a; }
+@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) { color-scheme: dark; --fondo: #181817; --tinta: #ecebe6; --suave: #a9a8a1; --linea: #3b3b38; --enlace: #8ab8f0; --marca: #6b5600; } }
+:root[data-tema="oscuro"] { color-scheme: dark; --fondo: #181817; --tinta: #ecebe6; --suave: #a9a8a1; --linea: #3b3b38; --enlace: #8ab8f0; --marca: #6b5600; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fondo); color: var(--tinta); font: 1rem/1.55 system-ui, sans-serif; overflow-wrap: anywhere; }
+header, .cuerpo { max-width: 72rem; margin: 0 auto; padding: 1rem; }
+h1 { line-height: 1.2; margin: .25rem 0; }
+h2 { margin: 2.5rem 0 .5rem; padding-top: .5rem; border-top: 2px solid var(--linea); }
+h3, h4, h5 { margin: 1.25rem 0 .25rem; line-height: 1.3; }
+h3 { font-size: 1.2em; }
+h4 { font-size: 1.1em; }
+h5 { font-size: 1em; }
+p { margin: .25rem 0; }
+a { color: var(--enlace); }
+mark { background: var(--marca); color: inherit; }
+.ficha { color: var(--suave); font-size: .875rem; font-weight: 400; }
+.aviso { border-left: .25rem solid #c33; padding-left: .75rem; }
+.citas, .fragmentos { list-style: none; margin: .5rem 0 1rem; padding-left: .75rem; border-left: 2px solid var(--linea); font-size: .9rem; }
+.citas li, .fragmentos li { margin-bottom: .5rem; }
+.elementos { padding-left: 1.25rem; }
+article { padding: .25rem 0 1rem; border-top: 1px solid var(--linea); }
+summary { cursor: pointer; margin: .5rem 0; font-weight: 600; }
+details > :not(summary) { padding-left: 1rem; }
+.filtro { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin: 1rem 0; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; }
+:target { outline: 2px solid var(--enlace); outline-offset: .25rem; }
+[id] { scroll-margin-top: 1rem; }
+.en-papel { display: none; }
+nav ol { list-style: none; margin: 1rem 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+@media (min-width: 60rem) {
+  .cuerpo { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 2rem; }
+  nav ol { display: block; position: sticky; top: 1rem; }
+  nav li { margin: .4rem 0; }
+  main > section:first-child h2 { margin-top: 1rem; }
+}
+@page { size: A4; margin: 18mm 16mm 20mm; @bottom-right { content: counter(page) " / " counter(pages); font: 8pt sans-serif; color: #666; } }
+@media print {
+  :root, :root:not([data-tema="claro"]), :root[data-tema="oscuro"] { color-scheme: light; --fondo: #fff; --tinta: #000; --suave: #444; --linea: #bbb; --enlace: #0b3f78; --marca: #ffe99a; }
+  body { font-size: 10pt; line-height: 1.45; }
+  header, .cuerpo { max-width: none; padding: 0; display: block; }
+  .filtro, .botones { display: none !important; }
+  article[hidden] { display: block !important; }
+  nav ol { display: block; columns: 2; position: static; }
+  mark { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h1, h2, h3, h4, h5, summary { break-after: avoid; break-inside: avoid; }
+  .citas li, .fragmentos li, .elementos li, .puntos > li { break-inside: avoid; }
+  article > .ficha { break-after: avoid; }
+  p { orphans: 3; widows: 3; }
+  summary { list-style: none; }
+  .en-papel { display: inline; }
+  :target { outline: none; }
+}
+"#

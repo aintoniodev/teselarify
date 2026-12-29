@@ -29,6 +29,7 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
             mcp.Tool.new("entregar_informe", MCP_ENTREGAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_ENTREGAR.replace("CITAS", MCP_CITAS))?)
                 .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(false) }),
             mcp_de_lectura_con("leer_informe", "Lee el informe de una investigación completa, con el lugar exacto de cada cita en su fuente.", MCP_ID)?,
+            mcp_de_lectura_con("exportar_informe", MCP_EXPORTAR_DESCRIPCION, MCP_EXPORTAR)?,
             mcp_de_lectura("listar_investigaciones", "Lista todas las investigaciones guardadas, de la más reciente a la más antigua, con su tema y su estado."),
             mcp_de_lectura("comprobar_programas", "Dice qué programas externos puede usar Teselarify (yt-dlp, curl, chromium, claude y codex), con su versión o el motivo por el que no están disponibles."),
             mcp_de_lectura_con("obtener_guia", MCP_OBTENER_GUIA_DESCRIPCION, MCP_OBTENER_GUIA)?,
@@ -140,7 +141,8 @@ priv fn mcp_de_lectura(nombre: str, descripcion: str) -> mcp.Tool {
         .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) })
 }
 
-priv fn mcp_usar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen, Programas, std.tasks.Tasks } fails { mcp.Error } {
+/// `anfitrion` es donde escucha Teselarify, como 127.0.0.1:7373.
+priv fn mcp_usar(llamada: mcp.Tool.Call, anfitrion: str) -> mcp.Tool.Result needs { Almacen, Programas, std.tasks.Tasks } fails { mcp.Error } {
     try {
         match llamada.name {
             "iniciar_investigacion" => mcp.Tool.Result.structured(mcp_iniciar(llamada.decode<ArgumentosIniciar>()?)?)?,
@@ -158,6 +160,7 @@ priv fn mcp_usar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen, Pro
             }
             "entregar_informe" => mcp_entregar_informe(llamada)?,
             "leer_informe" => mcp.Tool.Result.structured(mcp_leer_informe(llamada.decode<ArgumentosId>()?.id)?)?,
+            "exportar_informe" => mcp.Tool.Result.structured(mcp_exportar(llamada.decode<ArgumentosExportar>()?, anfitrion)?)?,
             "obtener_guia" => mcp_obtener_guia(llamada)?,
             "entregar_guia" => mcp_entregar_guia(llamada)?,
             "listar_guias_pedidas" => mcp.Tool.Result.structured(ListaDeGuiasPedidas { guias: Almacen.guias_pedidas()? })?,
@@ -177,7 +180,7 @@ priv fn mcp_usar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen, Pro
 priv struct MetodoMcp { method: str = "" }
 
 /// Contesta a un mensaje JSON-RPC. `version` es la que declara la cabecera MCP-Protocol-Version.
-pub fn mcp_contestar(mensaje: [u8], version: mcp.Version) -> RespuestaMcp needs { Almacen, Programas, std.tasks.Tasks } fails { mcp.Error } {
+pub fn mcp_contestar(mensaje: [u8], version: mcp.Version, anfitrion: str) -> RespuestaMcp needs { Almacen, Programas, std.tasks.Tasks } fails { mcp.Error } {
     let configuracion = mcp.Session.Config.new("teselarify", "0.1.0")
     configuracion.max_message_bytes = MCP_MENSAJE_MAXIMO
     configuracion.instructions = .Some(MCP_INSTRUCCIONES.clone())
@@ -187,7 +190,7 @@ pub fn mcp_contestar(mensaje: [u8], version: mcp.Version) -> RespuestaMcp needs 
     if sesion.feed(mensaje) is .Some(evento) {
         match move evento {
             .CallTool(llamada) => {
-                let resultado = mcp_usar(llamada)?
+                let resultado = mcp_usar(llamada, anfitrion)?
                 let _ = sesion.reply_tool(llamada.id, move resultado)
             }
             _ => ()
