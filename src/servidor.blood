@@ -1,0 +1,68 @@
+/// La frontera HTTP: rutas, y qué petición se acepta.
+namespace teselarify
+
+const RUTA_INICIO: u32 = 1
+const RUTA_ESTILO: u32 = 2
+const RUTA_API_INVESTIGACIONES: u32 = 3
+const RUTA_MCP: u32 = 4
+
+/// Registra las rutas. Las que leen datos o lanzan programas van a los hilos de trabajo
+/// (`Worker`) para que una lenta no pare a las demás.
+pub layer Servidor.Entrada(puerto: u16): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/", RUTA_INICIO, .Worker {})?
+        b.add_with_plan(.Get, "/estilo.css", RUTA_ESTILO, .Worker {})?
+        b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
+        b.add_with_plan(.Post, "/mcp", RUTA_MCP, .Worker {})?
+    }
+
+    /// Se mira antes de leer el cuerpo y también en lo que no tiene ruta.
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        match acceso_rechazado(req, puerto) {
+            .Some(motivo) => .Reply(http.Response.error_json(403, "acceso", motivo)),
+            .None => .Proceed,
+        }
+    }
+
+    fn on_send(_meta: http.RequestMeta, mut cabecera: http.ResponseHead) { acceso_proteger(mut cabecera) }
+
+    /// Solo llega aquí lo que no tiene ruta.
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.unmatched_response(req) ?? http.Response.status(404))
+    }
+}
+
+/// Contesta cada petición en un hilo de trabajo.
+pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(match meta.route_id {
+            RUTA_INICIO => servidor_inicio(),
+            RUTA_ESTILO => http.Response.text(200, PANEL_ESTILO.clone()).with_content_type("text/css; charset=utf-8"),
+            RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
+            RUTA_MCP => servidor_mcp(req),
+            _ => http.Response.status(404),
+        })
+    }
+}
+
+priv fn servidor_inicio() -> http.Response needs { Almacen } {
+    match try Almacen.investigaciones() {
+        .Ok(lista) => http.Response.html(200, panel_inicio(lista)),
+        .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", fallo.motivo)),
+    }
+}
+
+priv fn servidor_api_investigaciones() -> http.Response needs { Almacen } {
+    match try Almacen.investigaciones() {
+        .Ok(lista) => http.Response.json(200, lista),
+        .Err(fallo) => http.Response.error_json(500, "almacen", fallo.motivo),
+    }
+}
+
+priv fn servidor_mcp(req: http.Request) -> http.Response needs { Almacen } {
+    match try mcp_contestar(req.body_bytes(), .V2025_06_18) {
+        .Ok(.Mensaje(texto)) => http.Response.text(200, texto.clone()).with_content_type("application/json"),
+        .Ok(.SinRespuesta) => http.Response.empty(202),
+        .Err(fallo) => http.Response.error_json(500, "mcp", fallo.message),
+    }
+}

@@ -1,0 +1,40 @@
+/// Lo que se puede cambiar al arrancar, siempre con variables de entorno.
+namespace teselarify
+
+const PUERTO_NORMAL: u16 = 7373
+
+pub struct Configuracion {
+    /// Puerto en 127.0.0.1. Con 0, el sistema elige uno libre.
+    pub puerto: u16
+    /// Carpeta donde se guarda todo. Nunca está dentro del repositorio.
+    pub datos: str
+    /// Si se indica, los programas externos se buscan solo en esta carpeta.
+    pub programas: Option<str>
+}
+
+pub struct ConfiguracionNoValida {
+    pub motivo: str
+}
+
+pub fn Configuracion.leer() -> Configuracion needs { std.sys.Env } fails { ConfiguracionNoValida } {
+    let puerto = PUERTO_NORMAL
+    if std.sys.Env.var_non_empty("TESELARIFY_PUERTO") is .Some(texto) {
+        let numero = std.num.parse_u64(texto) ?? 65536
+        if numero > 65535 {
+            fail ConfiguracionNoValida { motivo: "TESELARIFY_PUERTO tiene que ser un número de 0 a 65535" }
+        }
+        puerto = numero.to_u16()
+    }
+    Configuracion {
+        puerto,
+        datos: carpeta_de_datos()?,
+        programas: std.sys.Env.var_non_empty("TESELARIFY_PROGRAMAS"),
+    }
+}
+
+priv fn carpeta_de_datos() -> str needs { std.sys.Env } fails { ConfiguracionNoValida } {
+    if std.sys.Env.var_non_empty("TESELARIFY_DATOS") is .Some(carpeta) { return carpeta.clone() }
+    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(base) { return std.path.join(base, "teselarify") }
+    if std.sys.Env.var_non_empty("HOME") is .Some(casa) { return std.path.join(casa, ".local/share/teselarify") }
+    fail ConfiguracionNoValida { motivo: "indica en TESELARIFY_DATOS la carpeta donde guardar los datos" }
+}

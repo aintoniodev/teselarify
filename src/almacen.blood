@@ -1,0 +1,120 @@
+/// Lo que Teselarify guarda en disco: un archivo SQLite dentro de la carpeta de datos.
+namespace teselarify
+
+@derive(std.Json)
+pub struct Investigacion {
+    pub id: i64
+    pub tema: str
+    pub estado: str
+    /// Fecha y hora en UTC, como 2026-03-01T10:00:00Z.
+    pub creada_en: str
+}
+
+@derive(std.Json)
+pub struct ListaDeInvestigaciones {
+    pub investigaciones: Vec<Investigacion>
+}
+
+pub struct FalloAlmacen {
+    pub motivo: str
+}
+
+/// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
+/// una entrada que ya se ha usado no se cambia.
+const MIGRACIONES: [str; 1] = [
+    r#"CREATE TABLE investigaciones (
+        id INTEGER PRIMARY KEY,
+        tema TEXT NOT NULL,
+        estado TEXT NOT NULL,
+        creada_en TEXT NOT NULL
+    )"#,
+]
+
+pub shareable service Almacen {
+    /// Todas las investigaciones, de la más reciente a la más antigua.
+    fn investigaciones() -> ListaDeInvestigaciones fails { FalloAlmacen };
+}
+
+/// Guarda en `carpeta`. Una sola conexión, protegida con un cerrojo, sirve a todos los hilos.
+pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs } fails { FalloAlmacen } {
+    let base: std.sync.Mutex<bsqlite.Database> = almacen_proteger(carpeta)?
+    defer almacen_cerrar(move base)
+
+    fn investigaciones() -> ListaDeInvestigaciones fails { FalloAlmacen } {
+        base.with { mut db => almacen_investigaciones(mut db)? }
+    }
+}
+
+priv fn almacen_proteger(carpeta: str) -> std.sync.Mutex<bsqlite.Database> needs { std.sys.Fs } fails { FalloAlmacen } {
+    std.sync.Mutex.new(almacen_abrir(carpeta)?)
+}
+
+priv fn almacen_abrir(carpeta: str) -> bsqlite.Database needs { std.sys.Fs } fails { FalloAlmacen } {
+    let ruta = std.path.join(carpeta, "teselarify.db")
+    try {
+        std.sys.Fs.make_dir_all(carpeta)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail FalloAlmacen { motivo: "no se puede crear la carpeta $carpeta ($kind)" }
+    }
+    let db = try {
+        bsqlite.Database.open_rw(ruta)?
+    } catch {
+        e => fail FalloAlmacen { motivo: "no se puede abrir $ruta: ${bsqlite.error_text(e)}" }
+    }
+    errdefer db.close()
+    try {
+        almacen_migrar(mut db)?
+    } catch {
+        e => fail FalloAlmacen { motivo: "no se puede preparar $ruta: ${bsqlite.error_text(e)}" }
+    }
+    db
+}
+
+priv fn almacen_cerrar(move base: std.sync.Mutex<bsqlite.Database>) needs { std.sys.Fs } {
+    let db = std.sync.Mutex.into_inner(move base)
+    db.close()
+}
+
+priv fn almacen_migrar(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let version: u64 = 0
+    let filas = db.query("PRAGMA user_version")?
+    if filas.cell(0, 0) is .Some(celda) { version = (celda.as_i64() ?? 0).to_u64() }
+    for i in version..MIGRACIONES.len() {
+        db.transaction_immediate { mut t =>
+            let _ = t.exec(MIGRACIONES[i])?
+            let _ = t.exec("PRAGMA user_version = ${i + 1}")?
+        }?
+    }
+}
+
+priv fn almacen_investigaciones(mut db: bsqlite.Database) -> ListaDeInvestigaciones needs { std.sys.Fs } fails { FalloAlmacen } {
+    let filas = try {
+        db.query("SELECT id, tema, estado, creada_en FROM investigaciones ORDER BY id DESC")?
+    } catch {
+        e => fail FalloAlmacen { motivo: bsqlite.error_text(e) }
+    }
+    let lista: Vec<Investigacion> = []
+    for i in 0..filas.len() {
+        lista.push(Investigacion {
+            id: almacen_entero(filas, i, 0),
+            tema: almacen_texto(filas, i, 1),
+            estado: almacen_texto(filas, i, 2),
+            creada_en: almacen_texto(filas, i, 3),
+        })
+    }
+    ListaDeInvestigaciones { investigaciones: lista }
+}
+
+fn almacen_entero(filas: bsqlite.RowSet, fila: u64, columna: u64) -> i64 {
+    match filas.cell(fila, columna) {
+        .Some(celda) => celda.as_i64() ?? 0,
+        .None => 0,
+    }
+}
+
+fn almacen_texto(filas: bsqlite.RowSet, fila: u64, columna: u64) -> str {
+    match filas.cell(fila, columna) {
+        .Some(celda) => celda.as_str() ?? "",
+        .None => "",
+    }
+}

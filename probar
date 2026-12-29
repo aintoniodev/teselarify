@@ -1,0 +1,8 @@
+#!/bin/sh
+# Compila Teselarify en modo de desarrollo, que tarda menos, y ejecuta todas las pruebas.
+# Uso: ./probar [texto que filtra las pruebas por nombre]
+set -eu
+cd "$(dirname "$0")"
+mkdir -p build
+"${BLOOD:-blood}" build --dev -o build/teselarify-dev
+TESELARIFY_BINARIO=build/teselarify-dev exec python3 pruebas/ejecutar.py "$@"

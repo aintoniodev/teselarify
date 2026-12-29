@@ -1,0 +1,45 @@
+/// Arranque y parada de Teselarify.
+namespace teselarify
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try {
+            let configuracion = Configuracion.leer()?
+            provide { Almacen.EnDisco(configuracion.datos) } {
+                servir(configuracion)?
+            }
+            0
+        } catch {
+            ConfiguracionNoValida { motivo } => { std.sys.Stdio.eprintln("teselarify: $motivo"); 1 }
+            FalloAlmacen { motivo } => { std.sys.Stdio.eprintln("teselarify: $motivo"); 1 }
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("teselarify: no se puede servir ($kind $path)"); 1 }
+            http.WorkerLimitExceeded { .. } => { std.sys.Stdio.eprintln("teselarify: no hay hilos suficientes"); 1 }
+            e => { std.sys.Stdio.eprintln("teselarify: hay dos rutas que chocan ($e)"); 1 }
+        }
+    }
+}
+
+priv fn servir(configuracion: Configuracion) -> ()
+    needs { Almacen, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded }
+{
+    let senales = std.sys.Signals.open([.Int, .Term])?
+    defer senales.close() ?? ()
+    let hilos = http.WorkerPool.new(http.WorkerConfig {})?
+    defer hilos.release()
+    let (servidor, mando) = http.BoundServer.bind(http.ServerConfig { port: configuracion.puerto })?
+    defer mando.release()
+    let puerto = servidor.port()
+    // El puerto ya está abierto: quien lea esta línea puede conectarse.
+    let _ = try std.sys.Stdio.write_out("Teselarify está en http://127.0.0.1:$puerto/\n")
+    provide { Servidor.Trabajo, http.SseHub.None } {
+        scope {
+            let trabajo = fork { hilos.run() }
+            defer std.tasks.Task.cancel(move trabajo)
+            defer hilos.close()
+            provide { Servidor.Entrada(puerto), http.WorkerLane.FromPool(hilos), http.Ticker.None, http.PipeLane.None } {
+                servidor.run_on_signals(senales)?
+            }
+        }
+    }
+}

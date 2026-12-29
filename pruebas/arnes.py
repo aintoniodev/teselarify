@@ -1,0 +1,221 @@
+"""Arranca el Teselarify de verdad y habla con él solo por HTTP y MCP.
+
+Cada Servidor usa un puerto libre, una carpeta de datos temporal y una carpeta
+de programas falsos, así que las pruebas pueden correr a la vez.
+"""
+
+import http.client
+import json
+import os
+import pathlib
+import re
+import select
+import shlex
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+
+RAIZ = pathlib.Path(__file__).resolve().parent.parent
+BINARIO = pathlib.Path(os.environ.get("TESELARIFY_BINARIO", RAIZ / "build" / "teselarify")).resolve()
+
+VERSIONES_FALSAS = {
+    "yt-dlp": "2099.01.01-falso",
+    "curl": "curl 99.0-falso",
+    "claude": "99.1-falso (Claude Code)",
+    "codex": "codex-cli 99.2-falso",
+}
+
+
+class Respuesta:
+    def __init__(self, estado, cabeceras, cuerpo):
+        self.estado = estado
+        self.cabeceras = cabeceras
+        self.cuerpo = cuerpo
+
+    @property
+    def texto(self):
+        return self.cuerpo.decode("utf-8")
+
+    @property
+    def json(self):
+        return json.loads(self.cuerpo)
+
+
+class ProgramasFalsos:
+    """Carpeta con los únicos programas externos que verá el servidor."""
+
+    def __init__(self, carpeta):
+        self.carpeta = pathlib.Path(carpeta)
+        self.carpeta.mkdir()
+        for nombre, version in VERSIONES_FALSAS.items():
+            self.responde(nombre, version + "\n")
+
+    def poner(self, nombre, guion):
+        """Sustituye un programa por un guion de sh."""
+        ruta = self.carpeta / nombre
+        nueva = self.carpeta / f".{nombre}.nuevo"
+        nueva.write_text("#!/bin/sh\n" + guion)
+        nueva.chmod(0o755)
+        nueva.replace(ruta)
+
+    def responde(self, nombre, salida, errores="", codigo=0):
+        """Sustituye un programa por otro que devuelve una respuesta grabada."""
+        grabada = self.carpeta / f"{nombre}.salida"
+        grabada.write_text(salida)
+        self.poner(
+            nombre,
+            f"cat {shlex.quote(str(grabada))}\n"
+            f"printf %s {shlex.quote(errores)} >&2\n"
+            f"exit {codigo}\n",
+        )
+
+    def quitar(self, nombre):
+        (self.carpeta / nombre).unlink()
+
+
+class Servidor:
+    def __init__(self):
+        self.temporal = pathlib.Path(tempfile.mkdtemp(prefix="teselarify-prueba-"))
+        self.datos = self.temporal / "datos"
+        self.programas = ProgramasFalsos(self.temporal / "programas")
+        self.proceso = None
+        self.puerto = None
+
+    def entorno(self, **cambios):
+        entorno = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.temporal / "casa"),
+            "TESELARIFY_PUERTO": "0",
+            "TESELARIFY_DATOS": str(self.datos),
+            "TESELARIFY_PROGRAMAS": str(self.programas.carpeta),
+        }
+        entorno.update(cambios)
+        return entorno
+
+    def arrancar(self):
+        self.registro = open(self.temporal / "errores.txt", "ab")
+        self.proceso = subprocess.Popen(
+            [str(BINARIO)],
+            env=self.entorno(),
+            cwd=self.temporal,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=self.registro,
+        )
+        listo, _, _ = select.select([self.proceso.stdout], [], [], 20)
+        linea = self.proceso.stdout.readline().decode() if listo else ""
+        direccion = re.search(r"http://127\.0\.0\.1:(\d+)/", linea)
+        if not direccion:
+            self.proceso.kill()
+            self.proceso.wait()
+            raise AssertionError(f"el servidor no arrancó: {linea!r} {self.errores()}")
+        self.puerto = int(direccion.group(1))
+        return self
+
+    def errores(self):
+        return (self.temporal / "errores.txt").read_text(errors="replace")
+
+    def parar(self, senal=signal.SIGTERM):
+        """Para el servidor y devuelve su código de salida."""
+        self.proceso.send_signal(senal)
+        try:
+            return self.proceso.wait(timeout=15)
+        finally:
+            self.cerrar_proceso()
+
+    def cerrar_proceso(self):
+        if self.proceso is None:
+            return
+        if self.proceso.poll() is None:
+            self.proceso.kill()
+            self.proceso.wait()
+        self.proceso.stdout.close()
+        self.registro.close()
+        self.proceso = None
+
+    def borrar(self):
+        self.cerrar_proceso()
+        shutil.rmtree(self.temporal)
+
+    # --- HTTP ---
+
+    @property
+    def anfitrion(self):
+        return f"127.0.0.1:{self.puerto}"
+
+    def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, espera=30):
+        """Petición HTTP. Una cabecera Host en `cabeceras` sustituye a la normal."""
+        cabeceras = {"Host": self.anfitrion, **(cabeceras or {})}
+        conexion = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=espera)
+        try:
+            conexion.putrequest(metodo, ruta, skip_host=True, skip_accept_encoding=True)
+            for nombre, valor in cabeceras.items():
+                conexion.putheader(nombre, valor)
+            if cuerpo is not None:
+                conexion.putheader("Content-Length", str(len(cuerpo)))
+            conexion.endheaders(cuerpo)
+            r = conexion.getresponse()
+            return Respuesta(r.status, r.headers, r.read())
+        finally:
+            conexion.close()
+
+    def ver(self, ruta, **resto):
+        return self.pedir("GET", ruta, **resto)
+
+    # --- MCP ---
+
+    def mcp(self, mensaje, cabeceras=None, espera=30):
+        """Envía un mensaje JSON-RPC tal cual y devuelve la respuesta HTTP."""
+        return self.pedir(
+            "POST",
+            "/mcp",
+            cuerpo=json.dumps(mensaje).encode(),
+            cabeceras={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2025-06-18",
+                **(cabeceras or {}),
+            },
+            espera=espera,
+        )
+
+    def herramienta(self, nombre, argumentos=None, espera=30):
+        """Usa una herramienta MCP y devuelve su resultado."""
+        r = self.mcp(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": nombre, "arguments": argumentos or {}},
+            },
+            espera=espera,
+        )
+        if r.estado != 200 or "result" not in r.json:
+            raise AssertionError(f"{nombre}: {r.estado} {r.texto}")
+        return r.json["result"]
+
+
+class PruebaConServidor(unittest.TestCase):
+    """Cada prueba recibe un servidor propio, ya arrancado, en self.servidor."""
+
+    def setUp(self):
+        self.servidor = Servidor()
+        self.addCleanup(self.servidor.borrar)
+        self.preparar()
+        self.servidor.arrancar()
+
+    def preparar(self):
+        """Para cambiar los programas falsos antes de arrancar."""
+
+
+def esperar_a(condicion, segundos=5):
+    """Espera a que se cumpla una condición externa, con tope."""
+    tope = time.monotonic() + segundos
+    while time.monotonic() < tope:
+        if condicion():
+            return True
+        time.sleep(0.02)
+    return False

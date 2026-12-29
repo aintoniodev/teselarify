@@ -1,0 +1,58 @@
+/// Páginas HTML del panel. Las plantillas `html"..."` escapan todo lo que se inserta.
+namespace teselarify
+
+pub fn panel_inicio(lista: ListaDeInvestigaciones) -> html.Html {
+    let contenido = if lista.investigaciones.is_empty() {
+        html"""
+        <p class="vacio">Todavía no hay investigaciones.</p>
+        """
+    } else {
+        let filas: Vec<html.Html> = []
+        for i in lista.investigaciones {
+            filas.push(html"""
+        <li><strong>${i.tema}</strong> <span class="estado">${i.estado}</span> <time datetime="${i.creada_en}">${i.creada_en}</time></li>
+        """)
+        }
+        html"""
+        <ul class="lista">$filas</ul>
+        """
+    }
+    panel_pagina("Investigaciones", contenido)
+}
+
+pub fn panel_aviso(titulo: str, texto: str) -> html.Html {
+    panel_pagina(titulo, html"""
+        <p>$texto</p>
+        """)
+}
+
+priv fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html {
+    html"""
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$titulo · Teselarify</title>
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header><a class="marca" href="/">Teselarify</a> <nav><a href="/">Investigaciones</a></nav></header>
+<main>
+<h1>$titulo</h1>
+$contenido
+</main>
+</body>
+</html>
+"""
+}
+
+pub const PANEL_ESTILO: str = r#":root { color-scheme: light dark; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
+header, main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
+header { display: flex; gap: 1.5rem; align-items: baseline; }
+.marca { font-weight: 700; text-decoration: none; color: inherit; }
+.lista { list-style: none; padding: 0; }
+.lista li { padding: .75rem 0; border-top: 1px solid #8884; }
+.estado, .vacio, time { color: GrayText; }
+"#

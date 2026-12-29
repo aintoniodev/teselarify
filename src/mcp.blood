@@ -1,0 +1,78 @@
+/// Lo que un agente puede hacer por MCP.
+///
+/// No se guardan sesiones: cada petición HTTP trae un mensaje y se contesta en la misma
+/// respuesta. Así un agente sigue funcionando aunque se reinicie Teselarify.
+namespace teselarify
+
+const MCP_INSTRUCCIONES: str = "Teselarify investiga un tema con fuentes recientes. Usa listar_investigaciones para ver las que hay guardadas."
+
+pub enum RespuestaMcp {
+    Mensaje(str)
+    /// Era un aviso: no lleva respuesta.
+    SinRespuesta
+}
+
+priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
+    mcp.Catalog.new(mcp.Catalog.Spec {
+        tools: [
+            mcp_de_lectura("listar_investigaciones", "Lista todas las investigaciones guardadas, de la más reciente a la más antigua, con su tema y su estado."),
+        ],
+    })?
+}
+
+priv fn mcp_de_lectura(nombre: str, descripcion: str) -> mcp.Tool {
+    mcp.Tool.new(nombre.clone(), descripcion.clone(), mcp.Schema.empty_object())
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) })
+}
+
+priv fn mcp_usar(llamada: mcp.Tool.Call) -> mcp.Tool.Result needs { Almacen } fails { mcp.Error } {
+    match llamada.name {
+        "listar_investigaciones" => match try Almacen.investigaciones() {
+            .Ok(lista) => mcp.Tool.Result.structured(lista)?,
+            .Err(fallo) => mcp.Tool.Result.error("No se pudo leer lo guardado: ${fallo.motivo}"),
+        },
+        _ => mcp.Tool.Result.error("No existe la herramienta ${llamada.name}."),
+    }
+}
+
+@derive(std.Json)
+priv struct MetodoMcp { method: str = "" }
+
+/// Contesta a un mensaje JSON-RPC. `version` es la que declara la cabecera MCP-Protocol-Version.
+pub fn mcp_contestar(mensaje: [u8], version: mcp.Version) -> RespuestaMcp needs { Almacen } fails { mcp.Error } {
+    let configuracion = mcp.Session.Config.new("teselarify", "0.1.0")
+    configuracion.instructions = .Some(MCP_INSTRUCCIONES.clone())
+    let sesion = mcp.Session.new(move configuracion, mcp_catalogo()?)?
+    if !mcp_es_initialize(mensaje) { mcp_dar_por_iniciada(mut sesion, version) }
+
+    if sesion.feed(mensaje) is .Some(evento) {
+        match move evento {
+            .CallTool(llamada) => {
+                let resultado = mcp_usar(llamada)?
+                let _ = sesion.reply_tool(llamada.id, move resultado)
+            }
+            _ => ()
+        }
+    }
+    for salida in sesion.take_outbound() {
+        return .Mensaje(std.text.from_utf8_slice(salida.bytes.view_of()) ?? "")
+    }
+    .SinRespuesta
+}
+
+priv fn mcp_es_initialize(mensaje: [u8]) -> bool {
+    let texto = std.text.from_utf8_slice(mensaje) ?? ""
+    match try std.json.decode<MetodoMcp>(texto) {
+        .Ok(m) => m.method == "initialize",
+        .Err(_) => false,
+    }
+}
+
+/// El paquete `mcp` exige el saludo inicial en cada sesión. Como aquí no se guardan, se repite
+/// con la versión que el cliente ya acordó.
+priv fn mcp_dar_por_iniciada(mut sesion: mcp.Session, version: mcp.Version) {
+    let v = if version.era() is .Handshake { version } else { mcp.Version.latest_handshake() }
+    let _ = sesion.feed(std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"${v.to_str()}\",\"capabilities\":{},\"clientInfo\":{\"name\":\"http\",\"version\":\"0\"}}}"))
+    let _ = sesion.feed("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+    let _ = sesion.take_outbound()
+}

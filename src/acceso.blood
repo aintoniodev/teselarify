@@ -1,0 +1,78 @@
+/// Qué peticiones se aceptan: solo las de este ordenador que no vienen de otra web.
+///
+/// Escuchar en 127.0.0.1 no basta. Cualquier web abierta en el navegador puede enviar peticiones
+/// aquí, y puede hacer que su propio dominio apunte a 127.0.0.1 (DNS rebinding). Lo primero se
+/// corta con Origin y Sec-Fetch-Site; lo segundo, con Host.
+namespace teselarify
+
+/// Cabeceras que deciden el acceso, y cuántas veces aparece cada una.
+priv struct CabecerasDeAcceso {
+    host: str = ""
+    veces_host: u64 = 0
+    origin: str = ""
+    veces_origin: u64 = 0
+    sitio: str = ""
+    modo: str = ""
+    destino: str = ""
+}
+
+/// Da el motivo del rechazo, o nada si la petición se acepta.
+pub fn acceso_rechazado(req: http.Request, puerto: u16) -> Option<str> {
+    // `GET http://otro-sitio/` es para proxies: el destino taparía a Host.
+    if req.head.authority.len > 0 { return .Some("Este servidor no es un proxy.") }
+    let .Some(c) = acceso_cabeceras(req) else { return .Some("Hay cabeceras que no se entienden.") }
+    let host = std.text.ascii_lower_str(c.host)
+    if c.veces_host != 1 || !(host == "127.0.0.1:$puerto" || host == "localhost:$puerto") {
+        return .Some("Abre Teselarify en http://127.0.0.1:$puerto/.")
+    }
+    // Un programa como Claude Code no envía Origin. Un navegador sí, y tiene que ser este panel.
+    if c.veces_origin > 1 || (c.veces_origin == 1 && c.origin != "http://$host") {
+        return .Some("Otra web no puede usar Teselarify.")
+    }
+    // Una imagen o un script de otra web no lleva Origin, pero el navegador dice de dónde sale.
+    // Un enlace normal desde otra web sí se permite: solo abre el panel.
+    let de_otra_web = c.sitio == "cross-site" || c.sitio == "same-site"
+    let es_enlace = req.method() is .Get && c.modo == "navigate" && c.destino == "document"
+    if de_otra_web && !es_enlace { return .Some("Otra web no puede usar Teselarify.") }
+    .None
+}
+
+/// Lee las cabeceras una a una para ver también las repetidas. Si no son texto válido, no da nada.
+priv fn acceso_cabeceras(req: http.Request) -> Option<CabecerasDeAcceso> {
+    let desde = req.head.headers.off.to_u64()
+    let hasta = desde + req.head.headers.len.to_u64()
+    let .Ok(bloque) = try std.text.from_utf8_slice(req.rx.view_of()[desde..hasta]) else { return .None }
+    let c = CabecerasDeAcceso {}
+    for linea in bloque.lines() {
+        let .Ok(corte) = try linea.find(":") else { continue }
+        let valor = linea[corte + 1..linea.len()].trim().clone()
+        let nombre = linea[0..corte].clone()
+        match std.text.ascii_lower_str(nombre) {
+            "host" => { c.host = valor; c.veces_host += 1 }
+            "origin" => { c.origin = valor; c.veces_origin += 1 }
+            "sec-fetch-site" => c.sitio = valor,
+            "sec-fetch-mode" => c.modo = valor,
+            "sec-fetch-dest" => c.destino = valor,
+            _ => (),
+        }
+    }
+    .Some(c)
+}
+
+/// Lo que llevan todas las respuestas. El panel no puede cargar nada de fuera ni ir en un marco.
+const CABECERAS_DE_PROTECCION: [(str, str); 6] = [
+    ("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Cache-Control", "no-store"),
+]
+
+pub fn acceso_proteger(mut cabecera: http.ResponseHead) {
+    for (nombre, valor) in CABECERAS_DE_PROTECCION {
+        let estado = cabecera.status
+        let anterior = std.mem.replace(mut cabecera, http.ResponseHead.new(estado))
+        cabecera = anterior.with_header(nombre, valor) ?? http.ResponseHead.new(500)
+    }
+}
