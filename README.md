@@ -56,7 +56,7 @@ TESELARIFY_PUERTO=7400 TESELARIFY_DATOS=/tmp/teselarify-b ./arrancar
 - **Inicio**: un campo para el tema, otro para [estudiar una dirección](#estudiar-una-sola-dirección) y otro para [buscar](#buscar-en-lo-guardado). Debajo, lo último con su estado, cuánto hay guardado, las fuentes de cada semana y las de cada canal.
 - **Para seguir**: temas que proponen tus últimos informes. Al elegir uno se rellena el formulario del plan; no se inicia nada hasta que lo confirmas.
 - **Investigaciones**: todo lo guardado, con un filtro por tema.
-- **Resumen de cada informe**: fuentes recogidas y citadas, duración, reparto por canal, lo que falta, menciones y orígenes, y la cuota de Gemini que gastó. La duración va del inicio al informe, con las esperas incluidas.
+- **Resumen de cada informe**: fuentes recogidas y citadas, duración, reparto por canal, lo que falta, menciones y orígenes, y la cuota de Gemini que gastó, con los minutos de los vídeos que no se llegaron a ver aparte. La duración va del inicio al informe, con las esperas incluidas.
 
 Todas las cifras se calculan de lo guardado. Lo que no se sabe, se dice: por ejemplo, no se guarda cuánto gasta cada investigación en OpenAlex. Los totales cuentan las investigaciones aparte de los estudios de una sola fuente y de los planes sin iniciar.
 
@@ -72,6 +72,7 @@ Con [Claude Code](https://code.claude.com/docs/en/setup) o [Codex](https://learn
 | Hacerlo todo: plan, recogida e informe | «Hacerlo todo», en el mismo sitio |
 | Recoger con el plan que has escrito y redactar el informe | «Usar este plan y redactar el informe» |
 | Redactar el informe de algo ya recogido, o de lo que se está recogiendo | La página de la investigación |
+| Cambiar un informe por otro, con las mismas fuentes | «Redactar de nuevo», debajo del informe |
 | Escribir una guía | La página de la guía o la del estudio |
 
 - Usa tu suscripción. No reciben ninguna clave de API, para que no se cobre aparte, y si han iniciado sesión con una se rechazan.
@@ -102,11 +103,12 @@ codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 | `consultar_cuota` | Cuota gratuita que queda hoy de Gemini y OpenAlex, si se conoce |
 | `consultar_investigacion` | Estado, avance de cada canal, qué vídeos se ven y por qué, y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
-| `terminar_con_lo_que_haya` | Deja de esperar la [cuota de Gemini](#ver-los-vídeos). La investigación queda «incompleta» y admite el informe con lo que haya |
+| `volver_a_ver_videos` | Pide otra vez a Gemini los [vídeos que faltaron](#ver-los-vídeos), sin recoger nada |
+| `terminar_con_lo_que_haya` | Deja de esperar a [Gemini](#ver-los-vídeos). La investigación queda «incompleta» y admite el informe con lo que haya |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
 | `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
-| `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores |
+| `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores. Con `rehacer` sustituye el que ya haya |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
 | `exportar_informe` | Da dónde descargar el informe en HTML, PDF o Markdown, o el Markdown por partes |
 | `buscar` | Busca en informes, guías, texto de las fuentes y notas de los vídeos vistos, con enlace al fragmento |
@@ -207,7 +209,7 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo. Los que no se usaron también salen, en la página, el resumen y las descargas, con su motivo: desactivado, sin cuentas ni enlaces, o no elegido.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, sin contar los enlaces que pediste, o si YouTube limita las peticiones, deja de insistir en ese canal.
 - X y Reddit están desactivados: no se les hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida esos dos termina fallida y dice por qué. [Qué se probó](docs/redes.md).
-- Si un canal da menos de su parte, la cubren los demás, vayan antes o después.
+- Si un canal da menos de su parte, la cubren los demás, vayan antes o después, en la proporción del plan. Si a YouTube se le acaban los vídeos, antes se busca más a fondo, hasta dos veces, con las mismas búsquedas. En papers no se hace: gastaría cuota de OpenAlex y traería cada vez menos relacionados.
 - De los papers guarda el resumen, y la fuente lo dice: «resumen». No descarga el texto completo.
 - Un paper que está en OpenAlex y en arXiv aparece una vez, con el texto y el enlace de arXiv y el número de citas de OpenAlex.
 - Si OpenAlex o arXiv falla, sigue con el otro y lo dice en el motivo del canal.
@@ -235,6 +237,8 @@ El segundo comando se queda esperando: pega la clave y pulsa Intro. **La clave t
 - **Cuáles.** Los de más señal: relación con el tema, visualizaciones y reacciones. Cada uno dice por qué se eligió.
 - **Sin clave**, se salta este paso, lo dice y la investigación sigue.
 - **Límite por minuto**: espera y continúa.
+- **Gemini saturado o sin contestar**: no cuenta como fallo del vídeo. Se vuelve a probar durante un cuarto de hora, más si tarda en contestar, con esperas de 10 segundos a 4 minutos. Desde el tercer intento alterna con otros modelos gratuitos. Sigue tras un reinicio y no para otras investigaciones. Si no se consigue, el informe se redacta sin esos vídeos y lo dice.
+- **Vídeos que faltaron**: «Volver a ver los vídeos» los pide otra vez cuando quieras, sin recoger nada ni repetir los vistos. El informe no cambia hasta que pidas «Redactar de nuevo».
 - **Cuota diaria agotada**: con `cuota_agotada: "terminar"`, la investigación acaba «incompleta» y admite informe con lo que haya, sin perder ese aviso. Con `"esperar"`, sigue cuando se renueve, aunque se reinicie Teselarify y sin parar otras investigaciones. Si no quieres esperar más, «Terminar con lo que haya» la deja como con `"terminar"`.
 - **Cuánta cuota queda** solo se sabe a medias: Google la enseña en [AI Studio](https://aistudio.google.com/rate-limit). Teselarify guarda lo que ha gastado y se para a las 8 horas de vídeo al día, el único límite gratuito que publica.
 

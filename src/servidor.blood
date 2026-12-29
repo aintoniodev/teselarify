@@ -15,6 +15,7 @@ const RUTA_BUSCAR: u32 = 11
 const RUTA_FUENTES: u32 = 12
 const RUTA_TERMINAR: u32 = 13
 const RUTA_TEMA: u32 = 14
+const RUTA_REPETIR_VIDEOS: u32 = 15
 const RUTA_PLAN_NUEVO: u32 = 21
 const RUTA_CREAR_PLAN: u32 = 22
 const RUTA_PLAN: u32 = 23
@@ -33,6 +34,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Post, "/estudios", RUTA_ESTUDIAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/cancelar", RUTA_CANCELAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/terminar", RUTA_TERMINAR, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/videos", RUTA_REPETIR_VIDEOS, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes", RUTA_FUENTES, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}", RUTA_FUENTE, .Worker {})?
         b.add_with_plan(.Get, "/buscar", RUTA_BUSCAR, .Worker {})?
@@ -93,6 +95,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Pr
             RUTA_ESTUDIAR => servidor_estudiar(req),
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
             RUTA_TERMINAR => servidor_terminar(servidor_numero(req, 0)),
+            RUTA_REPETIR_VIDEOS => servidor_repetir_videos(servidor_numero(req, 0)),
             RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")), buscador_leer_trozo(servidor_consulta(req, "notas")))),
             RUTA_FUENTES => servidor_pagina(try servidor_explorar(servidor_numero(req, 0), req)),
             RUTA_BUSCAR => servidor_pagina(try servidor_buscar(req)),
@@ -134,7 +137,7 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
     if !i.estudio.is_empty() { return .Some(servidor_estudio(i)?) }
     let guardado = Almacen.informe(id)?
-    let (agente, con_agente) = servidor_agente_de_informe(i, guardado.is_some())?
+    let (agente, rehacer, con_agente) = servidor_agente_de_informe(i, guardado.is_some())?
     let informe = match guardado {
         .Some(g) => {
             let fuentes = Almacen.fuentes(id, 1, 1000)?.fuentes
@@ -142,7 +145,7 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
         }
         .None => html.Html.empty(),
     }
-    .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe, agente, con_agente))
+    .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe, agente, rehacer, con_agente))
 }
 
 /// Con `cita`, señala en el texto lo que cita el informe con ese número. Con `de_guia`, lo que
@@ -186,11 +189,23 @@ priv fn servidor_cancelar(id: i64) -> http.Response needs { Almacen } {
     }
 }
 
-/// Deja de esperar la cuota de Gemini. Si ya no la esperaba, solo vuelve a su página.
+/// Deja de esperar a Gemini. Si ya no lo esperaba, solo vuelve a su página.
 priv fn servidor_terminar(id: i64) -> http.Response needs { Almacen } {
     match try videos_no_esperar(id) {
         .Ok(_) => http.Response.empty(303).with_header("Location", "/investigaciones/$id"),
         .Err(fallo) => http.Response.html(500, panel_aviso("No se pudo terminar", fallo.motivo)),
+    }
+}
+
+/// Pone a Gemini otra vez con los vídeos que faltaron.
+priv fn servidor_repetir_videos(id: i64) -> http.Response needs { Almacen } {
+    try {
+        let .Some(i) = Almacen.investigacion(id)? else { return servidor_pagina(.Ok(.None)) }
+        videos_repetir(i)?
+        http.Response.empty(303).with_header("Location", "/investigaciones/$id#videos")
+    } catch {
+        VideosNoRepetidos { motivo } => http.Response.html(422, panel_aviso("No se pueden volver a ver", motivo)),
+        FalloAlmacen { motivo } => http.Response.html(500, panel_aviso("No se pueden volver a ver", motivo)),
     }
 }
 

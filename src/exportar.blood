@@ -138,7 +138,7 @@ pub fn exportar_preparar(id: i64, con_textos: bool) -> Exportacion needs { Almac
         ficha.sin_texto = exportar_sin_rutas(f.sin_texto)
         fuentes.push(FuenteExportada { ficha, fragmentos, guia, notas, tramos: if con_textos { exportar_parrafos(tramos) } else { [] } })
     }
-    let secciones = exportar_secciones(informe)
+    let secciones = exportar_secciones(informe, i.videos)
     secciones.push(exportar_huecos(i, fuentes))
     secciones.push(exportar_reparto(i, Almacen.plan(id)?))
     Exportacion {
@@ -160,7 +160,7 @@ pub fn exportar_sin_informe(i: DetalleInvestigacion) -> str {
 
 // --- El informe ---
 
-priv fn exportar_secciones(r: Informe) -> Vec<Seccion> {
+priv fn exportar_secciones(r: Informe, videos: VideosDeInvestigacion) -> Vec<Seccion> {
     let acciones: Vec<Bloque> = []
     for a in r.acciones {
         acciones.push(Bloque {
@@ -203,7 +203,7 @@ priv fn exportar_secciones(r: Informe) -> Vec<Seccion> {
             clave: "visuales",
             titulo: "Hallazgos visuales",
             nota: if visuales.is_empty() { "" } else { "Citan las notas de Gemini, que son su interpretación de lo que aparece en pantalla." },
-            vacia: "No se vio ningún vídeo o no mostró nada que destacar.",
+            vacia: videos_nada_que_ensenar(videos),
             bloques: visuales,
         },
         Seccion { clave: "sintesis", titulo: "Síntesis", bloques: sintesis },

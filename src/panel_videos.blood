@@ -2,8 +2,10 @@
 namespace teselarify
 
 /// Qué vídeos se eligieron, por qué y cómo fue. Nada si no hay de qué hablar.
-fn panel_videos(id: i64, v: VideosDeInvestigacion, esperando: bool) -> html.Html {
-    if v.elegidos.is_empty() && v.aviso.is_empty() { return html.Html.empty() }
+fn panel_videos(i: DetalleInvestigacion) -> html.Html {
+    let id = i.id
+    let v = i.videos
+    if v.elegidos.is_empty() && v.aviso.is_empty() && !v.repitiendo { return html.Html.empty() }
     let filas: Vec<html.Html> = []
     for e in v.elegidos {
         let resultado = if e.estado == "visto" { "visto por ${e.modelo}, ${e.notas} notas" } else { e.estado.clone() }
@@ -12,18 +14,34 @@ fn panel_videos(id: i64, v: VideosDeInvestigacion, esperando: bool) -> html.Html
         """)
     }
     let hasta = match v.espera_hasta { .Some(h) => html"<p>Seguirá después de ${panel_fecha(h)}.</p>", .None => html.Html.empty() }
-    let terminar = if !esperando { html.Html.empty() } else {
+    let accion = if videos_esperando(i) || v.repitiendo {
         html"""
         <form method="post" action="/investigaciones/$id/terminar"><button>Terminar con lo que haya</button></form>
         """
-    }
+    } else if videos_sin_repetir(i) is .None {
+        html"""
+        <form method="post" action="/investigaciones/$id/videos"><button>Volver a ver los vídeos</button></form>
+        <p class="estado">Solo los que faltaron. Gasta cuota gratuita de Gemini y no cambia nada más.</p>
+        """
+    } else { html.Html.empty() }
+    let repitiendo = if v.repitiendo { html"<p role='status'><strong>Se están volviendo a ver los que faltaron.</strong></p>" } else { html.Html.empty() }
     html"""
         <h2 id="videos">Vídeos vistos</h2>
+        $repitiendo
         <p>${v.aviso}</p>
         $hasta
-        $terminar
+        $accion
         <ul class="lista">$filas</ul>
         """
+}
+
+/// Lo que se dice donde irían los hallazgos visuales si no hay ninguno.
+fn videos_nada_que_ensenar(v: VideosDeInvestigacion) -> str {
+    let vistos: u64 = 0
+    for e in v.elegidos { if e.estado == "visto" { vistos += 1 } }
+    if vistos > 0 { return "Lo que se vio en los vídeos no aporta nada que destacar." }
+    if v.elegidos.is_empty() { return "No se vio ningún vídeo." }
+    "No se pudo ver ninguno de los vídeos elegidos, así que falta lo que se enseña en pantalla."
 }
 
 /// Las notas en la página de su fuente, separadas de lo que se dice en el vídeo.
@@ -45,12 +63,12 @@ fn panel_notas(f: Fuente, n: NotasDeVideo, cita: Option<Cita>) -> html.Html {
         """
 }
 
-fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
+fn panel_visuales(i: DetalleInvestigacion, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
     if lista.is_empty() {
         return html"""
         <section id="visuales">
         <h2>Hallazgos visuales</h2>
-        <p class="vacio">No se vio ningún vídeo o no mostró nada que destacar.</p>
+        <p class="vacio">${videos_nada_que_ensenar(i.videos)}</p>
         </section>
         """
     }
@@ -68,7 +86,7 @@ fn panel_visuales(id: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: 
         <h3>${panel_senalado(s, parte, 0, h.hallazgo)}</h3>
         <p><span class="estado">Por qué importa:</span> ${panel_senalado(s, parte, 1, h.por_que_importa)}</p>
         <p class="momentos">$momentos</p>
-        ${panel_citas(id, h.citas, fuentes)}
+        ${panel_citas(i.id, h.citas, fuentes)}
         """)
     }
     html"""

@@ -102,7 +102,7 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         ${panel_seccion("playbook", "Playbook", playbook)}
         ${panel_seccion("consenso", "Consenso", consenso)}
         ${panel_seccion("contrarias", "Opiniones contrarias", contrarias)}
-        ${panel_visuales(i.id, r.visuales, fuentes, s)}
+        ${panel_visuales(i, r.visuales, fuentes, s)}
         ${panel_seccion("sintesis", "Síntesis", sintesis)}
         ${panel_seccion("siguientes", "Siguientes investigaciones", siguientes)}
         </section>

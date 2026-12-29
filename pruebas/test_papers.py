@@ -75,7 +75,7 @@ class ConPapers(PruebaConServidor):
     def recoger(self, estado="redactando", **peticion):
         """Investiga hasta el final y devuelve la investigación y sus fuentes."""
         numero = self.servidor.investigar(**{"tema": "sodium battery", "canales": ["papers"], **peticion})
-        i = self.servidor.esperar_estado(numero, "redactando", "fallida")
+        i = self.servidor.esperar_estado(numero, "redactando", "fallida", segundos=40)
         self.assertEqual(i["estado"], estado, i["motivo"])
         return i, self.servidor.usar("listar_fuentes", id=numero)["fuentes"]
 
@@ -366,6 +366,24 @@ class ConOtrosCanales(ConPapers):
         self.assertEqual(self.repartidas(i), {"papers": ("corto", 1), "youtube": ("activo", 9)})
         self.assertIn("arXiv", i["canales"][0]["motivo"])
         self.assertEqual(len(self.llamadas()), 2)
+
+    def test_busca_mas_en_el_canal_que_se_queda_sin_candidatas_antes_de_cargar_en_otro(self):
+        # Los 70 primeros llevan un término excluido: la primera búsqueda no pasa de ahí.
+        malos = [video(f"maloaaaaa{n:02}", f"Sorteo {n}") for n in range(70)]
+        buenos = [video(f"buenoaaaa{n:02}", f"Vídeo {n}") for n in range(30)]
+        self.servidor.programas.youtube(malos + buenos)
+        # A YouTube le faltan 18: se reparten como en el plan, y los suyos salen de buscar más.
+        self.papers([de_openalex(n) for n in range(1, 31)])
+        por_canal = [{"canal": "papers", "fuentes": 2}, {"canal": "youtube", "fuentes": 18}]
+        i, _ = self.recoger(max_fuentes=20, canales=["papers", "youtube"], por_canal=por_canal, excluidos=["sorteo"])
+        self.assertEqual(self.repartidas(i), {"papers": ("activo", 4), "youtube": ("activo", 16)})
+
+    def test_la_parte_de_un_canal_caido_se_reparte_como_en_el_plan(self):
+        self.videos(40)
+        self.papers([de_openalex(n) for n in range(1, 31)])
+        por_canal = [{"canal": "papers", "fuentes": 2}, {"canal": "youtube", "fuentes": 8}, {"canal": "instagram", "fuentes": 10}]
+        i, _ = self.recoger(max_fuentes=20, canales=["papers", "youtube", "instagram"], por_canal=por_canal)
+        self.assertEqual({c: n for c, (_, n) in self.repartidas(i).items()}, {"papers": 4, "youtube": 16, "instagram": 0})
 
 
 if __name__ == "__main__":

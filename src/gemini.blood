@@ -51,18 +51,20 @@ pub enum FalloGemini {
     PorMinuto { espera_s: Option<i64> }
     /// Se acabó la cuota del día.
     Diario
-    /// No sirve de nada probar con otro vídeo.
-    Parar { motivo: str }
-    /// Falla este vídeo. `pasajero` si puede ir bien al repetirlo; `contado` si Gemini ha podido
-    /// verlo y descontarlo de la cuota.
-    Fallo { motivo: str, pasajero: bool, contado: bool }
+    /// No sirve de nada probar con otro vídeo. `del_modelo` si puede que otro modelo sí valga.
+    Parar { motivo: str, del_modelo: bool }
+    /// Gemini está saturado o no contesta: puede ir bien al rato o con otro modelo. No dice nada malo
+    /// del vídeo. `contado` si ha podido verlo y descontarlo de la cuota.
+    Saturado { motivo: str, contado: bool }
+    /// Falla este vídeo.
+    Fallo { motivo: str, contado: bool }
 }
 
 pub fn gemini_ver(g: GeminiPedido) -> GeminiVisto needs { Programas, std.sys.Fs } fails { FalloGemini } {
     try {
         std.sys.Fs.write_atomic(std.path.join(g.carpeta, "peticion.json"), std.bytes.of_str(gemini_peticion(g)))?
     } catch {
-        std.sys.IoError { kind, .. } => fail .Parar { motivo: "No se pudo escribir en la carpeta de datos ($kind)." }
+        std.sys.IoError { kind, .. } => fail .Parar { motivo: "No se pudo escribir en la carpeta de datos ($kind).", del_modelo: false }
     }
     let orden = Orden {
         programa: "curl",
@@ -82,9 +84,9 @@ pub fn gemini_ver(g: GeminiPedido) -> GeminiVisto needs { Programas, std.sys.Fs 
         .Ok(s) => s,
         .Err(fallo) => match fallo {
             .Cancelado => fail .Cancelado,
-            .NoInstalado => fail .Parar { motivo: "curl no está instalado." },
-            .TiempoAgotado(_) => fail .Fallo { motivo: "Gemini no contestó a tiempo.", pasajero: false, contado: true },
-            _ => fail .Fallo { motivo: "curl ${fallo.explicar()}.", pasajero: false, contado: true },
+            .NoInstalado => fail .Parar { motivo: "curl no está instalado.", del_modelo: false },
+            .TiempoAgotado(_) => fail .Saturado { motivo: "Gemini no contestó a tiempo.", contado: true },
+            _ => fail .Fallo { motivo: "curl ${fallo.explicar()}.", contado: true },
         },
     }
     let estado: i64 = 0
@@ -95,7 +97,9 @@ pub fn gemini_ver(g: GeminiPedido) -> GeminiVisto needs { Programas, std.sys.Fs 
     }
     let cuerpo = clave_tachar(std.text.from_utf8_lossy(salida.salida.view_of()), g.clave)
     if estado == 0 || !(salida.fin is .Code(0)) {
-        fail .Fallo { motivo: "No se pudo hablar con Gemini. $aviso", pasajero: estado == 0, contado: estado != 0 }
+        let motivo = "No se pudo hablar con Gemini. $aviso"
+        if estado == 0 { fail .Saturado { motivo, contado: false } }
+        fail .Fallo { motivo, contado: true }
     }
     if estado != 200 { gemini_rechazo(estado, cuerpo, g.clave)? }
     gemini_leer(cuerpo, g)?
@@ -166,22 +170,23 @@ priv fn gemini_rechazo(estado: i64, cuerpo: str, clave: str) fails { FalloGemini
     let todo = std.text.ascii_lower_str(cuerpo)
     let explicado = if mensaje.is_empty() { "Error $estado." } else { "Error $estado: ${texto_recortar(mensaje, 300)}" }
     if estado == 429 {
-        if gemini_sin_cuota_gratuita(mensaje) { fail .Parar { motivo: "Este modelo no tiene cuota gratuita en el proyecto de la clave." } }
+        if gemini_sin_cuota_gratuita(mensaje) { fail .Parar { motivo: "Este modelo no tiene cuota gratuita en el proyecto de la clave.", del_modelo: true } }
         let de_dia = todo.contains("perday") || todo.contains("per day") || todo.contains("daily")
         let de_minuto = todo.contains("perminute") || todo.contains("per minute")
         if de_dia || (codigo == "quota_exceeded" && !de_minuto) { fail .Diario }
         fail .PorMinuto { espera_s: gemini_espera(cuerpo) }
     }
     if estado == 402 {
-        fail .Parar { motivo: "Gemini ha pedido un pago (402) y no se ha insistido. La clave parece de un proyecto con facturación: usa una de un proyecto sin ella." }
+        fail .Parar { motivo: "Gemini ha pedido un pago (402) y no se ha insistido. La clave parece de un proyecto con facturación: usa una de un proyecto sin ella.", del_modelo: false }
     }
     if estado == 401 || todo.contains("api key") || todo.contains("api_key") || (estado == 403 && todo.contains("project")) {
-        fail .Parar { motivo: "Gemini no acepta la clave o su proyecto. $explicado" }
+        fail .Parar { motivo: "Gemini no acepta la clave o su proyecto. $explicado", del_modelo: false }
     }
     if codigo == "failed_precondition" || todo.contains("failed_precondition") || codigo == "model_not_found" {
-        fail .Parar { motivo: "Gemini no se puede usar con esta clave o este modelo. $explicado" }
+        fail .Parar { motivo: "Gemini no se puede usar con esta clave o este modelo. $explicado", del_modelo: true }
     }
-    fail .Fallo { motivo: "Gemini no pudo ver el vídeo. $explicado", pasajero: estado == 408 || estado >= 500, contado: false }
+    if estado == 408 || estado >= 500 { fail .Saturado { motivo: "Gemini está saturado. $explicado", contado: false } }
+    fail .Fallo { motivo: "Gemini no pudo ver el vídeo. $explicado", contado: false }
 }
 
 /// Google contesta «limit: 0» cuando el nivel gratuito no incluye el modelo.
@@ -237,11 +242,11 @@ priv struct GeminiNota { inicio: str, nota: str }
 
 priv fn gemini_leer(cuerpo: str, g: GeminiPedido) -> GeminiVisto fails { FalloGemini } {
     let .Ok(r) = try std.json.decode<GeminiRespuesta>(cuerpo) else {
-        fail .Fallo { motivo: "La respuesta de Gemini llegó cortada o con un formato que no se entiende.", pasajero: false, contado: true }
+        fail .Fallo { motivo: "La respuesta de Gemini llegó cortada o con un formato que no se entiende.", contado: true }
     }
     let estado = r.status ?? ""
     if estado != "completed" {
-        fail .Fallo { motivo: "Gemini no terminó de ver el vídeo (${texto_recortar(texto_en_una_linea(estado), 40)}).", pasajero: false, contado: true }
+        fail .Fallo { motivo: "Gemini no terminó de ver el vídeo (${texto_recortar(texto_en_una_linea(estado), 40)}).", contado: true }
     }
     let texto = ""
     if r.steps is .Some(pasos) {
@@ -253,7 +258,7 @@ priv fn gemini_leer(cuerpo: str, g: GeminiPedido) -> GeminiVisto fails { FalloGe
         }
     }
     let .Ok(leidas) = try std.json.decode<GeminiNotas>(texto) else {
-        fail .Fallo { motivo: "Gemini no dio las notas con el formato pedido.", pasajero: false, contado: true }
+        fail .Fallo { motivo: "Gemini no dio las notas con el formato pedido.", contado: true }
     }
     let notas: Vec<Tramo> = []
     let descartadas: u64 = 0
@@ -265,7 +270,7 @@ priv fn gemini_leer(cuerpo: str, g: GeminiPedido) -> GeminiVisto fails { FalloGe
         notas.push(Tramo { inicio_ms: .Some(segundo * 1000), texto: limpia })
     }
     if notas.is_empty() && descartadas > 0 {
-        fail .Fallo { motivo: "Ninguno de los tiempos que dio Gemini cabe en la duración del vídeo.", pasajero: false, contado: true }
+        fail .Fallo { motivo: "Ninguno de los tiempos que dio Gemini cabe en la duración del vídeo.", contado: true }
     }
     notas.sort_by_key { t => t.inicio_ms ?? 0 }
     GeminiVisto { notas, descartadas, gasto: r.usage ?? GeminiGasto {} }

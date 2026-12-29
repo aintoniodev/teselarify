@@ -2,10 +2,11 @@
 namespace teselarify
 
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
-/// `informe` va vacío mientras no lo haya. `agente` es lo que hace, o puede hacer, Claude Code o Codex.
-pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html, agente: html.Html, con_agente: bool) -> html.Html {
+/// `informe` va vacío mientras no lo haya. `agente` es lo que hace, o puede hacer, Claude Code o Codex,
+/// y `rehacer`, lo que se ofrece para sustituir el informe.
+pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html, agente: html.Html, rehacer: html.Html, con_agente: bool) -> html.Html {
     let recogiendo = estado_reuniendo(i.estado)
-    let en_marcha = recogiendo || con_agente
+    let en_marcha = recogiendo || con_agente || i.videos.repitiendo
     let cancelable = recogiendo || i.estado == "redactando"
     let partes: Vec<html.Html> = []
     if !i.objetivo.is_empty() {
@@ -29,7 +30,8 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
     }
     partes.push(agente.clone())
     partes.push(informe.clone())
-    partes.push(panel_videos(i.id, i.videos, videos_esperando(i)))
+    partes.push(panel_videos(i))
+    partes.push(rehacer.clone())
     partes.push(panel_canales(i))
     if i.fuentes > 0 {
         // Mientras se recoge, la página se cambia sola: borraría lo que se escribiera en los filtros.

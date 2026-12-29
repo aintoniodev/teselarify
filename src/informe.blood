@@ -152,7 +152,7 @@ pub fn informe_revisar_secciones(entregado: std.json.Value) -> Vec<ErrorDeInform
     let errores: Vec<ErrorDeInforme> = []
     if entregado is .Object { keys, .. } {
         for k in 0..keys.len() {
-            let conocida = keys[k] == "id"
+            let conocida = keys[k] == "id" || keys[k] == "rehacer"
             for s in SECCIONES { conocida = conocida || s == keys[k] }
             if !conocida { errores.push(ErrorDeInforme { seccion: keys[k].clone(), motivo: "No existe esta sección. Son: ${std.text.join(SECCIONES.to_vec(), ", ")}." }) }
         }
@@ -163,6 +163,31 @@ pub fn informe_revisar_secciones(entregado: std.json.Value) -> Vec<ErrorDeInform
         }
     }
     errores
+}
+
+/// Un informe guardado. Los pasos del playbook se numeran al enseñarlos: quita el número que les haya
+/// puesto el agente, para que no salga dos veces.
+pub fn informe_guardado(contenido: str) -> Option<Informe> {
+    let .Ok(i) = try std.json.decode<Informe>(contenido) else { return .None }
+    for n in 0..i.playbook.len() { i.playbook[n].paso = informe_sin_numero(i.playbook[n].paso, n + 1) }
+    .Some(i)
+}
+
+/// «1. Mide», «1) Mide», «1 - Mide» o «Paso 1: Mide» son «Mide» en el primer paso. Otro número se
+/// respeta: puede ser parte del nombre.
+priv fn informe_sin_numero(paso: str, numero: u64) -> str {
+    let resto = paso.trim().clone()
+    for antes in ["Paso ", "paso ", "Step "] { if resto.starts_with(antes) { resto = resto[antes.len()..resto.len()].clone() } }
+    if !resto.starts_with("$numero") { return paso.clone() }
+    resto = resto["$numero".len()..resto.len()].trim().clone()
+    for signo in [".-", ".", ")", ":", "-", "–", "—"] {
+        if !resto.starts_with(signo) { continue }
+        let nombre = resto[signo.len()..resto.len()].clone()
+        // «1.5 veces» no es una numeración.
+        if nombre.is_empty() || (signo == "." && std.text.is_ascii_digit(nombre.byte(0))) { return paso.clone() }
+        return nombre.trim().clone()
+    }
+    paso.clone()
 }
 
 /// Localiza todas las citas y las deja completas en `i`. Da todos los errores a la vez.

@@ -21,7 +21,7 @@ pub fn panel_resumen(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         ${panel_cifra_grande("Fuentes recogidas", panel_miles(i.fuentes), "de ${i.max_fuentes} pedidas")}
         ${panel_cifra_grande("Fuentes citadas", panel_miles(citadas.len().to_i64()), "el ${grafico_porcentaje(citadas.len().to_i64(), i.fuentes)} de las recogidas")}
         ${panel_cifra_grande("Citas", panel_miles(citas), "localizadas en su fuente")}
-        ${panel_cifra_grande("Vídeos vistos", panel_miles(vistos), if gasto.segundos > 0 { "${panel_tiempo(gasto.segundos)} de vídeo" } else { "" })}
+        ${panel_cifra_grande("Vídeos vistos", panel_miles(vistos), if vistos > 0 && gasto.segundos_vistos > 0 { "${panel_tiempo(gasto.segundos_vistos)} de vídeo" } else { "" })}
         ${panel_cifra_grande("Duración", tardo, como)}
         </dl>
         <h3>Reparto por canal</h3>
@@ -92,7 +92,9 @@ priv fn panel_huecos(i: DetalleInvestigacion, fuentes: Vec<Fuente>) -> html.Html
     if mudas > 0 { filas.push(html"<li>${if mudas == 1 { "Una fuente no tiene texto: no se pudo leer ni citar" } else { "$mudas fuentes no tienen texto: no se pudieron leer ni citar" }}.</li>") }
     let sin_ver: i64 = 0
     for v in i.videos.elegidos { if v.estado != "visto" { sin_ver += 1 } }
-    if sin_ver > 0 { filas.push(html"<li>${if sin_ver == 1 { "Un vídeo elegido se quedó" } else { "$sin_ver vídeos elegidos se quedaron" }} sin ver. <a href='#videos'>Por qué</a></li>") }
+    if sin_ver > 0 && sin_ver == i.videos.elegidos.len().to_i64() {
+        filas.push(html"<li>No se pudo ver ningún vídeo: el informe sale solo de lo que se dice y se lee. <a href='#videos'>Por qué</a></li>")
+    } else if sin_ver > 0 { filas.push(html"<li>${if sin_ver == 1 { "Un vídeo elegido se quedó" } else { "$sin_ver vídeos elegidos se quedaron" }} sin ver. <a href='#videos'>Por qué</a></li>") }
     if i.videos.elegidos.is_empty() && !i.videos.aviso.is_empty() { filas.push(html"<li>No se vio ningún vídeo. <a href='#videos'>Por qué</a></li>") }
     if filas.is_empty() { return html"<p>No consta que faltara nada de lo pedido.</p>" }
     html"""
@@ -104,8 +106,10 @@ priv fn panel_gasto(i: DetalleInvestigacion, g: GastoDeInvestigacion) -> html.Ht
     let tokens = if g.con_tokens == 0 { "No dijo cuántos tokens usó." }
         else if g.con_tokens < g.peticiones { "${panel_miles(g.tokens)} tokens en las ${g.con_tokens} peticiones en que lo dijo." }
         else { "${panel_miles(g.tokens)} tokens." }
+    let perdidos = g.segundos - g.segundos_vistos
+    let en_balde = if perdidos <= 0 { "" } else if g.segundos_vistos == 0 { ", sin llegar a ver ninguno" } else { ", ${panel_tiempo(perdidos)} sin llegar a verlo" }
     let gemini = if g.peticiones == 0 { "No consta ninguna petición." } else {
-        "${if g.peticiones == 1 { "1 petición" } else { "${g.peticiones} peticiones" }} y ${panel_tiempo(g.segundos)} de vídeo. $tokens"
+        "${if g.peticiones == 1 { "1 petición" } else { "${g.peticiones} peticiones" }} y ${panel_tiempo(g.segundos)} de vídeo$en_balde. $tokens"
     }
     let papers = html.Html.empty()
     for c in i.canales {

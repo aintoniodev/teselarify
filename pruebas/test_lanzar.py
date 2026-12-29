@@ -92,11 +92,31 @@ class LanzarInforme(ConAgentes, Informes):
         pagina = self.esperar_pagina(ruta, "Hecho por Claude Code")
         self.assertIn("leer_fuente ×1, entregar_informe ×1", pagina)
         self.assertIn("Tokens: 1100 leídos y 42 escritos", pagina)
-        self.assertNotIn(f'action="{ruta}/agente"', pagina)
+        # Con el informe hecho, el único encargo que queda es cambiarlo por otro.
+        self.assertNotIn("Redactar el informe", pagina)
+        self.assertEqual(pagina.count(f'action="{ruta}/agente"'), pagina.split("Redactar de nuevo</h2>")[1].count(f'action="{ruta}/agente"'))
         self.assertEqual(
             sorted(self.apuntes("herramientas")[0]["herramientas"]),
             sorted(["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]),
         )
+
+    def test_redactar_de_nuevo_conserva_el_informe_hasta_que_hay_otro(self):
+        numero = self.recogida()
+        ruta = f"/investigaciones/{numero}"
+        self.servidor.usar("entregar_informe", id=numero, **informe())
+        nuevo = informe(veredicto={"texto": "Esta vez gana el litio.", "citas": informe()["veredicto"]["citas"]})
+        # Un reinicio con el encargo a medias no lo olvida.
+        self.agente([ESPERAR], [usar("entregar_informe", id=numero, **{**nuevo, "acciones": []}), usar("entregar_informe", id=numero, **nuevo)])
+        self.assertIn("Redactar de nuevo", self.servidor.ver(ruta).texto)
+        self.encargar(f"{ruta}/agente")
+        self.assertTrue(esperar_a(lambda: self.apuntes("pid"), 15))
+        self.assertIn("El sodio compensa si importa el precio.", self.servidor.ver(ruta).texto)
+        self.servidor.parar()
+        self.servidor.arrancar()
+        pagina = self.esperar_pagina(ruta, "Hecho por Claude Code", 30)
+        self.assertIn("Esta vez gana el litio.", pagina)
+        self.assertNotIn("El sodio compensa si importa el precio.", pagina)
+        self.assertEqual(self.servidor.usar("consultar_investigacion", id=numero)["estado"], "completa")
 
     def test_codex_tambien_redacta_y_no_conserva_ninguna_herramienta_suya(self):
         numero = self.recogida()
@@ -422,7 +442,7 @@ class LanzarPlan(ConAgentes, Informes):
         self.agente([self.plan(1)], [usar("entregar_informe", id=1, **informe())])
         self.encargar("/planes", accion="todo", **self.CAMPOS)
         self.servidor.esperar_estado(1, "recogiendo")
-        pagina = self.esperar_pagina("/investigaciones/1", "Empezará cuando termine la recogida")
+        pagina = self.esperar_pagina("/investigaciones/1", "Empezará cuando terminen la recogida y los vídeos")
         self.assertIn("Detener al agente", pagina)
         self.assertEqual(len(self.apuntes("args")), 1)
         self.servidor.programas.soltar("aaaaaaaaaa1")

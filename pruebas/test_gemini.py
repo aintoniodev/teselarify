@@ -211,6 +211,84 @@ class SinVer(ConGemini):
                 self.assertEqual(len(self.peticiones()), n)
 
 
+SATURADO = fallo(503, "service_unavailable", "The model is overloaded. High demand.")
+
+
+class Saturado(ConGemini):
+    videos = [video(UNO), video(DOS), video(TRES), video("aaaaaaaaaa4")]
+
+    def modelos(self):
+        return [p["cuerpo"]["model"] for p in self.peticiones()]
+
+    def test_no_cuenta_como_fallo_del_video_y_prueba_con_otros_modelos(self):
+        self.gemini({v["info"]["id"]: [SATURADO, notas(GRAFICA)] for v in self.videos})
+        i = self.recoger()
+        self.assertEqual([e["estado"] for e in i["videos"]["elegidos"]], ["visto"] * 4)
+        self.assertEqual(i["videos"]["aviso"], "")
+        # Se prueba antes con los demás vídeos. Uno de cada dos intentos va con otro modelo.
+        self.assertEqual(sorted(self.vistos()[:4]), sorted(v["info"]["id"] for v in self.videos))
+        self.assertEqual(self.modelos()[:4], ["gemini-helium", "gemini-helium", "gemini-4-hydrogen", "gemini-helium"])
+        self.assertEqual(i["videos"]["elegidos"][0]["modelo"], "gemini-3.8-flash")
+
+    def test_un_modelo_de_repuesto_sin_cuota_no_para_nada(self):
+        for respuesta in [DIARIO, fallo(404, "model_not_found", "Not found."), fallo(429, "quota_exceeded", "Quota exceeded, limit: 0, model: x")]:
+            with self.subTest(respuesta["cuerpo"]):
+                (self.servidor.programas.carpeta / "gemini.jsonl").unlink(missing_ok=True)
+                self.gemini({UNO: [SATURADO, SATURADO, respuesta, notas(GRAFICA)]})
+                i = self.recoger_uno()
+                self.assertEqual([e["estado"] for e in i["videos"]["elegidos"]], ["visto"])
+
+    def recoger_uno(self):
+        self.servidor.programas.youtube(self.videos[:1])
+        return self.recoger()
+
+    def test_si_sigue_saturado_lo_deja_y_el_informe_lo_dice(self):
+        self.gemini({UNO: [SATURADO]})
+        i = self.recoger_uno()
+        self.assertEqual(len(self.peticiones()), 8)
+        self.assertGreaterEqual(len(set(self.modelos())), 4)
+        [elegido] = i["videos"]["elegidos"]
+        self.assertEqual(elegido["estado"], "sin ver")
+        self.assertIn("overloaded", elegido["detalle"])
+        self.assertIn("seguía saturado", i["videos"]["aviso"])
+
+
+class SaturadoUnRato(ConGemini):
+    def preparar(self):
+        super().preparar()
+        self.servidor.pausa = 600
+
+    def test_espera_mas_cada_vez_y_continua_tras_un_reinicio(self):
+        self.gemini({UNO: [SATURADO, SATURADO, notas(GRAFICA)]})
+        numero = self.servidor.investigar(max_fuentes=10)
+        esperar = lambda: self.servidor.usar("consultar_investigacion", id=numero)["videos"]["espera_hasta"]
+        self.assertTrue(esperar_a(esperar, segundos=20))
+        self.assertIn("saturado", self.servidor.ver(f"/investigaciones/{numero}").texto)
+        self.servidor.parar()
+        self.servidor.arrancar()
+        i = self.servidor.esperar_estado(numero, "redactando", segundos=60)
+        self.assertEqual(i["videos"]["elegidos"][0]["estado"], "visto")
+        # El tercer intento sabe que es el tercero: por eso va con otro modelo.
+        una, dos, tres = self.peticiones()
+        self.assertEqual([p["cuerpo"]["model"] for p in (una, dos, tres)], ["gemini-helium", "gemini-helium", "gemini-4-hydrogen"])
+        self.assertGreaterEqual(dos["hora"] - una["hora"], 2)
+        self.assertGreaterEqual(tres["hora"] - dos["hora"], 7)
+
+
+class SinContestar(ConGemini):
+    def preparar(self):
+        super().preparar()
+        self.servidor.espera = 2
+
+    def test_repite_el_video_que_no_se_contesto_a_tiempo(self):
+        original = (self.servidor.programas.carpeta / "curl").read_text().removeprefix("#!/bin/sh\n")
+        colgado = self.servidor.programas.carpeta / "ya-colgado"
+        self.servidor.programas.poner("curl", f"[ -e {colgado} ] || {{ touch {colgado}; exec sleep 300; }}\n" + original)
+        numero = self.servidor.investigar(max_fuentes=10)
+        i = self.servidor.esperar_estado(numero, "redactando", segundos=60)
+        self.assertEqual(i["videos"]["elegidos"][0]["estado"], "visto")
+
+
 class Clave(ConGemini):
     def rastros(self):
         """Todo lo que el servidor escribe o enseña, junto."""
@@ -525,6 +603,108 @@ class Informe(ConGemini):
         dicha = self.servidor.ver(f"/investigaciones/{numero}/fuentes/1?cita=1").texto
         self.assertIn('<mark id="cita">El sodio es mucho más barato</mark>', dicha)
         self.assertEqual(dicha.count("<mark"), 1)
+
+    # Completar una terminada sin recogerla otra vez.
+
+    NUEVA = ("00:10", "Un termómetro marca veinte grados bajo cero.")
+
+    def terminada(self, segundo):
+        self.gemini({UNO: [notas(GRAFICA, TABLA)], DOS: [segundo]})
+        i = self.recoger("incompleta" if segundo is DIARIO else "redactando")
+        self.servidor.usar("entregar_informe", id=i["id"], **informe())
+        return i["id"]
+
+    def consultar(self, numero):
+        return self.servidor.usar("consultar_investigacion", id=numero)
+
+    def test_vuelve_a_ver_solo_lo_que_falto_y_el_informe_sigue_a_la_vista(self):
+        for como in ["panel", "MCP"]:
+            with self.subTest(como):
+                numero = self.terminada(fallo(400, "invalid_request", "Private."))
+                ruta = f"/investigaciones/{numero}"
+                self.assertIn(f'action="{ruta}/videos"', self.servidor.ver(ruta).texto)
+                leidos, vistos = len(self.servidor.programas.llamadas()), len(self.vistos())
+                self.gemini({UNO: [notas(GRAFICA)], DOS: [notas(self.NUEVA)]})
+                self.servidor.programas.retener(DOS)
+                if como == "panel":
+                    self.assertEqual(self.servidor.pedir("POST", f"{ruta}/videos").estado, 303)
+                else:
+                    self.assertTrue(self.servidor.usar("volver_a_ver_videos", id=numero)["videos"]["repitiendo"])
+                self.assertTrue(esperar_a(lambda: len(self.vistos()) == vistos + 1, 15))
+                # Mientras tanto no cambia nada, ni tras un reinicio, y no se admite otro informe.
+                self.servidor.parar()
+                self.servidor.arrancar()
+                self.assertEqual((self.consultar(numero)["estado"], self.consultar(numero)["videos"]["repitiendo"]), ("completa", True))
+                pagina = self.servidor.ver(ruta).texto
+                self.assertIn("El sodio compensa.", pagina)
+                self.assertIn('data-en-marcha="si"', pagina)
+                r = self.servidor.herramienta("entregar_informe", {"id": numero, "rehacer": True, **informe()})
+                self.assertIn("volviendo a ver", r["content"][0]["text"])
+                self.assertTrue(self.servidor.herramienta("volver_a_ver_videos", {"id": numero})["isError"])
+                self.servidor.programas.soltar(DOS)
+                self.assertTrue(esperar_a(lambda: not self.consultar(numero)["videos"]["repitiendo"], 15))
+                i = self.consultar(numero)
+                self.assertEqual((i["estado"], [e["estado"] for e in i["videos"]["elegidos"]]), ("completa", ["visto", "visto"]))
+                self.assertEqual(set(self.vistos()[vistos:]), {DOS})
+                self.assertEqual(len(self.servidor.programas.llamadas()), leidos)
+                self.assertEqual(self.servidor.usar("buscar", texto="termómetro", investigacion=numero)["total"], 1)
+                # Ya no falta ninguno.
+                self.assertNotIn(f'action="{ruta}/videos"', self.servidor.ver(ruta).texto)
+                self.assertTrue(self.servidor.herramienta("volver_a_ver_videos", {"id": numero})["isError"])
+
+    def test_la_que_quedo_incompleta_por_la_cuota_se_completa(self):
+        numero = self.terminada(DIARIO)
+        self.gemini({DOS: [notas(self.NUEVA)]})
+        self.servidor.usar("volver_a_ver_videos", id=numero)
+        i = self.servidor.esperar_estado(numero, "completa")
+        self.assertEqual((i["motivo"], i["videos"]["aviso"]), ("", ""))
+
+    def test_cortarlo_deja_la_investigacion_como_estaba(self):
+        numero = self.terminada(fallo(400, "invalid_request", "Private."))
+        vistos = len(self.vistos())
+        self.servidor.programas.retener(DOS)
+        self.servidor.usar("volver_a_ver_videos", id=numero)
+        self.assertTrue(esperar_a(lambda: len(self.vistos()) == vistos + 1, 15))
+        i = self.servidor.usar("terminar_con_lo_que_haya", id=numero)
+        self.assertEqual((i["estado"], i["videos"]["repitiendo"], i["videos"]["elegidos"][1]["estado"]), ("completa", False, "sin ver"))
+        pid = self.peticiones()[-1]["pid"]
+        self.assertTrue(esperar_a(lambda: not pathlib.Path(f"/proc/{pid}").exists()))
+
+    def test_sin_clave_se_puede_poner_despues_y_ver_los_videos(self):
+        self.archivo.rename(self.archivo.with_suffix(".aparte"))
+        numero = self.recoger()["id"]
+        self.archivo.with_suffix(".aparte").rename(self.archivo)
+        self.gemini({UNO: [notas(GRAFICA)], DOS: [notas(self.NUEVA)]})
+        self.servidor.usar("volver_a_ver_videos", id=numero)
+        self.assertTrue(esperar_a(lambda: not self.consultar(numero)["videos"]["repitiendo"], 15))
+        i = self.consultar(numero)
+        self.assertEqual((i["estado"], [e["estado"] for e in i["videos"]["elegidos"]]), ("redactando", ["visto", "visto"]))
+
+    def test_otro_informe_solo_sustituye_al_que_hay_si_se_pide_y_vale(self):
+        numero = self.terminada(DIARIO)
+        otro = informe(veredicto={"texto": "Ganan los electrolitos.", "citas": [DICHO]})
+        veredicto = lambda: self.servidor.usar("leer_informe", id=numero)["informe"]["veredicto"]["texto"]
+        self.assertIn("rehacer", self.servidor.herramienta("entregar_informe", {"id": numero, **otro})["content"][0]["text"])
+        self.rechazado(numero, {"rehacer": True, **otro, "acciones": []})
+        self.assertEqual(veredicto(), "El sodio compensa.")
+        self.assertEqual(self.servidor.usar("entregar_informe", id=numero, rehacer=True, **otro)["estado"], "incompleta")
+        self.assertEqual(veredicto(), "Ganan los electrolitos.")
+        hallados = lambda texto: self.servidor.usar("buscar", texto=texto, investigacion=numero, tipo="informe")["total"]
+        self.assertEqual((hallados("compensa"), hallados("electrolitos")), (0, 1))
+
+
+class SinVerNinguno(ConGemini):
+    videos = [con_subtitulos(video(UNO, "Baterías de sodio", duration=600), "es", [(0, 1000, "Hola. El sodio es mucho más barato.")])]
+
+    def test_los_minutos_gastados_en_balde_no_son_de_video_visto(self):
+        self.gemini({UNO: [notas(status="incomplete")]})
+        numero = self.recoger()["id"]
+        self.servidor.usar("entregar_informe", id=numero, **informe(visuales=[]))
+        pagina = self.servidor.ver(f"/investigaciones/{numero}").texto
+        self.assertRegex(pagina, r"Vídeos vistos</dt>\s*<dd>\s*(<[^>]+>)?0(</[^>]+>)?\s*(<span[^>]*>\s*</span>)?\s*</dd>")
+        self.assertIn("10 min de vídeo, sin llegar a ver ninguno", pagina)
+        self.assertIn("No se pudo ver ningún vídeo", pagina)
+        self.assertIn("No se pudo ver ninguno de los vídeos elegidos", self.servidor.ver(f"/investigaciones/{numero}/exportar?formato=markdown").texto)
 
 
 if __name__ == "__main__":

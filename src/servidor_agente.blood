@@ -60,11 +60,12 @@ priv fn servidor_agente_informe(id: i64, cuerpo: [u8]) -> http.Response needs { 
 
 priv fn servidor_agente_pedir_informe(id: i64, cuerpo: [u8]) -> Option<str> needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
-    if !i.estudio.is_empty() || Almacen.informe(id)?.is_some() || !servidor_puede_encargar_informe(i.estado) {
+    let rehacer = Almacen.informe(id)?.is_some()
+    if !i.estudio.is_empty() || !(rehacer || servidor_puede_encargar_informe(i.estado)) {
         fail PeticionNoValida { motivo: "Esta investigación no está esperando un informe." }
     }
     let (programa, modelo) = servidor_elegir(servidor_campos(cuerpo))?
-    Almacen.lanzar(Lanzamiento { tipo: LANZAR_INFORME, investigacion: id, programa, modelo })?
+    Almacen.lanzar(Lanzamiento { tipo: LANZAR_INFORME, investigacion: id, programa, modelo, rehacer })?
     .Some("/investigaciones/$id")
 }
 
@@ -116,14 +117,20 @@ priv fn servidor_agente_cancelar(id: i64) -> http.Response needs { Almacen } {
     }
 }
 
-/// Lo que se enseña del informe que escribe un agente, y si hay uno en ello.
-priv fn servidor_agente_de_informe(i: DetalleInvestigacion, hay: bool) -> (html.Html, bool) needs { Almacen } fails { FalloAlmacen } {
+/// Lo que se enseña del informe que escribe un agente, lo que se ofrece para sustituir el que ya
+/// `hay`, y si hay un agente en ello.
+priv fn servidor_agente_de_informe(i: DetalleInvestigacion, hay: bool) -> (html.Html, html.Html, bool) needs { Almacen } fails { FalloAlmacen } {
     let l = Almacen.lanzamiento(i.id, 0)?
     let activo = if l is .Some(suyo) { suyo.activo() } else { false }
     let recogiendo = !estado_admite_informe(i.estado)
     let ruta = if hay || !servidor_puede_encargar_informe(i.estado) { "" } else { "/investigaciones/${i.id}/agente" }
     let que = if recogiendo { "Redactar el informe al terminar" } else { "Redactar el informe" }
-    (panel_agente(l, servidor_eleccion()?, ruta, que, !recogiendo), activo)
+    let eleccion = servidor_eleccion()?
+    let rehacer = if !hay || activo { html.Html.empty() } else {
+        // Mientras se ven los vídeos, la página cambia sola y borraría lo escrito.
+        panel_rehacer_informe(panel_agente(.None, eleccion, "/investigaciones/${i.id}/agente", "Redactar de nuevo", !i.videos.repitiendo))
+    }
+    (panel_agente(l, eleccion, ruta, que, !recogiendo && !i.videos.repitiendo), rehacer, activo)
 }
 
 /// Lo mismo, de la guía de una fuente. `pedida` es si alguien la tiene que escribir.

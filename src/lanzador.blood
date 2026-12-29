@@ -66,7 +66,8 @@ priv fn lanzador_turno(l: Lanzamiento) -> Turno needs { Almacen } fails { FalloA
         if f.tipo_texto.is_empty() { return .Cerrar { estado: "fallido", motivo: "La fuente no tiene texto. ${f.sin_texto}" } }
         return if Almacen.guia_pedida(l.investigacion, l.fuente)? { .Ya } else { .Cerrar { estado: "terminado", motivo: "" } }
     }
-    if Almacen.informe(l.investigacion)?.is_some() { return .Cerrar { estado: "terminado", motivo: "" } }
+    if i.videos.repitiendo { return .Esperar }
+    if Almacen.informe(l.investigacion)?.is_some() { return if l.rehacer { .Ya } else { .Cerrar { estado: "terminado", motivo: "" } } }
     if i.estado == PLANIFICADA { return lanzador_iniciar_plan(l.investigacion)? }
     if en_marcha { return .Esperar }
     if estado_admite_informe(i.estado) { return .Ya }
@@ -131,7 +132,7 @@ priv fn lanzador_intentar(l: Lanzamiento, a: Agentes, puerto: u16, fin: u64, lim
     std.sys.Fs.remove_tree(a.carpeta) ?? ()
     std.sys.Fs.make_dir_all(trabajo) catch { std.sys.IoError { kind, .. } => fail FalloAgente { motivo: "No se pudo preparar la carpeta de trabajo: $kind." } }
     defer std.sys.Fs.remove_tree(a.carpeta) ?? ()
-    let clave = Credenciales.abrir(Permiso { lanzamiento: l.id, tipo: l.tipo.clone(), investigacion: l.investigacion, fuente: l.fuente }) catch { _ => fail FalloAgente { motivo: "El sistema no da números al azar para la credencial." } }
+    let clave = Credenciales.abrir(Permiso { lanzamiento: l.id, tipo: l.tipo.clone(), investigacion: l.investigacion, fuente: l.fuente, rehacer: l.rehacer }) catch { _ => fail FalloAgente { motivo: "El sistema no da números al azar para la credencial." } }
     defer Credenciales.cerrar(clave)
     let idioma = match try Almacen.investigacion(l.investigacion) { .Ok(.Some(i)) => i.idioma.clone(), _ => "es" }
     let orden = agente_orden(a, l, puerto, trabajo, mcp_encargo_herramientas(l.tipo), encargo_texto(l, idioma, otra_vez), clave)?

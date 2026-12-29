@@ -6,7 +6,7 @@ namespace teselarify
 
 /// Cada entrada lleva la base de datos de una versión a la siguiente. Solo se añade al final:
 /// una entrada que ya se ha usado no se cambia.
-const MIGRACIONES: [str; 9] = [
+const MIGRACIONES: [str; 10] = [
     r#"CREATE TABLE investigaciones (
         id INTEGER PRIMARY KEY,
         tema TEXT NOT NULL,
@@ -81,6 +81,7 @@ const MIGRACIONES: [str; 9] = [
     BUSCADOR_MIGRACION,
     MIGRACION_PLAN,
     MIGRACION_LANZAMIENTOS,
+    MIGRACION_COMPLETAR,
 ]
 
 pub shareable service Almacen {
@@ -121,8 +122,9 @@ pub shareable service Almacen {
     fn cancelar(id: i64) -> bool fails { FalloAlmacen };
     /// Guarda el informe y completa la investigación, las dos cosas o ninguna; si terminó
     /// incompleta, así se queda. Da `false` si no estaba a la espera del informe. `lanzamiento` es
-    /// el encargo del panel que lo entrega, o 0: si había otro, se detiene.
-    fn guardar_informe(id: i64, informe: Informe, lanzamiento: i64) -> bool fails { FalloAlmacen };
+    /// el encargo del panel que lo entrega, o 0: si había otro, se detiene. Con `rehacer` sustituye
+    /// al que haya, sin cambiar el estado.
+    fn guardar_informe(id: i64, informe: Informe, lanzamiento: i64, rehacer: bool) -> bool fails { FalloAlmacen };
     fn informe(id: i64) -> Option<InformeGuardado> fails { FalloAlmacen };
     /// Lo que se midió del texto de cada fuente, por su número. Faltan las que no se han indexado.
     fn medidas_de_fuentes(id: i64) -> std.Map<i64, Medida> fails { FalloAlmacen };
@@ -155,12 +157,14 @@ pub shareable service Almacen {
     fn terminar_recogida(id: i64, estado: str, motivo: str) -> () fails { FalloAlmacen };
     fn canales_pendientes(id: i64) -> Vec<CanalPendiente> fails { FalloAlmacen };
     /// `aviso` queda por delante del motivo con el que termine el canal.
-    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>, aviso: str) -> () fails { FalloAlmacen };
+    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, b: Busqueda) -> () fails { FalloAlmacen };
     /// Con un motivo, el canal no puede dar más: sus candidatas pendientes se olvidan.
     fn terminar_canal(id: i64, canal: str, estado: str, motivo: str) -> () fails { FalloAlmacen };
-    /// Si faltan fuentes, las reparte entre los canales que terminaron y aún tienen candidatas, y
-    /// los reabre. Dice si ha reabierto alguno.
+    /// Si faltan fuentes, las reparte como en el plan entre los canales que terminaron y aún tienen
+    /// candidatas o pueden buscar más, y los reabre. Dice si ha reabierto alguno.
     fn repartir_lo_que_falta(id: i64) -> bool fails { FalloAlmacen };
+    /// Apunta que se le han acabado las candidatas, para buscar más si hacen falta.
+    fn canal_vacio(id: i64, canal: str) -> () fails { FalloAlmacen };
     fn siguiente_candidata(id: i64, canal: str) -> Option<Candidata> fails { FalloAlmacen };
     /// `estado` es «descartada» o «fallida».
     fn cerrar_candidata(id: i64, canal: str, clave: str, estado: str, motivo: str) -> () fails { FalloAlmacen };
@@ -182,6 +186,11 @@ pub shareable service Almacen {
     fn avisar_videos(id: i64, aviso: str, espera_hasta: i64) -> () fails { FalloAlmacen };
     /// Cierra el paso con ese estado de la investigación.
     fn terminar_videos(id: i64, estado: str, motivo: str, aviso: str) -> () fails { FalloAlmacen };
+    fn saturaciones(id: i64) -> i64 fails { FalloAlmacen };
+    /// `van` son los intentos seguidos con Gemini saturado, este incluido.
+    fn anotar_saturacion(id: i64, fuente: i64, van: i64, motivo: str) -> () fails { FalloAlmacen };
+    /// Vuelve a poner en marcha el paso para los que faltaron. Da `false` si ahora no se puede.
+    fn repetir_videos(id: i64) -> bool fails { FalloAlmacen };
     /// Lo apunta, o corrige el de ese `id`. Da su número.
     fn apuntar_uso(u: UsoDeGemini) -> i64 fails { FalloAlmacen };
     /// Segundos de vídeo gastados en Gemini desde ese momento.
@@ -299,9 +308,9 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
         hecho
     }
 
-    fn guardar_informe(id: i64, informe: Informe, lanzamiento: i64) -> bool fails { FalloAlmacen } {
+    fn guardar_informe(id: i64, informe: Informe, lanzamiento: i64, rehacer: bool) -> bool fails { FalloAlmacen } {
         let ahora = std.sys.Clock.wall()
-        let hecho = try { base.with { mut db => almacen_guardar_informe(mut db, id, informe, lanzamiento, ahora)? } } catch { e => fail almacen_fallo(e) }
+        let hecho = try { base.with { mut db => almacen_guardar_informe(mut db, id, informe, lanzamiento, rehacer, ahora)? } } catch { e => fail almacen_fallo(e) }
         let _ = avisos_dados.fetch_add(1, .AcqRel)
         hecho
     }
@@ -309,7 +318,7 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
     fn informe(id: i64) -> Option<InformeGuardado> fails { FalloAlmacen } {
         let guardado = try { base.with { mut db => almacen_informe(mut db, id)? } } catch { e => fail almacen_fallo(e) }
         let .Some((creado_en, contenido)) = guardado else { return .None }
-        let .Ok(informe) = try std.json.decode<Informe>(contenido) else { fail FalloAlmacen { motivo: "el informe de la investigación $id está dañado" } }
+        let .Some(informe) = informe_guardado(contenido) else { fail FalloAlmacen { motivo: "el informe de la investigación $id está dañado" } }
         .Some(InformeGuardado { creado_en, informe })
     }
 
@@ -381,8 +390,8 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
         try { base.with { mut db => almacen_canales_pendientes(mut db, id)? } } catch { e => fail almacen_fallo(e) }
     }
 
-    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, lista: Vec<Candidata>, aviso: str) -> () fails { FalloAlmacen } {
-        try { base.with { mut db => almacen_guardar_candidatas(mut db, id, canal, pedidas, lista, aviso)? } } catch { e => fail almacen_fallo(e) }
+    fn guardar_candidatas(id: i64, canal: str, pedidas: i64, b: Busqueda) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_guardar_candidatas(mut db, id, canal, pedidas, b)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn terminar_canal(id: i64, canal: str, estado: str, motivo: str) -> () fails { FalloAlmacen } {
@@ -391,6 +400,10 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
 
     fn repartir_lo_que_falta(id: i64) -> bool fails { FalloAlmacen } {
         try { base.with { mut db => almacen_repartir_lo_que_falta(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn canal_vacio(id: i64, canal: str) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_canal_vacio(mut db, id, canal)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn siguiente_candidata(id: i64, canal: str) -> Option<Candidata> fails { FalloAlmacen } {
@@ -436,6 +449,20 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
     fn terminar_videos(id: i64, estado: str, motivo: str, aviso: str) -> () fails { FalloAlmacen } {
         try { base.with { mut db => almacen_terminar_videos(mut db, id, estado, motivo, aviso)? } } catch { e => fail almacen_fallo(e) }
         let _ = avisos_dados.fetch_add(1, .AcqRel)
+    }
+
+    fn saturaciones(id: i64) -> i64 fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_saturaciones(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn anotar_saturacion(id: i64, fuente: i64, van: i64, motivo: str) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_anotar_saturacion(mut db, id, fuente, van, motivo)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn repetir_videos(id: i64) -> bool fails { FalloAlmacen } {
+        let hecho = try { base.with { mut db => almacen_repetir_videos(mut db, id)? } } catch { e => fail almacen_fallo(e) }
+        let _ = avisos_dados.fetch_add(1, .AcqRel)
+        hecho
     }
 
     fn apuntar_uso(u: UsoDeGemini) -> i64 fails { FalloAlmacen } {
@@ -731,6 +758,7 @@ priv fn almacen_cancelar(mut db: bsqlite.Database, id: i64, ahora: i64) -> bool 
     db.transaction_immediate { mut t =>
         let hecho = t.exec_params("UPDATE investigaciones SET estado = 'cancelada' WHERE id = ? AND estado NOT IN $ESTADOS_FINALES", [.Int(id)])? > 0
         if hecho { almacen_cancelar_lanzamientos_de(mut t, id, "", ahora)? }
+        if hecho { let _ = t.exec_params("UPDATE pasos_de_video SET repitiendo = 0 WHERE investigacion = ?", [.Int(id)])? }
         hecho
     }?
 }

@@ -49,6 +49,16 @@ pub fn panel_agente(l: Option<Lanzamiento>, e: Eleccion, ruta: str, que: str, mo
     html.Html.concat(partes)
 }
 
+fn panel_rehacer_informe(botones: html.Html) -> html.Html {
+    html"""
+        <section aria-labelledby="rehacer">
+        <h2 id="rehacer">Redactar de nuevo</h2>
+        <p>Con las fuentes y las notas de vídeo que ya están guardadas, sin recoger nada más. El informe de ahora se sigue viendo hasta que haya otro válido que lo sustituya.</p>
+        $botones
+        </section>
+        """
+}
+
 priv fn panel_agente_modelos(campos: Vec<(str, str)>) -> html.Html {
     html"""
         <div class="varios">
@@ -137,7 +147,7 @@ priv fn panel_agente_espera(tipo: str) -> str {
     match tipo {
         "plan" => "Espera su turno",
         "guia" => "Empezará en cuanto esté el texto de la fuente",
-        _ => "Empezará cuando termine la recogida y le toque",
+        _ => "Empezará cuando terminen la recogida y los vídeos y le toque",
     }
 }
 

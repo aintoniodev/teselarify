@@ -36,7 +36,7 @@ pub fn buscable_partes(mut db: bsqlite.Database, tipo: str, investigacion: i64, 
         "informe" => {
             let partes: Vec<ParteBuscable> = []
             if almacen_informe(mut db, investigacion)? is .Some((_, contenido)) {
-                for p in informe_partes(std.json.decode<Informe>(contenido) ?? Informe {}) {
+                for p in informe_partes(informe_guardado(contenido) ?? Informe {}) {
                     let tramos: Vec<Tramo> = []
                     for texto in p.textos { tramos.push(Tramo { texto: texto.clone() }) }
                     partes.push(ParteBuscable { parte: p.parte.clone(), titulo: p.titulo.clone(), tramos })

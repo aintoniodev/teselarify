@@ -114,7 +114,7 @@ pub fn canal_buscar(canal: str, e: PedidoDeCanal) -> Busqueda needs { Almacen, P
     let avisos: Vec<str> = []
     if !b.aviso.is_empty() { avisos.push(b.aviso.clone()) }
     for aviso in filtros_avisos(e.peticion, canal) { avisos.push("Aviso: $aviso") }
-    Busqueda { candidatas: b.candidatas.clone(), aviso: std.text.join(avisos, " ") }
+    Busqueda { candidatas: b.candidatas.clone(), aviso: std.text.join(avisos, " "), hay_mas: b.hay_mas }
 }
 
 priv fn canal_buscar_sin_ordenar(canal: str, e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
@@ -157,6 +157,8 @@ pub struct PedidoDeCanal {
     pub peticion: Peticion
     /// Fuentes que se esperan de este canal. Conviene dar más candidatas: algunas no servirán.
     pub pedidas: i64
+    /// Las candidatas que ya se conocen, si se busca otra vez para tener más.
+    pub conocidas: i64 = 0
     /// Lo publicado antes de este momento, en segundos desde 1970, no interesa.
     pub desde: Option<i64>
     /// Carpeta para archivos de paso. Se vacía antes de cada llamada.
@@ -172,6 +174,9 @@ pub struct Busqueda {
     pub candidatas: Vec<Candidata>
     /// Lo que falló sin impedir la búsqueda. Se enseña en el motivo del canal, acabe como acabe.
     pub aviso: str = ""
+    /// Si quedan resultados sin pedir y buscarlos no gasta cuota. Así, si se acaban las candidatas,
+    /// se busca otra vez, con las que ya hay en `conocidas`.
+    pub hay_mas: bool = false
 }
 
 pub struct Candidata {

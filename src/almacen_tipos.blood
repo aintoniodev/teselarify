@@ -113,6 +113,8 @@ pub struct CanalPendiente {
     pub pedidas: i64
     /// Ya se buscó: las candidatas están guardadas.
     pub buscado: bool
+    /// Las veces que se ha vuelto a buscar porque faltaban fuentes.
+    pub vueltas: i64
 }
 
 pub struct FalloAlmacen {

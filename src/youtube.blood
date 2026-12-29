@@ -60,14 +60,15 @@ pub fn youtube_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas } fails { 
     let cuentas = elegidas_cuentas(e.peticion, "youtube")
     let lista = elegidas_enlaces(e.peticion, "youtube")
     let listas: Vec<Vec<Candidata>> = []
+    let hay_mas = false
     // Se piden de más porque algunas serán antiguas, directos o vídeos que ya no están. Con varias
     // búsquedas se repiten, así que ninguna pide menos de veinte.
-    let cuantas = e.pedidas * 3 + 10
+    let cuantas = e.pedidas * 3 + 10 + e.conocidas
     let repartidas = (cuantas / (e.busquedas.len() + cuentas.len()).to_i64()) + 1
     let por_lista = std.num.min(if e.busquedas.len() + cuentas.len() == 1 { cuantas } else { std.num.max(repartidas, 20) }, 1000)
     for cuenta in cuentas {
         match try youtube_listar("https://www.youtube.com/@$cuenta/videos", por_lista, e) {
-            .Ok(videos) => listas.push(videos.clone()),
+            .Ok((videos, siguen)) => { listas.push(videos.clone()); hay_mas = hay_mas || siguen },
             .Err(.Fallo { motivo }) => listas.push([elegidas_aviso("@$cuenta", "La cuenta @$cuenta", "https://www.youtube.com/@$cuenta", motivo)]),
             .Err(otro) => fail otro.clone(),
         }
@@ -75,7 +76,7 @@ pub fn youtube_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas } fails { 
     let avisos: Vec<str> = []
     for busqueda in e.busquedas {
         match try youtube_listar(youtube_direccion(busqueda, e.peticion), por_lista, e) {
-            .Ok(videos) => listas.push(videos.clone()),
+            .Ok((videos, siguen)) => { listas.push(videos.clone()); hay_mas = hay_mas || siguen },
             .Err(.Fallo { motivo }) => avisos.push(if e.busquedas.len() == 1 { motivo.clone() } else { "La búsqueda «$busqueda» falló: $motivo" }),
             .Err(otro) => fail otro.clone(),
         }
@@ -83,11 +84,11 @@ pub fn youtube_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas } fails { 
     let aviso = std.text.join(avisos, " ")
     if listas.is_empty() && lista.is_empty() { fail .Fallo { motivo: aviso } }
     for c in elegidas_por_turnos(listas, e.peticion.orden) { lista.push(c.clone()) }
-    Busqueda { candidatas: lista, aviso }
+    Busqueda { candidatas: lista, aviso, hay_mas }
 }
 
-/// Los vídeos de una página de resultados o de una cuenta, sin leerlos uno a uno.
-priv fn youtube_listar(direccion: str, cuantas: i64, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas } fails { FalloCanal } {
+/// Los vídeos de una página de resultados o de una cuenta, sin leerlos uno a uno, y si puede haber más.
+priv fn youtube_listar(direccion: str, cuantas: i64, e: PedidoDeCanal) -> (Vec<Candidata>, bool) needs { Programas } fails { FalloCanal } {
     let salida = youtube_llamar([
         "--flat-playlist", "--extractor-args", "youtubetab:approximate_date",
         "--playlist-items", "1:$cuantas", "-J", "--", direccion.clone(),
@@ -103,7 +104,7 @@ priv fn youtube_listar(direccion: str, cuantas: i64, e: PedidoDeCanal) -> Vec<Ca
         if youtube_seguro_que_es_antigua(v.timestamp, e.desde) { continue }
         lista.push(Candidata { clave, titulo: texto_en_una_linea(v.title ?? ""), enlace: youtube_enlace(clave), fecha: youtube_segundos(v.timestamp), interaccion: v.view_count })
     }
-    lista
+    (lista, busqueda.entries.len().to_i64() >= cuantas)
 }
 
 /// Los términos excluidos van con un menos delante, que YouTube entiende.

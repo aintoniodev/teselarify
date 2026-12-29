@@ -39,7 +39,9 @@ pub struct GastoDeInvestigacion {
     pub iniciada_en: str
     /// Peticiones a Gemini, también las rechazadas.
     pub peticiones: i64
+    /// Los de vídeo que descuentan de la cuota, también los que no sirvieron de nada.
     pub segundos: i64
+    pub segundos_vistos: i64
     pub tokens: i64
     /// De cuántas peticiones se conocen los tokens.
     pub con_tokens: i64
@@ -89,12 +91,13 @@ priv fn almacen_cuentas(mut db: bsqlite.Database, consulta: str) -> std.Map<i64,
 
 fn almacen_gasto(mut db: bsqlite.Database, id: i64) -> GastoDeInvestigacion needs { std.sys.Fs } fails { bsqlite.Error } {
     let inicio = db.query_params("SELECT iniciada_en FROM investigaciones WHERE id = ?", [.Int(id)])?
-    let uso = db.query_params("SELECT COUNT(*), SUM(segundos), SUM(tokens_total), COUNT(tokens_total) FROM uso_de_gemini WHERE investigacion = ?", [.Int(id)])?
+    let uso = db.query_params("SELECT COUNT(*), SUM(segundos), SUM(tokens_total), COUNT(tokens_total), SUM(CASE WHEN resultado = 'visto' THEN segundos ELSE 0 END) FROM uso_de_gemini WHERE investigacion = ?", [.Int(id)])?
     GastoDeInvestigacion {
         iniciada_en: almacen_texto(inicio, 0, 0),
         peticiones: almacen_entero(uso, 0, 0),
         segundos: almacen_entero(uso, 0, 1),
         tokens: almacen_entero(uso, 0, 2),
         con_tokens: almacen_entero(uso, 0, 3),
+        segundos_vistos: almacen_entero(uso, 0, 4),
     }
 }

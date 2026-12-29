@@ -78,7 +78,7 @@ priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.
             "listar_fuentes" => mcp.Tool.Result.text(mcp_encargo_listar(p.investigacion, llamada.decode<ArgumentosListarFuentes>()?.desde)?),
             "leer_fuente" => mcp.Tool.Result.text(mcp_encargo_leer(llamada.decode<ArgumentosLeerFuente>()?)?),
             "planificar_investigacion" => mcp.Tool.Result.structured(mcp_completar_plan(llamada, p.investigacion)?)?,
-            "entregar_informe" => mcp_entregar_informe(llamada, p.lanzamiento)?,
+            "entregar_informe" => mcp_entregar_informe(llamada, p.lanzamiento, p.rehacer)?,
             "entregar_guia" => mcp_entregar_guia(llamada, p.lanzamiento)?,
             "buscar" => {
                 let b = llamada.decode<ArgumentosBuscar>()?

@@ -15,6 +15,8 @@ pub struct Permiso {
     pub tipo: str
     pub investigacion: i64
     pub fuente: i64
+    /// Puede sustituir el informe que ya hay.
+    pub rehacer: bool
 }
 
 pub shareable service Credenciales {

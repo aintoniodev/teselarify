@@ -420,6 +420,16 @@ class Panel(Informes):
                 self.assertEqual(r.estado, 200)
                 self.assertNotIn("<mark", r.texto)
 
+    def test_los_pasos_no_salen_numerados_dos_veces(self):
+        numero = self.recogida()
+        pasos = ["1. Calcula tus números", "Paso 2: Compara", "3) Mide el frío", "4.5 grados de margen", "2 celdas de prueba"]
+        self.servidor.usar("entregar_informe", id=numero, **informe(playbook=[{"paso": p, "accion": "Hazlo", "motivo": "Decide", "citas": [FRIO]} for p in pasos]))
+        pagina = self.servidor.ver(f"/investigaciones/{numero}").texto
+        documento = self.servidor.ver(f"/investigaciones/{numero}/exportar?formato=markdown").texto.replace("\\", "")
+        for bueno in ["1. Calcula tus números", "2. Compara", "3. Mide el frío", "4. 4.5 grados de margen", "5. 2 celdas de prueba"]:
+            self.assertIn(f"<h3>{bueno}</h3>", pagina)
+            self.assertIn(f"### {bueno}\n", documento)
+
     def test_dice_que_no_hay_consenso_en_vez_de_callarlo(self):
         numero = self.recogida()
         self.servidor.usar("entregar_informe", id=numero, **informe(consenso=[], contrarias=[]))
@@ -457,7 +467,7 @@ class Instrucciones(PruebaConServidor):
         [entregar] = [h for h in catalogo if h["name"] == "entregar_informe"]
         esquema = entregar["inputSchema"]
         self.assertEqual(set(esquema["required"]), {"id", *informe()})
-        self.assertEqual(set(esquema["properties"]), {"id", "visuales", *informe(), "origenes_comunes"})
+        self.assertEqual(set(esquema["properties"]), {"id", "visuales", *informe(), "origenes_comunes", "rehacer"})
         for seccion, contenido in informe().items():
             forma = esquema["properties"][seccion]
             if forma["type"] == "array":

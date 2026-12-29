@@ -89,7 +89,7 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
         let .Some(antes) = Almacen.investigacion(p.id)? else { return }
         let quedan: Vec<str> = []
         for j in i..canales.len() { quedan.push(canales[j].canal.clone()) }
-        let pedidas = if canales[i].buscado { canales[i].pedidas } else { plan_parte(p.peticion, quedan, p.peticion.max_fuentes - antes.fuentes) }
+        let pedidas = if canales[i].buscado || canales[i].vueltas > 0 { canales[i].pedidas } else { plan_parte(p.peticion, quedan, p.peticion.max_fuentes - antes.fuentes) }
         let tiempo = TiempoDeCanal {}
         recogida_canal(p, r, canales[i], pedidas, mut tiempo)?
         // Un estudio lee una sola fuente: no dice lo que tarda una investigación.
@@ -100,11 +100,14 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
 
 /// Si se cancela, sale sin cerrar el canal: al continuar, sigue por donde iba.
 priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas: i64, mut tiempo: TiempoDeCanal) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
+    // Las cuentas se llevan aquí: contarlas en el almacén tras cada fuente no sirve para mil.
+    let hechas = recogida_cuentas(p.id, canal.canal)?
     let e = PedidoDeCanal {
         tema: p.tema.clone(),
         busquedas: plan_busquedas(p.peticion, canal.canal, p.tema),
         peticion: p.peticion.clone(),
         pedidas,
+        conocidas: hechas.recogidas + hechas.descartadas + hechas.fallidas,
         desde: recogida_desde(p),
         carpeta: r.carpeta.clone(),
         espera_ms: r.espera_ms,
@@ -120,8 +123,16 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
             tiempo.busquedas = e.busquedas.len().to_i64() + elegidas_cuentas(p.peticion, canal.canal).len().to_i64()
         }
         match resultado {
-            .Ok(b) => Almacen.guardar_candidatas(p.id, canal.canal, pedidas, b.candidatas, b.aviso)?,
+            .Ok(b) => Almacen.guardar_candidatas(p.id, canal.canal, pedidas, b)?,
             .Err(fallo) => {
+                // Si ya había dado algo, no se da por fallido.
+                if hechas.recogidas > 0 {
+                    match fallo {
+                        .Cancelado => (),
+                        .Desactivado(motivo) | .Parar(motivo) | .Fallo(motivo) => recogida_cerrar_corto(p.id, hechas, pedidas, .Some(motivo.clone()))?,
+                    }
+                    return
+                }
                 match fallo {
                     .Cancelado => (),
                     .Desactivado(motivo) => Almacen.terminar_canal(p.id, canal.canal, "desactivado", motivo)?,
@@ -133,8 +144,6 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
         }
     }
     let seguidos: u64 = 0
-    // Las cuentas se llevan aquí: contarlas en el almacén tras cada fuente no sirve para mil.
-    let hechas = recogida_cuentas(p.id, canal.canal)?
     loop {
         if std.tasks.scope_cancelled() { return }
         if hechas.recogidas >= pedidas {
@@ -142,6 +151,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
             return
         }
         let .Some(c) = Almacen.siguiente_candidata(p.id, canal.canal)? else {
+            Almacen.canal_vacio(p.id, canal.canal)?
             recogida_cerrar_corto(p.id, hechas, pedidas, .None)?
             return
         }
