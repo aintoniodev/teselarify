@@ -43,4 +43,9 @@ Construir nuestra propia versión de un sistema de investigación como [Eciton](
 - **Acceso**: solo desde el propio ordenador. Sin inicio de sesión ni enlaces públicos.
 - **Cuentas**: se prueba primero lo que funcione sin iniciar sesión. Un canal que lo exija queda desactivado hasta que el usuario decida con qué cuenta entrar.
 
-Lo observado en Eciton está en [eciton.md](eciton.md).
+- **Desde el panel**: el usuario elige Claude Code o Codex, que se ejecuta en segundo plano. Por MCP, trabaja el agente que ya está usando.
+- **Idioma**: panel en español; informe en español por defecto. Las citas no se traducen.
+- **Tecnología**: núcleo en Blood 0.0.26 con programas externos ([ADR 0001](adr/0001-nucleo-en-blood.md)).
+- **Terminado**: paridad con el artículo, medida con Meta Ads: 180 fuentes como mínimo, unas 297 como objetivo y todas las citas localizables.
+
+La especificación está en [spec.md](spec.md) y lo observado en Eciton, en [eciton.md](eciton.md).

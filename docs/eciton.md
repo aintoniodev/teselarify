@@ -1,6 +1,6 @@
 # Lo observado en Eciton
 
-Observado el 29 de diciembre de 2026 en sus páginas públicas, su OpenAPI y el JavaScript que `app.eciton.app` envía a cualquier navegador, sin iniciar sesión. Lectura manual; el análisis con REA está pendiente.
+Observado el 29 de diciembre de 2026 en sus páginas públicas, su OpenAPI y el JavaScript que `app.eciton.app` envía a cualquier navegador, sin iniciar sesión. Los formatos se leyeron a mano. REA 7.2.0 analizó los 16 archivos de JavaScript completos, pero todavía no se ha contrastado su resultado con estas tablas. Falta el panel con la sesión iniciada.
 
 ## Petición de investigación
 
