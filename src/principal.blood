@@ -41,14 +41,14 @@ priv fn servir(configuracion: Configuracion) -> ()
 {
     let senales = std.sys.Signals.open([.Int, .Term])?
     defer senales.close() ?? ()
-    let hilos = http.WorkerPool.new(http.WorkerConfig {})?
+    let hilos = http.WorkerPool.new(http.WorkerConfig { max_response_bytes: EXPORTAR_MAXIMO })?
     defer hilos.release()
     let (servidor, mando) = abrir_puerto(configuracion.puerto)?
     defer mando.release()
     let puerto = servidor.port()
     // El puerto ya está abierto: quien lea esta línea puede conectarse.
     std.sys.Stdio.write_out("Teselarify está en http://127.0.0.1:$puerto/\n") ?? ()
-    provide { Servidor.Trabajo, http.SseHub.None } {
+    provide { Imprenta.ConChromium(std.path.join(configuracion.datos, "de-paso-pdf")), Servidor.Trabajo, http.SseHub.None } {
         scope {
             let trabajo = fork { hilos.run() }
             defer std.tasks.Task.cancel(move trabajo)

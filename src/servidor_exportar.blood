@@ -1,0 +1,45 @@
+/// La descarga del informe en HTML, PDF o Markdown.
+namespace teselarify
+
+const RUTA_EXPORTAR: u32 = 181
+
+/// Con los textos completos de 1.000 vídeos largos se pasa de 60 MB.
+pub const EXPORTAR_MAXIMO: u64 = 268_435_456
+
+/// `consulta` es lo que sigue a «?» en la dirección.
+priv fn servidor_exportar(id: i64, consulta: str) -> http.Response needs { Almacen, Imprenta } {
+    let formato = ""
+    let con_textos = false
+    for parte in consulta.split("&") {
+        if parte.starts_with("formato=") { formato = parte.strip_prefix("formato=") ?? "" }
+        if parte == "transcripciones=si" { con_textos = true }
+    }
+    if !(formato == "html" || formato == "pdf" || formato == "markdown") {
+        return http.Response.html(400, panel_aviso("No existe ese formato", "Se puede descargar en html, pdf o markdown."))
+    }
+    let e = exportar_preparar(id, con_textos) catch {
+        NoExportable { existe, motivo } => return http.Response.html(if existe { 409 } else { 404 }, panel_aviso("No se puede descargar", motivo)),
+        FalloAlmacen { motivo } => return http.Response.html(500, panel_aviso("No se pudo leer lo guardado", motivo)),
+    }
+    let (extension, tipo) = match formato {
+        "html" => ("html", "text/html; charset=utf-8"),
+        "pdf" => ("pdf", "application/pdf"),
+        _ => ("md", "text/markdown; charset=utf-8"),
+    }
+    let contenido: Vec<u8> = []
+    if formato == "pdf" {
+        match try Imprenta.imprimir(exportar_html(e, true)) {
+            .Ok(bytes) => contenido = bytes.clone(),
+            .Err(.Ocupado) => return http.Response.html(503, panel_exportar_sin_pdf(id, con_textos, "Ya se está creando otro PDF. Espera a que termine y vuelve a pedirlo.")),
+            .Err(.NoSePudo { motivo }) => return http.Response.html(503, panel_exportar_sin_pdf(id, con_textos, motivo)),
+        }
+    } else {
+        contenido = std.bytes.of_str(if formato == "html" { exportar_html(e, false) } else { exportar_markdown(e) })
+    }
+    if contenido.len() + 65_536 > EXPORTAR_MAXIMO {
+        return http.Response.html(413, panel_aviso("El archivo es demasiado grande", "Ocuparía ${contenido.len() / 1_048_576} MB. Descárgalo sin los textos completos de las fuentes."))
+    }
+    http.Response.bytes(200, move contenido)
+        .with_content_type(tipo)
+        .with_header("Content-Disposition", "attachment; filename=\"${exportar_nombre(e.tema, extension)}\"")
+}

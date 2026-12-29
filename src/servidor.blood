@@ -38,6 +38,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Post, "/planes", RUTA_CREAR_PLAN, .Worker {})?
         b.add_with_plan(.Get, "/planes/{id}", RUTA_PLAN, .Worker {})?
         b.add_with_plan(.Post, "/planes/{id}", RUTA_CAMBIAR_PLAN, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones/{id}/exportar", RUTA_EXPORTAR, .Worker {})?
         b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
         b.add_with_plan(.Get, "/programas", RUTA_PROGRAMAS, .Worker {})?
         b.add_with_plan(.Get, "/api/programas", RUTA_API_PROGRAMAS, .Worker {})?
@@ -62,7 +63,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
 }
 
 /// Contesta cada petición en un hilo de trabajo.
-pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.tasks.Tasks } {
+pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, Imprenta, std.tasks.Tasks } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         .Reply(match meta.route_id {
             RUTA_INICIO => servidor_inicio(),
@@ -81,6 +82,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Programas, std.t
             RUTA_GUIA => servidor_pagina(try servidor_guia(servidor_numero(req, 0), servidor_numero(req, 1), req.header("Host") ?? "", servidor_senalado(req))),
             RUTA_PEDIR_GUIA => servidor_pedir_guia(servidor_numero(req, 0), servidor_numero(req, 1), false),
             RUTA_REHACER_GUIA => servidor_pedir_guia(servidor_numero(req, 0), servidor_numero(req, 1), true),
+            RUTA_EXPORTAR => servidor_exportar(servidor_numero(req, 0), std.text.from_utf8_slice(req.query()) ?? ""),
             RUTA_API_INVESTIGACIONES => servidor_api_investigaciones(),
             RUTA_PROGRAMAS => http.Response.html(200, panel_programas(programas_comprobar())),
             RUTA_API_PROGRAMAS => http.Response.json(200, programas_comprobar()),
@@ -115,7 +117,7 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
     if !i.estudio.is_empty() { return .Some(servidor_estudio(i)?) }
     let informe = match Almacen.informe(id)? {
-        .Some(g) => panel_informe(i, g, Almacen.fuentes(id, 1, 1000)?.fuentes, senalado),
+        .Some(g) => html.Html.concat([panel_exportar(id), panel_informe(i, g, Almacen.fuentes(id, 1, 1000)?.fuentes, senalado)]),
         .None => html.Html.empty(),
     }
     .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe))

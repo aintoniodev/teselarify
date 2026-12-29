@@ -1,0 +1,154 @@
+/// El informe en Markdown, con las citas numeradas.
+///
+/// Todo el texto pasa por `exportar_md`, también el del agente: así el de las fuentes no se
+/// convierte en enlaces, imágenes, títulos ni HTML en el programa que lo abra.
+namespace teselarify
+
+pub fn exportar_markdown(e: Exportacion) -> str {
+    let s = "# ${exportar_md(e.tema)}\n\n"
+    if !e.objetivo.is_empty() { s.push("${exportar_md(e.objetivo)}\n\n") }
+    s.push("Informe de Teselarify del ${exportar_md(e.creado_en)}, con ${e.fuentes.len()} fuentes. Los números entre corchetes son citas: su fragmento está en su fuente, al final.\n\n")
+    if e.incompleta { s.push("**La investigación terminó incompleta.** Mira «Lo que falta».\n\n") }
+    s.push(if e.con_textos {
+        "Incluye los textos completos de las fuentes, que son de sus autores: compartirlos puede no estar permitido.\n\n"
+    } else {
+        "No incluye los textos completos de las fuentes. Cada cita conserva su fragmento con algo de contexto.\n\n"
+    })
+    for x in e.secciones {
+        s.push("## ${x.titulo}\n\n")
+        exportar_md_seccion(mut s, x, "###")
+    }
+    s.push("## Fuentes\n\n")
+    for f in e.fuentes { exportar_md_fuente(mut s, f) }
+    s
+}
+
+priv fn exportar_md_seccion(mut s: str, x: Seccion, almohadillas: str) {
+    if !x.nota.is_empty() { s.push("${exportar_md(x.nota)}\n\n") }
+    if x.bloques.is_empty() { s.push("${exportar_md(x.vacia)}\n\n") }
+    for b in x.bloques {
+        if !b.titulo.is_empty() {
+            let detalle = if b.detalle.is_empty() { "" } else { " (${exportar_md(b.detalle)})" }
+            s.push("$almohadillas ${exportar_md(b.titulo)}$detalle\n\n")
+        }
+        for n in 0..b.parrafos.len() {
+            let p = b.parrafos[n]
+            if !p.etiqueta.is_empty() { s.push("**${exportar_md(p.etiqueta)}:** ") }
+            s.push(exportar_md(p.texto))
+            if n + 1 == b.parrafos.len() { s.push(exportar_md_citas(b.citas)) }
+            s.push("\n\n")
+        }
+        for x in b.elementos {
+            s.push("- ${exportar_md_enlace(x.enlace, x.texto)}")
+            if !x.detalle.is_empty() { s.push(" — ${exportar_md(x.detalle)}") }
+            s.push("\n")
+        }
+        if !b.elementos.is_empty() { s.push("\n") }
+        for p in b.puntos { s.push("- ${exportar_md(p.texto)}${exportar_md_citas(p.citas)}\n") }
+        if !b.puntos.is_empty() { s.push("\n") }
+    }
+}
+
+/// ` \[1, fuente 3\]`: el número de la cita y dónde buscarla.
+priv fn exportar_md_citas(citas: Vec<Cita>) -> str {
+    let todas = ""
+    for c in citas { todas.push(" \\[${c.numero}, fuente ${c.fuente}\\]") }
+    todas
+}
+
+priv fn exportar_md_fuente(mut s: str, f: FuenteExportada) {
+    let x = f.ficha
+    s.push("### ${x.numero}\\. ${exportar_md(x.titulo)}\n\n${exportar_md(exportar_ficha(x))}\n\n")
+    if exportar_direccion(x.enlace) is .Some(d) { s.push("${exportar_md_enlace(d, d)}\n\n") }
+    for g in f.fragmentos {
+        s.push("- ")
+        for n in g.numeros { s.push("**\\[$n\\]** ") }
+        if g.de_notas { s.push("Nota de Gemini: ") }
+        s.push(exportar_md(g.antes))
+        if g.antes.ends_with(" ") { s.push(" ") }
+        s.push("«${exportar_md(g.texto)}»")
+        if g.despues.starts_with(" ") { s.push(" ") }
+        s.push(exportar_md(g.despues))
+        if g.inicio_ms.is_some() {
+            let minuto = panel_minuto(g.inicio_ms)
+            s.push(" (${match exportar_enlace_minuto(x, g.inicio_ms) { .Some(d) => exportar_md_enlace(d, minuto), .None => minuto.clone() }})")
+        }
+        s.push("\n")
+    }
+    if !f.fragmentos.is_empty() { s.push("\n") }
+    if !f.guia.is_empty() {
+        s.push("#### Guía de lecciones de la fuente ${x.numero}\n\n")
+        for g in f.guia {
+            s.push("##### ${g.titulo}\n\n")
+            exportar_md_seccion(mut s, g, "######")
+        }
+    }
+    if !f.notas.notas.is_empty() {
+        s.push("#### Lo que se ve en la fuente ${x.numero}\n\nNotas de ${exportar_md(f.notas.modelo)}, que son su interpretación.\n\n")
+        for t in f.notas.notas { s.push("- ${panel_minuto(t.inicio_ms)} ${exportar_md(t.texto)}\n") }
+        s.push("\n")
+    }
+    if !f.tramos.is_empty() {
+        s.push("#### Texto completo de la fuente ${x.numero}: ${exportar_md(x.tipo_texto)}\n\n")
+        for t in f.tramos {
+            if t.inicio_ms.is_some() { s.push("${panel_minuto(t.inicio_ms)} ") }
+            s.push("${exportar_md(t.texto)}\n\n")
+        }
+    }
+}
+
+priv fn exportar_md_enlace(direccion: str, texto: str) -> str {
+    match exportar_direccion(direccion) {
+        // `exportar_direccion` ya descarta espacios, comillas, barras invertidas y < >.
+        .Some(d) => "[${exportar_md(texto)}](<${d.replace("&", "&amp;")}>)",
+        .None => exportar_md(texto),
+    }
+}
+
+/// Un texto en una línea que ningún programa de Markdown lee como otra cosa.
+///
+/// Algunos hacen enlaces de lo que parece una dirección aunque no lleve corchetes (`https://a.b`,
+/// `www.a.b`, `a.com`, `a@b.com`), así que también se escapan esos signos.
+pub fn exportar_md(texto: str) -> str {
+    let limpio = texto_en_una_linea(exportar_limpiar(texto))
+    let salida = ""
+    let total = limpio.len()
+    // Al principio de una línea, «-», «+», «=» y «1.» harían una lista o un título.
+    let al_principio = true
+    let cifras_al_principio = true
+    let desde: u64 = 0
+    for n in 0..total {
+        let b = limpio.byte(n)
+        let sigue = if n + 1 < total { limpio.byte(n + 1) } else { 32 }
+        let previo = if n > 0 { limpio.byte(n - 1) } else { 32 }
+        let escapar = match b {
+            // \ ` * _ [ ] < > & | ~ # $ ^
+            92 | 96 | 42 | 95 | 91 | 93 | 60 | 62 | 38 | 124 | 126 | 35 | 36 | 94 => true,
+            // : de una dirección
+            58 => sigue == 47,
+            // @ de un correo
+            64 => true,
+            // . de un dominio o de una lista numerada
+            46 => std.text.is_ascii_alpha(sigue) || sigue >= 128 || (cifras_al_principio && !al_principio),
+            // )
+            41 => cifras_al_principio && !al_principio,
+            // - + =
+            45 | 43 | 61 => al_principio,
+            _ => false,
+        }
+        if escapar {
+            salida.push(limpio[desde..n])
+            salida.push("\\")
+            desde = n
+        }
+        // GitHub busca correos después de quitar las barras: los parte un espacio de ancho cero.
+        if b == 64 && std.text.is_ascii_alnum(previo) && std.text.is_ascii_alnum(sigue) {
+            salida.push("@\u{200B}")
+            desde = n + 1
+        }
+        al_principio = false
+        cifras_al_principio = cifras_al_principio && std.text.is_ascii_digit(b)
+    }
+    salida.push(limpio[desde..total])
+    salida
+}

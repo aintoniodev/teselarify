@@ -30,6 +30,7 @@ priv fn mcp_catalogo() -> mcp.Catalog fails { mcp.Error } {
             mcp.Tool.new("entregar_informe", MCP_ENTREGAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_ENTREGAR.replace("CITAS", MCP_CITAS))?)
                 .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(false) }),
             mcp_de_lectura_con("leer_informe", "Lee el informe de una investigación completa, con el lugar exacto de cada cita en su fuente.", MCP_ID)?,
+            mcp_de_lectura_con("exportar_informe", MCP_EXPORTAR_DESCRIPCION, MCP_EXPORTAR)?,
             mcp_de_lectura_con("buscar", MCP_BUSCAR_DESCRIPCION, MCP_BUSCAR)?,
             mcp_de_lectura_con("explorar_fuentes", MCP_EXPLORAR_DESCRIPCION, MCP_EXPLORAR)?,
             mcp_de_lectura("listar_investigaciones", "Lista todas las investigaciones guardadas, de la más reciente a la más antigua, con su tema y su estado. En las que son el estudio de una sola fuente, «estudio» lleva su dirección."),
@@ -140,6 +141,7 @@ priv fn mcp_usar(llamada: mcp.Tool.Call, base: str) -> mcp.Tool.Result needs { A
             }
             "entregar_informe" => mcp_entregar_informe(llamada)?,
             "leer_informe" => mcp.Tool.Result.structured(mcp_leer_informe(llamada.decode<ArgumentosId>()?.id)?)?,
+            "exportar_informe" => mcp.Tool.Result.structured(mcp_exportar(llamada.decode<ArgumentosExportar>()?, base)?)?,
             "buscar" => mcp.Tool.Result.structured(mcp_buscar(llamada.decode<ArgumentosBuscar>()?, base)?)?,
             "explorar_fuentes" => mcp.Tool.Result.structured(mcp_explorar(llamada.decode<ArgumentosExplorar>()?)?)?,
             "obtener_guia" => mcp_obtener_guia(llamada)?,
