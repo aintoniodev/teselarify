@@ -1,0 +1,59 @@
+/// Abre una página pública con Chromium, sin ventana y con un perfil vacío, para los canales que
+/// no la pueden leer con curl.
+///
+/// No usa el perfil del usuario ni ve su carpeta personal. Lo que deja una visita, cookies
+/// incluidas, se borra al terminar.
+namespace teselarify
+
+const NAVEGADOR_MAX_SALIDA: u64 = 16 * 1024 * 1024
+
+/// La página ya montada, tras la pausa del encargo. Desactivado si no hay Chromium.
+pub fn navegador_abrir(direccion: str, red: str, e: PedidoDeCanal) -> str needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+    descarga_pausa(e)?
+    let resultado = try navegador_ejecutar(direccion, red, e)
+    navegador_borrar(["navegador", "casa"], e)
+    match resultado {
+        .Ok(salida) => std.text.from_utf8_lossy(salida.view_of()),
+        .Err(fallo) => fail fallo.clone(),
+    }
+}
+
+priv fn navegador_ejecutar(direccion: str, red: str, e: PedidoDeCanal) -> std.bytes.Bytes needs { Programas } fails { FalloCanal } {
+    let orden = Orden {
+        programa: "chromium",
+        argumentos: [
+            "--headless", "--user-data-dir=navegador", "--disable-extensions", "--disable-sync",
+            "--disable-background-networking", "--disable-breakpad", "--password-store=basic",
+            "--no-first-run", "--virtual-time-budget=15000", "--dump-dom", direccion.clone(),
+        ],
+        limite_ms: e.espera_ms,
+        max_salida: NAVEGADOR_MAX_SALIDA,
+        carpeta: e.carpeta.clone(),
+        casa: std.path.join(e.carpeta, "casa"),
+    }
+    match try Programas.ejecutar(orden) {
+        .Ok(s) => {
+            if !(s.fin is .Code(0)) { fail .Fallo { motivo: "Chromium falló al abrir la página del tema." } }
+            s.salida.clone()
+        }
+        .Err(fallo) => match fallo {
+            .Cancelado => fail .Cancelado,
+            .NoInstalado => fail .Desactivado { motivo: "Para buscar por tema en $red hace falta Chromium, y Chromium no está instalado." },
+            _ => fail .Fallo { motivo: "Chromium ${fallo.explicar()}." },
+        },
+    }
+}
+
+/// Borra lo que dejó una visita en la carpeta de paso. Si se cortó Chromium, sus procesos pueden
+/// tardar un instante en soltar los archivos. Lo que quede lo borra `recogida.blood` antes de la
+/// siguiente llamada.
+pub fn navegador_borrar(nombres: Vec<str>, e: PedidoDeCanal) needs { std.sys.Fs, std.tasks.Tasks } {
+    for nombre in nombres {
+        let ruta = std.path.join(e.carpeta, nombre)
+        for _ in 0..10 {
+            if !(std.sys.Fs.exists(ruta) ?? false) { break }
+            if (try std.sys.Fs.remove_tree(ruta)).is_ok() { break }
+            let _ = try std.tasks.sleep(std.time.Duration { ns: 50_000_000 })
+        }
+    }
+}

@@ -134,6 +134,7 @@ class MismaPieza(Origenes):
     def test_tambien_entre_canales_distintos(self):
         post = tiktok_clave()
         descripcion = f"Resumo en un minuto lo que cuenta este hilo {HILO}"
+        self.servidor.programas.quitar("chromium")
         poner_red(self.servidor.programas, {**tiktok_cuenta("sodio", [(post, descripcion)]), **tiktok_video("sodio", post, descripcion)})
         self.servidor.programas.youtube([fuente(1, enlaces=HILO), fuente(2)])
         numero = self.servidor.investigar(

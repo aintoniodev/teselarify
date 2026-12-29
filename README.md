@@ -26,7 +26,7 @@ La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. 
 
 Para empezar, escribe un tema en el inicio y [encárgaselo a Claude Code o a Codex desde el panel](#encargar-desde-el-panel), o [conecta tu agente](#conectar-un-agente-por-mcp).
 
-Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en Instagram, `chromium`.
+Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en TikTok, `chromium`. Instagram solo lo usa de reserva.
 
 `./compilar` solo compila, y deja el programa en `build/teselarify`.
 
@@ -159,11 +159,11 @@ Cada filtro se aplica al buscar, si el canal lo permite, y si no al leer. El can
 
 | | YouTube | Papers | TikTok | Instagram |
 |---|---|---|---|---|
-| Más interacción | Vistas | Citas; arXiv no las da | Vistas | «Me gusta», solo en cuentas |
+| Más interacción | Vistas | Citas; arXiv no las da | Vistas | Vistas en los temas y «me gusta» en las cuentas |
 | Más recientes | Entre lo encontrado: YouTube ignora ese orden | Sí | Sí | Sí |
 | Idioma | El hablado. Si no se sabe, se descarta | Sí; arXiv solo entra en inglés | Solo si hay subtítulos | No lo dice: no se aplica |
 | Términos excluidos | Sí | Sí | Sí | Sí |
-| Interacción mínima | Sí. Si no se conoce, se descarta | No se aplica | Sí | Sí |
+| Interacción mínima | Sí. Si no se conoce, se descarta | No se aplica | Sí | Sí, pero tarda más: hay que leer cada reel |
 
 Los enlaces propios entran siempre, sin pasar por los filtros.
 
@@ -177,8 +177,10 @@ El tiempo parte de estos valores, medidos a mano el 29-12-2026, y se corrige con
 |---|---|---|
 | YouTube | 5 s | 7 s |
 | Papers | 5 s | 0 s |
-| Instagram | 8 s | 4 s |
-| TikTok | 3 s | 5 s |
+| Instagram | 16 s por búsqueda, 4 s por cuenta | 0 s |
+| TikTok | 33 s por búsqueda, 3 s por cuenta | 5 s |
+
+Los reels de un tema de Instagram llegan enteros en la lista. Las publicaciones de cuentas y enlaces se leen una a una, unos 4 segundos cada una, y eso no se cuenta hasta que se mide.
 
 Un minuto por vídeo que ve Gemini es una suposición sin medir.
 
@@ -206,7 +208,7 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - Si se cierra Teselarify a mitad, al arrancar continúa sin repetir lo recogido.
 - Después ve los vídeos elegidos («viendo vídeos»), si hay clave de Gemini. Mientras, se puede recoger otra investigación.
 - Al terminar queda en «redactando», a la espera del informe, y con él pasa a «completa». Sin ninguna fuente, termina fallida y dice por qué.
-- Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo. Los que no se usaron también salen, en la página, el resumen y las descargas, con su motivo: desactivado, sin cuentas ni enlaces, o no elegido.
+- Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo. Los que no se usaron también salen, en la página, el resumen y las descargas, con su motivo: desactivado o no elegido.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, sin contar los enlaces que pediste, o si YouTube limita las peticiones, deja de insistir en ese canal.
 - X y Reddit están desactivados: no se les hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida esos dos termina fallida y dice por qué. [Qué se probó](docs/redes.md).
 - Si un canal da menos de su parte, la cubren los demás, vayan antes o después, en la proporción del plan. Si a YouTube se le acaban los vídeos, antes se busca más a fondo, hasta dos veces, con las mismas búsquedas. En papers no se hace: gastaría cuota de OpenAlex y traería cada vez menos relacionados.
@@ -216,9 +218,11 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - De tu investigación, OpenAlex y arXiv solo reciben las búsquedas y los filtros. Casi todos sus papers están en inglés: con búsquedas cortas y en inglés salen más.
 - A arXiv le hace como mucho una petición cada tres segundos, como piden sus condiciones. OpenAlex funciona sin clave, con unas 100 búsquedas gratis al día que comparte toda tu red.
 - De YouTube solo lee datos y subtítulos: no descarga vídeos ni usa tu cuenta, tus cookies o tu configuración de yt-dlp. Prefiere los subtítulos escritos a los automáticos, en el idioma en que se habla, y nunca usa los traducidos por YouTube.
-- TikTok solo se puede leer por cuentas y enlaces: su búsqueda pide resolver un captcha. Sin ellos, queda desactivado.
-- En Instagram busca el tema con Chromium, sin ventana y con un perfil vacío, nunca el tuyo. Sin Chromium, solo lee cuentas y enlaces, y lo dice. Los reels entran con su descripción y sus métricas, sin transcripción.
-- Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste.
+- En TikTok encuentra cuentas por tema, **no todos los vídeos**: su búsqueda de vídeos pide resolver un captcha. Mira unas 10 cuentas parecidas a lo que buscas y se queda con sus vídeos recientes cuya descripción lleva todas las palabras de la búsqueda. Van mejor las búsquedas de una a tres palabras. Si ninguno encaja, lo dice.
+- Para esa búsqueda usa Chromium, sin ventana y con un perfil vacío, nunca el tuyo. Sin Chromium, solo lee cuentas y enlaces, y lo dice.
+- En Instagram busca el tema en su página pública, sin Chromium: hasta 48 reels de cualquier fecha por búsqueda. Hay temas que no dan ninguno. Los reels entran con su descripción y sus vistas, sin «me gusta», comentarios, duración ni transcripción. Las publicaciones de cuentas y enlaces sí traen las demás cifras.
+- Si Instagram cambia esa búsqueda, se usa Chromium de reserva, que enseña unos 12 reels, y el motivo del canal lo dice.
+- Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste ni prueba otra vía. También si pasa al buscar el tema: entonces no se leen las cuentas ni los enlaces que pediste en ese canal.
 
 ## Ver los vídeos
 
@@ -438,7 +442,7 @@ El principio de cada archivo de `src/` dice qué hace. El nombre empieza por la 
 | `peticion`, `opciones`, `plan`, `filtros`, `estimacion`, `parecidas` | Qué se pide, cómo se reparte, qué se descarta, cuánto tarda y si ya está hecho |
 | `recogida`, `estados`, `tareas` | La recogida de principio a fin, los estados de una investigación y lo común de las tareas de fondo |
 | `canales`, `elegidas`, `desactivados` | Lista de canales y en qué se diferencian, cuentas y enlaces concretos, y canales que no se usan |
-| `youtube`, `papers`, `tiktok`, `instagram`, `descarga` | Cada canal, y las páginas que se bajan con `curl` |
+| `youtube`, `papers`, `tiktok`, `instagram`, `descarga`, `navegador` | Cada canal, y las páginas que se bajan con `curl` o se abren con Chromium |
 | `videos`, `gemini`, `clave` | Elegir y ver vídeos, y la clave de Gemini |
 | `informe*`, `guia`, `citas`, `cifras` | Cuándo se acepta un informe o una guía |
 | `origenes`, `enlaces`, `huella` | Menciones y orígenes independientes |

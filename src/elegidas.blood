@@ -150,6 +150,45 @@ pub fn elegidas_comprobar(c: Candidata) fails { FalloCanal } {
 /// Lo que va antes que nada, en cualquier orden: lo pedido con su enlace y los avisos.
 pub fn elegidas_va_delante(c: Candidata) -> bool { elegidas_es(c) || c.datos.starts_with(NO_SE_PUDO) }
 
+/// Lo que dio la búsqueda de un tema en una red que se lee sin cuenta.
+pub struct TemaBuscado {
+    pub busqueda: str
+    /// La página que se buscó, para enseñarla si falla.
+    pub enlace: str
+    pub candidatas: Vec<Candidata> = []
+    /// Por qué falló. Vacío si fue bien, aunque no diera nada que encaje.
+    pub motivo: str = ""
+    /// Por qué se dejó a medias, si dio algo.
+    pub cortada: str = ""
+    /// Falló porque falta un programa.
+    pub sin_programa: bool = false
+}
+
+/// Junta lo pedido con cuentas y enlaces, que va delante, con lo de los temas. Un tema que falla
+/// queda como aviso; si fallan todos y no hay nada más, falla el canal.
+pub fn elegidas_con_temas(canal: str, e: PedidoDeCanal, elegidas: Vec<Candidata>, temas: Vec<TemaBuscado>) -> Vec<Candidata> fails { FalloCanal } {
+    // Los avisos van delante para que se digan siempre, aunque lo demás baste.
+    let juntas: Vec<Candidata> = []
+    let motivos: Vec<str> = []
+    let listas: Vec<Vec<Candidata>> = []
+    let sin_programa = false
+    for n in 0..temas.len() {
+        let t = temas[n]
+        if t.motivo.is_empty() { listas.push(t.candidatas.clone()); continue }
+        sin_programa = sin_programa || t.sin_programa
+        motivos.push(if temas.len() == 1 { t.motivo.clone() } else { "«${t.busqueda}»: ${t.motivo}" })
+        juntas.push(elegidas_aviso("tema-$n", "La búsqueda por tema «${t.busqueda}»", t.enlace, t.motivo))
+    }
+    if listas.is_empty() && elegidas_cuentas(e.peticion, canal).is_empty() && elegidas_enlaces(e.peticion, canal).is_empty() {
+        let motivo = std.text.join(motivos, " ")
+        if sin_programa { fail .Desactivado { motivo: "$motivo Instálalo o indica «cuentas» o «enlaces» de ${canal_titulo(canal)}." } }
+        fail .Fallo { motivo }
+    }
+    for c in elegidas { juntas.push(c.clone()) }
+    for c in elegidas_por_turnos(listas, e.peticion.orden) { juntas.push(c.clone()) }
+    juntas
+}
+
 /// Ordena cada lista y las junta por turnos, para que una cuenta o una búsqueda no tape a las demás. Si a una
 /// le toca algo que ya dio otra, da lo siguiente que tenga.
 pub fn elegidas_por_turnos(sin_ordenar: Vec<Vec<Candidata>>, orden: str) -> Vec<Candidata> {

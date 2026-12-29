@@ -23,7 +23,7 @@ class ConEstimacion(PruebaConServidor):
 class Estimar(ConEstimacion):
     def test_reparte_y_suma_el_tiempo_de_cada_canal(self):
         e = self.estimar(
-            canales=["tiktok", "x", "papers", "youtube"],
+            canales=["reddit", "x", "papers", "youtube"],
             por_canal=[
                 {"canal": "papers", "fuentes": 20, "busquedas": ["a", "b"]},
                 {"canal": "youtube", "fuentes": 60, "busquedas": ["a", "b", "c"]},
@@ -32,18 +32,27 @@ class Estimar(ConEstimacion):
             videos=0,
         )
         canales = {c["canal"]: c for c in e["canales"]}
-        # Lo de TikTok, que no tiene cuentas, y X pasa a los demás, en proporción a 20 y 60.
-        self.assertEqual({c: v["fuentes"] for c, v in canales.items()}, {"tiktok": 0, "x": 0, "papers": 25, "youtube": 75})
-        self.assertIn("cuentas", canales["tiktok"]["desactivado"])
+        # Lo de Reddit y X pasa a los demás, en proporción a 20 y 60.
+        self.assertEqual({c: v["fuentes"] for c, v in canales.items()}, {"reddit": 0, "x": 0, "papers": 25, "youtube": 75})
+        self.assertIn("Desactivado", canales["reddit"]["desactivado"])
         self.assertEqual((canales["papers"]["segundos"], canales["youtube"]["segundos"]), (10, 3 * 5 + 75 * 7))
         self.assertEqual(e["segundos"], 10 + 540)
         self.assertEqual(e["videos"], {"cuantos": 0, "automatico": False, "segundos": 0})
+
+    def test_tiktok_se_puede_buscar_y_cuenta_las_cuentas_que_abre(self):
+        por_canal = [{"canal": "tiktok", "busquedas": ["sodio", "litio"], "fuentes": 10}]
+        [c] = self.estimar(por_canal=por_canal, cuentas=[{"canal": "tiktok", "cuenta": "ana"}])["canales"]
+        self.assertEqual((c["desactivado"], c["busquedas"], c["fuentes"]), ("", ["sodio", "litio"], 10))
+        # Dos búsquedas de una página y diez cuentas, más la cuenta pedida, a 3 s; y 10 vídeos a 5 s.
+        self.assertEqual(c["segundos"], 23 * 3 + 50)
+        self.assertIn("No son todos los vídeos de TikTok", self.panel(por_canal=por_canal))
 
     def test_avisa_de_lo_que_no_va_a_llegar(self):
         for argumentos, aviso in [
             ({"canales": ["youtube"], "max_fuentes": 1000}, "300 vídeos por hora"),
             ({"canales": ["youtube"], "max_fuentes": 200}, "con 1 búsquedas es difícil llegar a 200"),
-            ({"canales": ["instagram"], "max_fuentes": 60}, "unas 12 publicaciones"),
+            ({"canales": ["instagram"], "max_fuentes": 60}, "unas 48 publicaciones"),
+            ({"canales": ["tiktok"], "max_fuentes": 60}, "unas 10 publicaciones"),
             ({"canales": ["x"]}, "terminará sin fuentes"),
             ({"canales": ["instagram"], "idioma_fuentes": "es"}, "Instagram no lo dice"),
         ]:

@@ -1,7 +1,8 @@
 /// Pide páginas por HTTPS con curl, para los canales que las leen directamente.
 ///
-/// Va sin la configuración del usuario, sin cookies ni sesiones, y no sigue redirecciones: quien
-/// llama ve a dónde llevaban. Toda respuesta es de terceros y puede traer cualquier cosa.
+/// Va sin la configuración del usuario ni sus sesiones, y no sigue redirecciones: quien llama ve a
+/// dónde llevaban. Solo hay cookies si se piden, y duran lo que una visita. Toda respuesta es de
+/// terceros y puede traer cualquier cosa.
 namespace teselarify
 
 const DESCARGA_MAXIMO: u64 = 5 * 1024 * 1024
@@ -19,8 +20,23 @@ pub struct Descarga {
     pub cuerpo: std.bytes.Bytes
 }
 
+/// Lo que algunas peticiones llevan de más.
+pub struct DescargaExtra {
+    /// Archivo de la carpeta de paso con las cookies de esta visita. Vacío, sin ellas. Lo borra quien
+    /// lo usa.
+    pub galletas: str = ""
+    /// Va por la entrada de curl, para que no se vea en sus argumentos. Ya codificado: ni las cabeceras
+    /// ni el formulario pueden llevar comillas, barras invertidas o saltos de línea.
+    pub cabeceras: Vec<str> = []
+    pub formulario: str = ""
+}
+
 /// Espera la pausa del encargo y pide una dirección, una sola vez.
 pub fn descargar(direccion: str, e: PedidoDeCanal) -> Descarga needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    descargar_con(direccion, DescargaExtra {}, e)?
+}
+
+pub fn descargar_con(direccion: str, extra: DescargaExtra, e: PedidoDeCanal) -> Descarga needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     if descarga_anfitrion(direccion) is .None { fail .Fallo { motivo: "La dirección no es válida." } }
     descarga_pausa(e)?
     let orden = Orden {
@@ -31,12 +47,21 @@ pub fn descargar(direccion: str, e: PedidoDeCanal) -> Descarga needs { Programas
             "--disable", "--silent", "--show-error", "--proto", "=https", "--globoff",
             "--max-filesize", "$DESCARGA_MAXIMO", "--user-agent", "generic-research-client/0.1",
             "--write-out", "%{stderr}\\n${DESCARGA_MARCA}%{http_code} %{redirect_url} $DESCARGA_CUOTA\\n",
-            "--", direccion.clone(),
         ],
         limite_ms: e.espera_ms,
         max_salida: DESCARGA_MAXIMO + 65_536,
         carpeta: e.carpeta.clone(),
     }
+    if !extra.galletas.is_empty() {
+        for opcion in ["--cookie", "--cookie-jar"] { orden.argumentos.push(opcion.clone()); orden.argumentos.push(extra.galletas.clone()) }
+    }
+    if !extra.formulario.is_empty() {
+        for cabecera in extra.cabeceras { orden.entrada.push("header = \"$cabecera\"\n") }
+        orden.entrada.push("data = \"${extra.formulario}\"\n")
+        for argumento in ["--config", "-"] { orden.argumentos.push(argumento.clone()) }
+    }
+    orden.argumentos.push("--")
+    orden.argumentos.push(direccion.clone())
     let salida = match try Programas.ejecutar(orden) {
         .Ok(s) => s,
         .Err(fallo) => match fallo {

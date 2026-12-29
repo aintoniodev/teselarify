@@ -155,7 +155,6 @@ pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
         }
         if suyo.motivo.len() > MOTIVO_MAXIMO { fail PeticionNoValida { motivo: "El motivo de $titulo es demasiado largo: caben $MOTIVO_MAXIMO bytes." } }
         if suyo.busquedas.len() > BUSQUEDAS_MAXIMAS { fail PeticionNoValida { motivo: "Caben $BUSQUEDAS_MAXIMAS búsquedas por canal como mucho, y $titulo tiene ${suyo.busquedas.len()}." } }
-        if !canal_se_busca(suyo.canal) && !suyo.busquedas.is_empty() { fail PeticionNoValida { motivo: "$titulo no se puede buscar por tema: quita sus búsquedas e indica cuentas o enlaces suyos." } }
         for busqueda in suyo.busquedas {
             if busqueda.len() > PLAN_BUSQUEDA_MAXIMA { fail PeticionNoValida { motivo: "La búsqueda «${texto_recortar(busqueda, 60)}» de $titulo es demasiado larga: caben $PLAN_BUSQUEDA_MAXIMA bytes." } }
         }
@@ -234,7 +233,7 @@ pub fn plan_parte(p: Peticion, canales: Vec<str>, faltan: i64) -> i64 {
 /// Cuántas fuentes le tocan a cada canal si todos dan su parte. Ninguna a los que no se pueden usar.
 pub fn plan_partes(p: Peticion) -> Vec<(str, i64)> {
     let quedan: Vec<str> = []
-    for canal in p.canales { if estimacion_sin_uso(p, canal).is_empty() { quedan.push(canal.clone()) } }
+    for canal in p.canales { if canal_desactivado(canal) is .None { quedan.push(canal.clone()) } }
     let faltan = p.max_fuentes
     let partes: Vec<(str, i64)> = []
     for canal in p.canales {
@@ -303,7 +302,7 @@ pub fn plan_completar(id: i64, c: CambiosDePlan) needs { Almacen } fails { Petic
         let explicado = plan_esta(usados, canal)
         for uno in fuera { explicado = explicado || uno.canal == canal }
         if explicado { continue }
-        let motivo = estimacion_sin_uso(g.peticion, canal)
+        let motivo = canal_desactivado(canal) ?? ""
         if motivo.is_empty() { fail PeticionNoValida { motivo: "El usuario ha marcado ${canal_titulo(canal)}. Ponlo en «por_canal» o, si no da nada en este tema, en «sin_usar» con el motivo." } }
         fuera.push(CanalSinUsar { canal: canal.clone(), motivo, marcado: true })
     }

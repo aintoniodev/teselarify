@@ -317,13 +317,12 @@ priv fn exportar_pedido(i: DetalleInvestigacion, g: PlanGuardado) -> Bloque {
     for c in i.canales {
         if c.estado == "desactivado" { continue }
         let partes: Vec<str> = []
-        if canal_se_busca(c.canal) { partes.push(exportar_entre_comillas(plan_busquedas(p, c.canal, g.tema))) }
+        partes.push(exportar_entre_comillas(plan_busquedas(p, c.canal, g.tema)))
         let cuentas: Vec<str> = []
         for x in p.cuentas {
             if x.canal == c.canal { cuentas.push(x.cuenta.clone()) }
         }
         if !cuentas.is_empty() { partes.push("cuentas ${std.text.join(cuentas, ", ")}") }
-        if partes.is_empty() { continue }
         let motivo = ""
         for x in p.por_canal {
             if x.canal == c.canal { motivo = x.motivo.clone() }

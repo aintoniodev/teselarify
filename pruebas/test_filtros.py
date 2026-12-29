@@ -7,10 +7,13 @@ import urllib.parse
 from arnes import PruebaConServidor, con_subtitulos, video
 from redes_falsas import (
     instagram_codigo,
-    instagram_publicacion,
-    navegaciones,
+    instagram_enlace,
+    instagram_lista,
+    instagram_reel,
+    instagram_tema,
     poner_navegador,
     poner_red,
+    tiktok_busqueda,
     tiktok_clave,
     tiktok_cuenta,
     tiktok_video,
@@ -198,6 +201,7 @@ class Papers(ConFiltros):
 
 class Redes(ConFiltros):
     def test_tiktok_ordena_por_vistas_y_comprueba_el_idioma_si_lo_dice(self):
+        poner_navegador(self.servidor.programas, cuerpo=tiktok_busqueda(["aa"]))
         a, b, c = tiktok_clave(1), tiktok_clave(2), tiktok_clave(3)
         cuenta = tiktok_cuenta("aa", [(a, "x"), (b, "x"), (c, "x")])
         [pagina] = cuenta.values()
@@ -223,8 +227,14 @@ class Redes(ConFiltros):
 
     def test_instagram_busca_varios_temas_y_dice_que_no_sabe_el_idioma(self):
         a, b = instagram_codigo(1), instagram_codigo(2)
-        poner_navegador(self.servidor.programas, [b, a])
-        poner_red(self.servidor.programas, {**instagram_publicacion(a, "Con spam dentro"), **instagram_publicacion(b)})
+        poner_red(
+            self.servidor.programas,
+            {
+                **instagram_tema("sodio"),
+                **instagram_lista("sodio", [instagram_reel(b)]),
+                **instagram_lista("baterías baratas", [instagram_reel(b), instagram_reel(a, "Una idea\nCon spam dentro")]),
+            },
+        )
         i, claves = self.recoger(
             "instagram",
             por_canal=[{"canal": "instagram", "busquedas": ["sodio", "baterías baratas"]}],
@@ -232,8 +242,7 @@ class Redes(ConFiltros):
             idioma_fuentes="es",
             excluidos=["spam"],
         )
-        self.assertEqual([n["direccion"].split("/")[4] for n in navegaciones(self.servidor.programas)], ["sodio", "baterias-baratas"])
-        self.assertEqual(i["fuentes"], 1)
+        self.assertEqual(claves, [instagram_enlace(b).rsplit("/", 1)[1]])
         self.assertEqual(self.descartes(i), {"Lleva el término excluido «spam».": 1})
         self.assertIn("Instagram no lo dice", i["canales"][0]["motivo"])
 

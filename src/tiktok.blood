@@ -1,7 +1,11 @@
-/// TikTok, con curl y sin cuenta: solo cuentas y enlaces concretos.
+/// TikTok sin cuenta: temas, cuentas y enlaces.
 ///
-/// No hay búsqueda por tema porque pide resolver un captcha. No se usa yt-dlp porque resuelve por
-/// su cuenta un reto de la web, y aquí los retos no se eluden. Ver `docs/redes.md`.
+/// La búsqueda de vídeos pide resolver un captcha, pero la de cuentas no. Un tema se busca ahí, con
+/// Chromium, y de cada cuenta se quedan los vídeos cuya descripción habla de él: las cuentas salen
+/// por parecido del nombre y muchas tratan de otra cosa. Lo demás va con curl.
+///
+/// No se usa yt-dlp porque resuelve por su cuenta un reto de la web, y aquí los retos no se eluden.
+/// Ver `docs/redes.md`.
 namespace teselarify
 
 @derive(std.Json)
@@ -60,47 +64,133 @@ priv struct TiktokSubtitulo {
     Url: Option<str> = .None
 }
 
-const TIKTOK_SIN_ELEGIDAS: str = "TikTok solo se puede leer por cuentas o vídeos concretos, porque su búsqueda pide resolver un captcha. Indica «cuentas» o «enlaces» de TikTok."
-const TIKTOK_RETO: str = "TikTok no enseñó los datos: puede ser un reto o un captcha, y no se eluden."
+const TIKTOK_RETO: str = "TikTok no enseñó los datos: puede ser un reto, un captcha o un inicio de sesión, y no se eluden."
 
 // --- Buscar ---
 
-pub fn tiktok_buscar(e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
-    let cuentas = elegidas_cuentas(e.peticion, "tiktok")
-    let lista = elegidas_enlaces(e.peticion, "tiktok")
-    if cuentas.is_empty() && lista.is_empty() {
-        fail .Desactivado { motivo: TIKTOK_SIN_ELEGIDAS.clone() }
-    }
+/// Un vídeo de la lista de una cuenta, con su descripción entera para saber de qué habla.
+priv struct TiktokListada {
+    candidata: Candidata
+    descripcion: str
+}
+
+/// Primero los enlaces, luego las cuentas y después el tema.
+pub fn tiktok_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+    let elegidas = elegidas_enlaces(e.peticion, "tiktok")
     let listas: Vec<Vec<Candidata>> = []
-    for cuenta in cuentas {
+    // Lo que se sabe de cada cuenta, para no pedirla dos veces. Las pedidas entran enteras: al buscar no cuentan.
+    let vistas: std.Map<str, Vec<TiktokListada>> = std.Map.new()
+    for cuenta in elegidas_cuentas(e.peticion, "tiktok") {
+        vistas.insert(cuenta.clone(), [])
         match try tiktok_listar(cuenta, e) {
-            .Ok(videos) => listas.push(videos.clone()),
+            .Ok(videos) => {
+                let suyas: Vec<Candidata> = []
+                for v in videos { suyas.push(v.candidata.clone()) }
+                listas.push(suyas)
+            }
             .Err(.Fallo { motivo }) => listas.push([elegidas_aviso("@$cuenta", "La cuenta @$cuenta", "https://www.tiktok.com/@$cuenta", motivo)]),
             .Err(otro) => fail otro.clone(),
         }
     }
-    for c in elegidas_por_turnos(listas, e.peticion.orden) { lista.push(c.clone()) }
-    lista
+    for c in elegidas_por_turnos(listas, e.peticion.orden) { elegidas.push(c.clone()) }
+    let temas: Vec<TemaBuscado> = []
+    let alguno = false
+    for busqueda in e.busquedas {
+        let t = TemaBuscado { busqueda: busqueda.clone(), enlace: tiktok_direccion_tema(busqueda) }
+        match try tiktok_buscar_tema(t.busqueda, t.enlace, mut vistas, e) {
+            .Ok(videos) => { t.candidatas = videos.clone(); alguno = true }
+            .Err(.Fallo { motivo }) => t.motivo = motivo.clone(),
+            .Err(.Desactivado { motivo }) => { t.motivo = motivo.clone(); t.sin_programa = true }
+            .Err(otro) => fail otro.clone(),
+        }
+        let seguir = !t.sin_programa
+        temas.push(t)
+        if !seguir { break }
+    }
+    Busqueda { candidatas: elegidas_con_temas("tiktok", e, elegidas, temas)?, aviso: if alguno { TIKTOK_PARCIAL } else { "" } }
+}
+
+const TIKTOK_PARCIAL: str = "Aviso: TikTok solo deja buscar cuentas. Entran los vídeos recientes de las que se parecen a lo buscado y hablan de ello, no todos los que haya."
+
+/// Las cuentas que salen al buscar y, de cada una, sus vídeos que hablan de lo buscado.
+priv fn tiktok_buscar_tema(busqueda: str, direccion: str, mut vistas: std.Map<str, Vec<TiktokListada>>, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.sys.Fs, std.tasks.Tasks } fails { FalloCanal } {
+    let pedidas = elegidas_cuentas(e.peticion, "tiktok")
+    let cuentas = tiktok_cuentas(navegador_abrir(direccion, "TikTok", e)?)
+    if cuentas.is_empty() { fail .Parar { motivo: TIKTOK_RETO.clone() } }
+    // De más, porque algunos se descartarán al leerlos.
+    let bastan = (e.pedidas * 2 / e.busquedas.len().to_i64() + 3).to_u64()
+    let lista: Vec<Candidata> = []
+    let miradas: u64 = 0
+    let nuevas = false
+    let seguidos: u64 = 0
+    let fallo = ""
+    for cuenta in cuentas {
+        if lista.len() >= bastan || seguidos >= FALLOS_SEGUIDOS { break }
+        if plan_esta(pedidas, cuenta) { continue }
+        nuevas = true
+        if !vistas.contains(cuenta) {
+            match try tiktok_listar(cuenta, e) {
+                .Ok(videos) => { vistas.insert(cuenta.clone(), videos.clone()); seguidos = 0 }
+                .Err(.Fallo { motivo }) => { fallo = motivo.clone(); seguidos += 1; continue }
+                .Err(otro) => fail otro.clone(),
+            }
+        }
+        miradas += 1
+        for v in vistas.get_cloned(cuenta) ?? [] {
+            if palabras_hablan(v.descripcion, busqueda) { lista.push(v.candidata.clone()) }
+        }
+    }
+    if !lista.is_empty() || !nuevas { return lista }
+    if miradas == 0 { fail .Fallo { motivo: "TikTok enseñó cuentas parecidas, pero no se pudo leer ninguna. $fallo" } }
+    fail .Fallo { motivo: "Se miraron $miradas cuentas parecidas de TikTok y ningún vídeo suyo dentro de la antigüedad pedida habla de esto. Prueba con menos palabras o indica cuentas." }
+}
+
+priv fn tiktok_direccion_tema(busqueda: str) -> str {
+    let direccion = "https://www.tiktok.com/search/user?q="
+    std.enc.push_percent(mut direccion, busqueda, .Component)
+    direccion
+}
+
+/// Las cuentas que enlaza la página de resultados, en su orden. Ninguna si pide iniciar sesión o
+/// superar un reto, aunque detrás se vea la lista. TikTok siempre propone alguna: si no hay, tampoco
+/// es la página de resultados.
+priv fn tiktok_cuentas(pagina: str) -> Vec<str> {
+    let cuentas: Vec<str> = []
+    // Son trozos de la página ya montada. Las palabras sueltas salen siempre, en sus guiones.
+    for senal in ["captcha-verify", "captcha_verify", "captcha_container", "captcha-container", "login-modal", "loginContainer"] {
+        if pagina.contains(senal) { return cuentas }
+    }
+    let primero = true
+    for trozo in pagina.split("href=\"/@") {
+        if primero { primero = false; continue }
+        let nombre = ""
+        for parte in trozo.split("\"") { nombre = std.text.ascii_lower_str(parte); break }
+        if (elegidas_cuenta_vale("tiktok", nombre) ?? false) && !plan_esta(cuentas, nombre) { cuentas.push(nombre) }
+    }
+    cuentas
 }
 
 /// Los vídeos de una cuenta que caben en la antigüedad pedida, del más reciente al más antiguo.
 /// La página pone delante los fijados.
-priv fn tiktok_listar(cuenta: str, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+priv fn tiktok_listar(cuenta: str, e: PedidoDeCanal) -> Vec<TiktokListada> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
     let pagina = descargar("https://www.tiktok.com/embed/@$cuenta", e)?.pagina("TikTok")?
     let .Some(bloque) = pagina_bloque(pagina, "__FRONTITY_CONNECT_STATE__") else { fail .Parar { motivo: TIKTOK_RETO.clone() } }
     let .Ok(listado) = try tiktok_leer_listado(bloque) else {
         fail .Fallo { motivo: "Los datos de la cuenta llegaron cortados o con un formato que no se entiende." }
     }
     let .Some(videos) = listado.videoList else { fail .Fallo { motivo: "TikTok no enseña los vídeos de esta cuenta." } }
-    let lista: Vec<Candidata> = []
+    let lista: Vec<TiktokListada> = []
     for v in videos {
         let clave = (v.id ?? "").clone()
         let .Some(fecha) = tiktok_fecha(clave) else { continue }
         if v.privateItem ?? false { continue }
         if e.desde is .Some(limite) { if fecha < limite { continue } }
-        lista.push(Candidata { clave, titulo: pagina_titulo(v.desc ?? "", "Vídeo de @$cuenta"), enlace: tiktok_enlace(cuenta, clave), fecha: .Some(fecha), interaccion: pagina_cuenta(v.playCount) })
+        lista.push(TiktokListada {
+            candidata: Candidata { clave, titulo: pagina_titulo(v.desc ?? "", "Vídeo de @$cuenta"), enlace: tiktok_enlace(cuenta, clave), fecha: .Some(fecha), interaccion: pagina_cuenta(v.playCount) },
+            descripcion: (v.desc ?? "").clone(),
+        })
     }
-    lista.sort_by_key({ c => -(tiktok_fecha(c.clave) ?? 0) })
+    lista.sort_by_key({ v => -(v.candidata.fecha ?? 0) })
     lista
 }
 

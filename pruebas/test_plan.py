@@ -122,7 +122,6 @@ class Plan(ConPlan):
             ({"por_canal": [{**youtube, "fuentes": 0}]}, "entre 1 y 1000"),
             ({"por_canal": [{**youtube, "busquedas": [f"b{n}" for n in range(21)]}]}, "20"),
             ({"por_canal": [{**youtube, "busquedas": ["x" * 201]}]}, "demasiado larga"),
-            ({"por_canal": [{"canal": "tiktok", "busquedas": ["sodio"]}]}, "TikTok no se puede buscar"),
             ({"por_canal": [{**youtube, "fuentes": 20}], "max_fuentes": 30}, "suma 20"),
             ({"por_canal": [{**youtube, "fuentes": 40}, {"canal": "papers"}], "max_fuentes": 30}, "suma 40"),
             ({"por_canal": [{**youtube, "fuentes": 30}, {"canal": "papers"}], "max_fuentes": 30}, "no deja fuentes"),
@@ -137,8 +136,8 @@ class Plan(ConPlan):
 
     def test_no_admite_mas_enlaces_que_fuentes_en_un_canal(self):
         enlaces = [f"https://www.youtube.com/watch?v=aaaaaaaaaa{n}" for n in "0123456789"] + ["https://youtu.be/bbbbbbbbbb1"]
-        # El repetido no cuenta. TikTok tampoco: no se puede usar y no se lleva parte.
-        self.servidor.usar("planificar_investigacion", tema="Sodio", canales=["youtube", "tiktok"], max_fuentes=10, enlaces=[*enlaces[:10], enlaces[0] + "&t=3"])
+        # El repetido no cuenta. X tampoco: no se puede usar y no se lleva parte.
+        self.servidor.usar("planificar_investigacion", tema="Sodio", canales=["youtube", "x"], max_fuentes=10, enlaces=[*enlaces[:10], enlaces[0] + "&t=3"])
         r = self.servidor.herramienta("planificar_investigacion", {"tema": "Sodio", "canales": ["youtube"], "max_fuentes": 10, "enlaces": enlaces})
         self.assertTrue(r.get("isError"), r)
         self.assertIn("Hay 11 enlaces de YouTube y le tocan 10 fuentes", r["content"][0]["text"])

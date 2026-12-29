@@ -29,7 +29,7 @@ pub fn canales_no_usados(p: Peticion) -> Vec<CanalNoUsado> {
     if !p.estudio.is_empty() { return lista }
     for canal in CANALES {
         if plan_esta(p.canales, canal) { continue }
-        let motivo = estimacion_sin_uso(p, canal)
+        let motivo = canal_desactivado(canal) ?? ""
         if canal_desactivado(canal) is .None {
             for uno in p.sin_usar {
                 if uno.canal != canal || uno.motivo.is_empty() || uno.motivo == motivo { continue }

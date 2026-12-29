@@ -84,6 +84,46 @@ priv fn palabras_letra(c: u32) -> u32 {
     }
 }
 
+/// Las que no dicen de qué trata una búsqueda.
+const PALABRAS_VACIAS: [str; 44] = [
+    "a", "al", "ante", "como", "con", "cual", "cuando", "de", "del", "desde", "el", "en", "entre", "es", "la", "las", "lo", "los", "mas",
+    "o", "para", "por", "que", "se", "sin", "sobre", "su", "un", "una", "y", "an", "and", "for", "from", "how", "in", "is", "of", "on",
+    "or", "the", "to", "what", "with",
+]
+
+/// Si un texto corto, como la descripción de un vídeo, lleva todas las palabras de una búsqueda que
+/// dicen algo, en cualquier orden.
+///
+/// Una palabra de cuatro letras o más vale también dentro de otra, y sin su plural: «batería» está en
+/// «#bateriasdesodio». Una más corta tiene que estar entera o pegada a su vecina: «ads», en «#metaads».
+pub fn palabras_hablan(texto: str, busqueda: str) -> bool {
+    let todas: Vec<str> = std.text.split_whitespace(palabras_de(busqueda).plano)
+    let buscadas: Vec<str> = []
+    for p in todas {
+        let vacia = false
+        for v in PALABRAS_VACIAS { vacia = vacia || v == p }
+        if !vacia { buscadas.push(p.clone()) }
+    }
+    if buscadas.is_empty() { buscadas = todas.clone() }
+    let donde = " ${palabras_de(texto).plano} "
+    for i in 0..buscadas.len() {
+        let p = buscadas[i].clone()
+        let esta = if p.char_count() < 4 {
+            donde.contains(" $p ") || (i > 0 && donde.contains("${buscadas[i - 1]}$p")) || (i + 1 < buscadas.len() && donde.contains("$p${buscadas[i + 1]}"))
+        } else {
+            donde.contains(palabras_sin_plural(p))
+        }
+        if !esta { return false }
+    }
+    !buscadas.is_empty()
+}
+
+priv fn palabras_sin_plural(palabra: str) -> str {
+    let letras = palabra.char_count()
+    let sobran: u64 = if letras > 6 && palabra.ends_with("es") { 2 } else if letras > 4 && palabra.ends_with("s") { 1 } else { 0 }
+    palabra[0..palabra.len() - sobran].clone()
+}
+
 // --- Otras formas de comparar texto. No dan lo mismo que `palabras_de`: no se pueden mezclar. ---
 
 /// Las palabras en minúsculas y sin signos: así ninguna es un operador de búsqueda. Conserva las tildes.

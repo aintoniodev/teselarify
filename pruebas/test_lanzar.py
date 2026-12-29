@@ -606,7 +606,7 @@ class DatosAnteriores(ConAgentes, unittest.TestCase):
                 paginas = [self.servidor.ver("/investigaciones/1").texto]
                 paginas += [self.servidor.ver(f"/investigaciones/1/exportar?formato={f}").texto for f in ["html", "markdown"]]
                 for pagina in paginas:
-                    for texto in ["sin cuenta, X no deja buscar", "Reddit bloque", "su búsqueda pide resolver un captcha", "No se eligió al pedir la investigación"]:
+                    for texto in ["sin cuenta, X no deja buscar", "Reddit bloque", "No se eligió al pedir la investigación"]:
                         self.assertIn(texto, pagina)
 
 

@@ -10,6 +10,7 @@ import json
 import pathlib
 import sys
 import time
+import urllib.parse
 
 argumentos = sys.argv[3:]
 if argumentos == ["--version"]:
@@ -38,10 +39,30 @@ if not 0 < int(valor("--max-filesize") or 0) <= 10_000_000:
     salir("falso: falta el tamaño máximo", 92)
 if "--globoff" not in argumentos:
     salir("falso: una dirección podría convertirse en varias", 93)
-if {"--location", "-L", "--cookie", "-b", "--netrc", "-n"} & set(argumentos):
+if {"--location", "-L", "-b", "-c", "--netrc", "-n"} & set(argumentos):
     salir("falso: ni redirecciones ni sesiones", 94)
 
-pagina = json.loads(pathlib.Path(sys.argv[1]).read_text()).get(direccion)
+paginas = json.loads(pathlib.Path(sys.argv[1]).read_text())
+pagina = paginas.get(direccion)
+if "--cookie" in argumentos or "--cookie-jar" in argumentos:
+    # Solo las de una visita anónima, en un archivo de la carpeta de paso.
+    galletas = pathlib.Path(valor("--cookie-jar") or "")
+    if pathlib.Path.cwd().name != "de-paso" or len(galletas.parts) != 1 or valor("--cookie") != str(galletas):
+        salir("falso: las cookies tienen que ser de paso", 97)
+    if not direccion.startswith("https://www.instagram.com/"):
+        salir("falso: nadie más necesita cookies", 98)
+    galletas.touch()
+if valor("--config") == "-":
+    # Lo que va por la entrada: cabeceras y formulario, como los entiende curl.
+    ajustes = [linea.split(" = ", 1) for linea in sys.stdin.read().splitlines()]
+    cabeceras = dict(json.loads(v).split(": ", 1) for n, v in ajustes if n == "header")
+    [datos] = [json.loads(v) for n, v in ajustes if n == "data"]
+    formulario = dict(urllib.parse.parse_qsl(datos, strict_parsing=True))
+    variables = json.loads(formulario["variables"])
+    with open(sys.argv[2], "a") as registro:
+        registro.write(json.dumps({"cabeceras": cabeceras, "formulario": formulario, "variables": variables}) + "\n")
+    if pagina is None:
+        pagina = paginas.get(f"{direccion}#{variables['keyword']}#{variables['after'] or ''}")
 if pagina is None:
     salir(f"falso: nadie esperaba {direccion}", 95)
 if pagina.get("colgado"):

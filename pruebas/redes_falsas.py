@@ -28,7 +28,12 @@ def pedidas(programas):
     """Lo que se ha pedido a la red, en orden."""
     if not registro(programas).exists():
         return []
-    return [json.loads(linea) for linea in registro(programas).read_text().splitlines()]
+    return [p for p in map(json.loads, registro(programas).read_text().splitlines()) if "direccion" in p]
+
+
+def formularios(programas):
+    """Los formularios enviados, en orden, con sus cabeceras."""
+    return [p for p in map(json.loads, registro(programas).read_text().splitlines()) if "formulario" in p]
 
 
 def direcciones(programas):
@@ -45,6 +50,15 @@ def tiktok_clave(hace_dias=2, n=0):
 
 def tiktok_enlace(cuenta, clave):
     return f"https://www.tiktok.com/@{cuenta}/video/{clave}"
+
+
+def tiktok_busqueda(cuentas, dentro=""):
+    """La página de buscar cuentas, ya montada. Lleva sus guiones, que nombran el captcha aunque no salga."""
+    return (
+        '<script>{"captchaDomain":{},"captcha-ie":["x.js"],"login":1}</script><a data-e2e="nav-profile" href="/@">Profile</a>'
+        + "".join(f'<a href="/@{c}">x</a>' for c in cuentas)
+        + dentro
+    )
 
 
 def tiktok_cuenta(cuenta, videos):
@@ -149,6 +163,53 @@ def instagram_publicacion(codigo, texto="Una idea", existe=True, **cambios):
     }
     contexto = {"context": {"shortcode": codigo}, "gql_data": {"shortcode_media": medio}} if existe else None
     return {instagram_enlace(codigo) + "embed/captioned/": _instagram_pagina(contexto)}
+
+
+INSTAGRAM_DATOS = "https://www.instagram.com/api/graphql"
+FICHA = "Inventada-ficha_123"
+
+
+def instagram_tema(direccion, token=FICHA):
+    """La página pública de un tema, que con curl llega sin reels pero con lo que hace falta para pedirlos."""
+    return {
+        f"https://www.instagram.com/popular/{direccion}/": {
+            "cuerpo": f'<link rel="canonical" href="https://www.instagram.com/popular/{direccion}/" />'
+            + (f'<script>["LSD",[],{{"token":"{token}"}},323],{{"csrf_token":"csrfInventado9"}}</script>' if token else "")
+        }
+    }
+
+
+def instagram_reel(codigo, texto="Una idea", vistas=1200, autor="sodio.lab"):
+    """Un reel en la lista de un tema. Con texto None, sin descripción."""
+    return {
+        "node": {
+            "__typename": "XIGPolarisVideoMedia",
+            "code": codigo,
+            "user": {"username": autor},
+            "caption": None if texto is None else {"text": texto},
+            "play_count": vistas,
+            "video_versions": [{"url": "https://malo.example/x.mp4"}],
+        }
+    }
+
+
+def instagram_lista(busqueda, reels, cursor="", sigue=""):
+    """Una página de los reels de un tema. `sigue` es el cursor de la siguiente."""
+    lista = {"edges": list(reels), "page_info": {"start_cursor": "x", "end_cursor": sigue or None, "has_next_page": bool(sigue)}}
+    return {
+        f"{INSTAGRAM_DATOS}#{busqueda}#{cursor}": {
+            "cuerpo": json.dumps({"data": {"xig_logged_out_popular_search_media_info": lista}})
+        }
+    }
+
+
+def instagram_cambiado():
+    """Lo que contesta Instagram cuando ya no conoce la consulta: hay que usar Chromium."""
+    return {
+        INSTAGRAM_DATOS: {
+            "cuerpo": '{"errors":[{"message":"The GraphQL document with ID 1 was not found.","severity":"CRITICAL"}]}'
+        }
+    }
 
 
 def poner_navegador(programas, codigos=(), cuerpo=None, modo=""):

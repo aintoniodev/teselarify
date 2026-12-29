@@ -1,10 +1,15 @@
-"""El canal de TikTok: cuentas y enlaces concretos, sin cuenta propia."""
+"""El canal de TikTok: temas, cuentas y enlaces, sin cuenta propia."""
+
+import pathlib
 
 from arnes import PruebaConServidor, video
 from redes_falsas import (
     direcciones,
+    navegaciones,
     pedidas,
+    poner_navegador,
     poner_red,
+    tiktok_busqueda,
     tiktok_clave,
     tiktok_cuenta,
     tiktok_enlace,
@@ -24,8 +29,14 @@ y pesa más
 """
 
 
-class TikTok(PruebaConServidor):
-    def investigar(self, paginas, estado="redactando", **resto):
+class ConTikTok(PruebaConServidor):
+    def investigar(self, paginas, estado="redactando", encuentra=(), **resto):
+        """`encuentra` son las cuentas que salen al buscar. Sin ellas, solo las que ya se piden."""
+        cuentas = [*encuentra, *(c["cuenta"].lstrip("@") for c in resto.get("cuentas", []))]
+        if cuentas:
+            poner_navegador(self.servidor.programas, cuerpo=tiktok_busqueda(cuentas))
+        elif (self.servidor.programas.carpeta / "chromium").exists():
+            self.servidor.programas.quitar("chromium")
         poner_red(self.servidor.programas, paginas)
         numero = self.servidor.investigar(**{"canales": ["tiktok"], "max_fuentes": 10, **resto})
         return self.servidor.esperar_estado(numero, estado)
@@ -33,6 +44,94 @@ class TikTok(PruebaConServidor):
     def fuentes(self, i):
         return self.servidor.usar("listar_fuentes", id=i["id"])["fuentes"]
 
+
+class PorTema(ConTikTok):
+    def test_busca_cuentas_y_se_queda_con_sus_videos_que_hablan_del_tema(self):
+        si, etiqueta, otro, viejo, suelta = (tiktok_clave(d, n) for n, d in enumerate((1, 2, 1, 300, 3)))
+        i = self.investigar(
+            {
+                # Se llama como el tema y habla de otra cosa.
+                **tiktok_cuenta("meta.ads.ia", [(otro, "Vídeos virales con IA"), (viejo, "Meta ads en 2025")]),
+                **tiktok_cuenta("ana", [(suelta, "Meta: vender más. Subo ads"), (si, "Primera línea\nCómo uso Meta  Ads")]),
+                **tiktok_cuenta("blas", [(etiqueta, "Prueba esto #MetaAds")]),
+                **{k: v for c, n in (("ana", si), ("ana", suelta), ("blas", etiqueta)) for k, v in tiktok_video(c, n).items()},
+            },
+            encuentra=["meta.ads.ia", "ana", "Ana", "blas", "a%2Fb", "x" * 40],
+            tema="Meta ads & más",
+            por_canal=[{"canal": "tiktok", "busquedas": ["los meta ads"]}],
+        )
+        self.assertEqual(
+            [f["enlace"] for f in self.fuentes(i)],
+            [tiktok_enlace("ana", si), tiktok_enlace("ana", suelta), tiktok_enlace("blas", etiqueta)],
+        )
+        [visita] = navegaciones(self.servidor.programas)
+        self.assertEqual(visita["direccion"], "https://www.tiktok.com/search/user?q=los%20meta%20ads")
+        self.assertFalse(pathlib.Path(visita["perfil"]).exists())
+        self.assertEqual(len(direcciones(self.servidor.programas)), 6)
+        self.assertIn("solo deja buscar cuentas", i["canales"][0]["motivo"])
+        self.assertIn("solo deja buscar cuentas", self.servidor.ver(f"/investigaciones/{i['id']}").texto)
+
+    def test_una_palabra_corta_no_vale_dentro_de_otra(self):
+        a, b = tiktok_clave(1), tiktok_clave(2)
+        i = self.investigar(
+            {**tiktok_cuenta("ana", [(a, "La historia de España"), (b, "Noticias de IA")]), **tiktok_video("ana", b)},
+            encuentra=["ana"],
+            tema="IA",
+        )
+        self.assertEqual([f["enlace"] for f in self.fuentes(i)], [tiktok_enlace("ana", b)])
+
+    def test_si_ninguno_habla_del_tema_lo_dice(self):
+        i = self.investigar(
+            {**tiktok_cuenta("sodio", [(tiktok_clave(), "Vídeos virales")]), "https://www.tiktok.com/embed/@rota": {"estado": 400}},
+            estado="fallida",
+            encuentra=["sodio", "rota"],
+        )
+        self.assertIn("Se miraron 1 cuentas parecidas de TikTok y ningún vídeo suyo", i["motivo"])
+
+    def test_varias_busquedas_no_leen_dos_veces_la_misma_cuenta_ni_repiten_videos(self):
+        a, b = tiktok_clave(1), tiktok_clave(2)
+        i = self.investigar(
+            {**tiktok_cuenta("ana", [(a, "Sodio y litio"), (b, "Solo litio")]), **tiktok_video("ana", a), **tiktok_video("ana", b)},
+            encuentra=["ana"],
+            por_canal=[{"canal": "tiktok", "busquedas": ["sodio", "litio"]}],
+        )
+        self.assertEqual([f["enlace"] for f in self.fuentes(i)], [tiktok_enlace("ana", a), tiktok_enlace("ana", b)])
+        self.assertEqual(len(navegaciones(self.servidor.programas)), 2)
+        self.assertEqual(len(direcciones(self.servidor.programas)), 3)
+
+    def test_deja_de_mirar_cuentas_cuando_ya_tiene_de_sobra(self):
+        videos = [(tiktok_clave(1, n), "Baterías de sodio") for n in range(13)]
+        paginas = {k: v for n in range(5) for k, v in tiktok_cuenta(f"c{n}", [(str(int(c) + n * 100), t) for c, t in videos]).items()}
+        for n in range(5):
+            for c, _ in videos:
+                paginas |= tiktok_video(f"c{n}", str(int(c) + n * 100))
+        i = self.investigar(paginas, encuentra=[f"c{n}" for n in range(5)])
+        self.assertEqual(i["fuentes"], 10)
+        self.assertEqual([d for d in direcciones(self.servidor.programas) if "/embed/" in d], [f"https://www.tiktok.com/embed/@c{n}" for n in range(2)])
+
+    def test_ante_un_reto_o_un_inicio_de_sesion_para_aunque_se_vean_cuentas(self):
+        for cuerpo in (
+            tiktok_busqueda(["ana"], '<div id="captcha-verify-container-main-page">Drag the slider</div>'),
+            tiktok_busqueda(["ana"], '<div id="login-modal">Log in to TikTok</div>'),
+            tiktok_busqueda([]),
+            "",
+        ):
+            with self.subTest(cuerpo[-60:]):
+                poner_navegador(self.servidor.programas, cuerpo=cuerpo)
+                poner_red(self.servidor.programas, {})
+                antes = len(navegaciones(self.servidor.programas))
+                numero = self.servidor.investigar(canales=["tiktok"], por_canal=[{"canal": "tiktok", "busquedas": ["uno", "dos"]}])
+                self.assertIn("no se eluden", self.servidor.esperar_estado(numero, "fallida")["motivo"])
+                self.assertEqual(len(navegaciones(self.servidor.programas)) - antes, 1)
+        self.assertEqual(direcciones(self.servidor.programas), [])
+
+    def test_un_bloqueo_al_mirar_las_cuentas_encontradas_para(self):
+        i = self.investigar({"https://www.tiktok.com/embed/@aa": {"estado": 429}}, estado="fallida", encuentra=["aa", "bb"])
+        self.assertIn("429", i["motivo"])
+        self.assertEqual(len(direcciones(self.servidor.programas)), 1)
+
+
+class CuentasYEnlaces(ConTikTok):
     def test_recoge_los_videos_de_una_cuenta_con_sus_metricas_y_su_transcripcion(self):
         clave = tiktok_clave()
         i = self.investigar(
@@ -107,7 +206,7 @@ class TikTok(PruebaConServidor):
         )
         self.assertEqual(self.fuentes(i)[0]["tipo_texto"], "descripción, sin transcripción")
 
-    def test_sin_cuentas_ni_enlaces_queda_desactivado_y_los_demas_siguen(self):
+    def test_sin_chromium_ni_cuentas_queda_desactivado_y_los_demas_siguen(self):
         self.servidor.programas.youtube([video("aaaaaaaaaa1")])
         i = self.investigar({}, canales=["tiktok", "youtube"], max_fuentes=10)
         tiktok, youtube = i["canales"]
@@ -116,7 +215,7 @@ class TikTok(PruebaConServidor):
         self.assertIn("enlaces", tiktok["motivo"])
         self.assertEqual(youtube["recogidas"], 1)
         self.assertEqual(direcciones(self.servidor.programas), [])
-        self.assertIn("TikTok solo se puede leer", self.servidor.ver(f"/investigaciones/{i['id']}").texto)
+        self.assertIn("Chromium no está instalado", self.servidor.ver(f"/investigaciones/{i['id']}").texto)
 
     def test_ante_un_bloqueo_para_lo_dice_y_no_insiste(self):
         uno, dos, tres = (tiktok_clave(d) for d in (1, 2, 3))
@@ -220,11 +319,12 @@ class Pausas(PruebaConServidor):
             self.servidor.programas,
             {**tiktok_video("aa", uno), tiktok_enlace("aa", dos): {"colgado": True}},
         )
+        self.servidor.programas.quitar("chromium")
         numero = self.servidor.investigar(
             canales=["tiktok"], enlaces=[tiktok_enlace("aa", uno), tiktok_enlace("aa", dos)], max_fuentes=10
         )
         i = self.servidor.esperar_estado(numero, "redactando")
-        self.assertIn("no contestó en 4 segundos", i["faltan"][0]["motivo"])
+        self.assertIn("no contestó en 4 segundos", i["faltan"][1]["motivo"])
         primera, segunda = (p["hora"] for p in pedidas(self.servidor.programas))
         self.assertGreater(segunda - primera, 0.35)
 

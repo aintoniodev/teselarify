@@ -54,32 +54,49 @@ Leído, en la [wiki de yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Extractors)
 
 ## TikTok
 
-Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo solo por cuentas y enlaces concretos.**
+Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo.** Por tema encuentra cuentas, no todos los vídeos, y necesita Chromium.
 
 | Qué | Dirección | Resultado |
 |---|---|---|
+| Buscar cuentas por tema | `/search/user?q=TEMA` | Sí, con Chromium: unas 10 cuentas, sin captcha |
 | Listar una cuenta | `/embed/@CUENTA` | Sí: unos 13 vídeos con número, descripción y vistas. Los fijados van delante |
 | Leer un vídeo | `/@CUENTA/video/NÚMERO` | Sí: autor, descripción, vistas, «me gusta», comentarios y duración |
 | Transcripción | La dirección que trae la página del vídeo | Sí, cuando TikTok la ha sacado del audio. Hay vídeos que no la tienen |
-| Buscar por tema | `/search`, `/tag`, `/discover` | No: respuesta vacía o captcha |
+| Buscar vídeos por tema | `/search`, `/tag`, `/discover` | No: respuesta vacía o captcha |
 
+- Las cuentas salen por parecido del nombre, y siempre sale alguna: una búsqueda de letras al azar dio otras 10. Por eso solo entran los vídeos cuya descripción lleva todas las palabras de la búsqueda, y una página sin cuentas se trata como un bloqueo.
+- Con «recetas» y sin límite de antigüedad, se miraron 6 cuentas y salieron al menos 5 vídeos que hablan de ello. No se midió cuántos quedan con los 30 días normales; serán menos.
 - Una cuenta que no existe da un 400. Un vídeo borrado da una página normal con un código distinto de 0.
 - La fecha sale del número del vídeo: `número >> 32` son segundos desde 1970.
 - No se usa yt-dlp: resuelve por su cuenta un reto de la web, y aquí los retos no se eluden.
 - Los subtítulos traducidos por TikTok no se usan.
+- La página montada nombra el captcha en sus guiones aunque no salga. Se reconoce por los nombres de su recuadro, sin comprobar: en las pruebas no salió ninguno. Si fallan, una página sin cuentas también para el canal.
 
 ## Instagram
 
-Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo.** Para buscar por tema necesita Chromium.
+Probado el 2026-12-29 con curl y con Chromium sin ventana. **Activo.** Chromium solo hace falta de reserva.
 
 | Qué | Dirección | Resultado |
 |---|---|---|
-| Buscar por tema | `/popular/TEMA-CON-GUIONES/` | Sí, con Chromium: 12 reels de cualquier fecha. Con curl la página llega sin ellos |
+| Buscar por tema | `POST /api/graphql` | Sí, con curl: 12 reels por página, de cualquier fecha, con autor, descripción y vistas |
+| Buscar por tema, de reserva | `/popular/TEMA-CON-GUIONES/` | Sí, con Chromium: 12 reels. Con curl la página llega sin ellos |
 | Listar una cuenta | `/CUENTA/embed/` | Sí: 6 publicaciones |
 | Leer una publicación | `/p/CÓDIGO/embed/captioned/` | Sí: autor, descripción, «me gusta», comentarios y, en los vídeos, vistas y duración |
 | Transcripción | — | No hay subtítulos. Los reels entran solo con su descripción |
 
+- La búsqueda es la que hace la propia página pública. Primero se abre `/popular/TEMA/`, que da dos fichas (`LSD` y `csrf_token`) y unas cookies de visitante. Con ellas se envía un formulario con el tema, el cursor de la página y el número de la consulta, `doc_id`. Sin las cabeceras `Sec-Fetch-*` contesta con una página web. Las fichas y las cookies se tiran al acabar.
+- Funciona con el nombre de programa normal de Teselarify, sin hacerse pasar por un navegador.
+- Cada búsqueda pide hasta 4 páginas. «Recetas de pan» dio 48 reels, 34 de 2026; «meta ads andromeda», 44, 18 de 2026; «testeo de creatividades», ninguno.
+- Con un `doc_id` que no existe, Instagram contesta «document … was not found». Ahí se pasa a Chromium. Para ponerlo al día, mira qué número envía la página de un tema en las herramientas del navegador y cambia `INSTAGRAM_CONSULTA_NUMERO`. Un bloqueo no es un cambio: el canal para sin probar Chromium.
 - Una cuenta o una publicación que no existe da una página normal con `contextJSON` a `null`. Si `contextJSON` no está, Instagram está enseñando otra cosa y el canal para.
 - La fecha sale del código, que es un número en base 64: `(número >> 23) + 1314220021721` son milisegundos desde 1970. En dos publicaciones se desvió 0 y 36 segundos de la que da Instagram.
 - Chromium abre una página por búsqueda, una tras otra, con un perfil vacío que se borra después y sin ver la carpeta personal del usuario.
-- Con la antigüedad normal de 30 días quedan pocos de los 12 reels: los temas populares mezclan fechas.
+- Con la antigüedad normal de 30 días quedan pocos reels: los temas populares mezclan fechas.
+
+## Descartado para TikTok e Instagram
+
+- **tikwm.com**: tiene delante un control de Cloudflare.
+- **tiktok-private-api**: usa una clave ajena y firma como dispositivos inventados.
+- **Evil0ctal/Douyin_TikTok_Download_API**: solo busca vídeos con una sesión.
+- **RSS de Bing**: no devuelve vídeos.
+- **Apify**: es de pago.

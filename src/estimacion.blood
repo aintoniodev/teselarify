@@ -82,14 +82,14 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
     let paginas: i64 = 0
     let repartidas: i64 = 0
     for (canal, fuentes) in plan_partes(p) {
-        let desactivado = estimacion_sin_uso(p, canal)
+        let desactivado = canal_desactivado(canal) ?? ""
         if !desactivado.is_empty() {
             canales.push(EstimacionDeCanal { canal: canal.clone(), fuentes: 0, busquedas: [], segundos: 0, fuentes_medidas: 0, desactivado })
             continue
         }
         repartidas += fuentes
-        let busquedas: Vec<str> = if canal_se_busca(canal) { plan_busquedas(p, canal, tema) } else { [] }
-        let miradas = busquedas.len().to_i64() + elegidas_cuentas(p, canal).len().to_i64()
+        let busquedas = plan_busquedas(p, canal, tema)
+        let miradas = estimacion_paginas(p, canal, busquedas.len().to_i64())
         let medido = Almacen.tiempo(canal)?
         let (buscar, leer) = estimacion_tiempos(canal, medido)
         let segundos = (miradas * buscar + fuentes * leer + 999) / 1000
@@ -121,16 +121,12 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
     Estimacion { segundos: total + videos.segundos, canales, videos, cuotas, avisos, ya_investigada }
 }
 
-/// Por qué se sabe ya que un canal no va a dar nada, o nada si se puede usar.
-priv fn estimacion_sin_uso(p: Peticion, canal: str) -> str {
-    if canal_desactivado(canal) is .Some(motivo) { return motivo }
-    // Un estudio lee su dirección, que no va en «enlaces».
-    if !p.estudio.is_empty() { return "" }
-    if elegidas_cuentas(p, canal).is_empty() && elegidas_enlaces(p, canal).is_empty() { return canal_rasgos(canal).sin_busqueda.clone() }
-    ""
+/// Cuántas páginas se abren para buscar, más o menos. Con esto se estima y se mide lo que se tarda.
+fn estimacion_paginas(p: Peticion, canal: str, busquedas: i64) -> i64 {
+    busquedas * canal_rasgos(canal).paginas_por_busqueda + elegidas_cuentas(p, canal).len().to_i64()
 }
 
-/// Milisegundos por búsqueda y por fuente.
+/// Milisegundos por página al buscar y por fuente.
 priv fn estimacion_tiempos(canal: str, medido: TiempoDeCanal) -> (i64, i64) {
     let r = canal_rasgos(canal)
     (
@@ -153,7 +149,7 @@ priv fn estimacion_alcance(p: Peticion, canal: str, fuentes: i64, busquedas: i64
     if r.por_busqueda == 0 && r.por_cuenta == 0 { return .None }
     let dan = busquedas * r.por_busqueda + cuentas * r.por_cuenta + enlaces
     if fuentes <= dan { return .None }
-    .Some("$titulo: lo que se busca enseña unas $dan publicaciones como mucho y se le piden $fuentes. Lo que falte lo cubrirán los demás canales.")
+    .Some("$titulo: lo que se busca suele dar unas $dan publicaciones y se le piden $fuentes. Lo que falte lo cubrirán los demás canales.")
 }
 
 priv fn estimacion_cabe(c: Cuota, necesita: i64) -> Option<bool> {

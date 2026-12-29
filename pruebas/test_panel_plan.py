@@ -61,8 +61,8 @@ class Formulario(ConFormulario):
         self.servidor.programas.youtube([video(f"aaaaaaaaaa{n}") for n in range(1, 10)] + [video("aaaaaaaaa10")])
         campos = self.formulario()
         self.assertEqual((campos["profundidad"], campos["antiguedad"], campos["max_fuentes"]), ("normal", "30d", ""))
-        self.assertEqual([c for c in campos if c.startswith("usar-")], ["usar-instagram", "usar-papers", "usar-youtube"])
-        del campos["usar-instagram"], campos["usar-papers"]
+        self.assertEqual([c for c in campos if c.startswith("usar-")], ["usar-tiktok", "usar-instagram", "usar-papers", "usar-youtube"])
+        del campos["usar-tiktok"], campos["usar-instagram"], campos["usar-papers"]
         campos |= {
             "tema": "Baterías & <sodio> + 100 %",
             "objetivo": "Una línea\r\ny otra",

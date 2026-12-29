@@ -81,8 +81,7 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
     // Los desactivados se cierran antes de repartir: no cuentan, se pidan en el orden que se pidan.
     let canales: Vec<CanalPendiente> = []
     for c in Almacen.canales_pendientes(p.id)? {
-        let motivo = estimacion_sin_uso(p.peticion, c.canal)
-        if motivo.is_empty() { canales.push(c.clone()) } else { Almacen.terminar_canal(p.id, c.canal, "desactivado", motivo)? }
+        if canal_desactivado(c.canal) is .Some(motivo) { Almacen.terminar_canal(p.id, c.canal, "desactivado", motivo)? } else { canales.push(c.clone()) }
     }
     for i in 0..canales.len() {
         // Lo que no dio un canal se reparte entre los que quedan.
@@ -120,7 +119,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
         // Un fallo o un canal sin nada que mirar no dicen lo que se tarda.
         if resultado.is_ok() {
             tiempo.buscar_ms = recogida_ms_desde(antes)
-            tiempo.busquedas = e.busquedas.len().to_i64() + elegidas_cuentas(p.peticion, canal.canal).len().to_i64()
+            tiempo.busquedas = estimacion_paginas(p.peticion, canal.canal, e.busquedas.len().to_i64())
         }
         match resultado {
             .Ok(b) => Almacen.guardar_candidatas(p.id, canal.canal, pedidas, b)?,
