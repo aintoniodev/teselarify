@@ -116,6 +116,10 @@ pub shareable service Almacen {
     fn fuente(id: i64, numero: i64) -> Option<Fuente> fails { FalloAlmacen };
     /// El texto de una fuente. Sin tramos si no tiene.
     fn texto_de_fuente(id: i64, numero: i64) -> Vec<Tramo> fails { FalloAlmacen };
+    /// El número de arXiv de un paper. Vacío si no se conoce.
+    fn arxiv_de_fuente(id: i64, numero: i64) -> str fails { FalloAlmacen };
+    /// Añade al resumen el texto completo. `tipo` es `TEXTO_COMPLETO` o `TEXTO_COMPLETO_DE_PDF`.
+    fn guardar_paper_entero(id: i64, numero: i64, tipo: str, cuerpo: Vec<Tramo>) -> () fails { FalloAlmacen };
     /// Lo que se compara de cada fuente para saber cuáles comparten origen, por número.
     fn comparables(id: i64) -> Vec<Comparable> fails { FalloAlmacen };
     /// Dice si se ha cancelado ahora: no se puede si ya había terminado.
@@ -295,6 +299,14 @@ pub layer Almacen.EnDisco(carpeta: str): Almacen needs { std.sys.Fs, std.sys.Clo
 
     fn texto_de_fuente(id: i64, numero: i64) -> Vec<Tramo> fails { FalloAlmacen } {
         try { base.with { mut db => almacen_texto_de_fuente(mut db, id, numero)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn arxiv_de_fuente(id: i64, numero: i64) -> str fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_arxiv_de_fuente(mut db, id, numero)? } } catch { e => fail almacen_fallo(e) }
+    }
+
+    fn guardar_paper_entero(id: i64, numero: i64, tipo: str, cuerpo: Vec<Tramo>) -> () fails { FalloAlmacen } {
+        try { base.with { mut db => almacen_guardar_paper_entero(mut db, id, numero, tipo, cuerpo)? } } catch { e => fail almacen_fallo(e) }
     }
 
     fn comparables(id: i64) -> Vec<Comparable> fails { FalloAlmacen } {
@@ -732,7 +744,7 @@ priv fn almacen_texto_de_fuente(mut db: bsqlite.Database, id: i64, numero: i64) 
 }
 
 priv fn almacen_comparables(mut db: bsqlite.Database, id: i64) -> Vec<Comparable> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let filas = db.query_params("SELECT numero, autor, idioma_texto, enlace, enlaces, huella FROM fuentes WHERE investigacion = ? ORDER BY numero", [.Int(id)])?
+    let filas = db.query_params("SELECT numero, autor, idioma_texto, enlace, enlaces, huella, tipo_texto FROM fuentes WHERE investigacion = ? ORDER BY numero", [.Int(id)])?
     let lista: Vec<Comparable> = []
     for i in 0..filas.len() {
         let c = Comparable {
@@ -742,6 +754,7 @@ priv fn almacen_comparables(mut db: bsqlite.Database, id: i64) -> Vec<Comparable
             enlace: almacen_texto(filas, i, 3),
             enlaces: .None,
             huella: .None,
+            es_paper_entero: paper_es_entero(almacen_texto(filas, i, 6)),
         }
         let enlaces = almacen_texto(filas, i, 4)
         if !enlaces.is_empty() { c.enlaces = .Some(std.json.decode<Vec<str>>(enlaces) ?? []) }

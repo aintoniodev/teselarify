@@ -76,7 +76,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
 }
 
 /// Contesta cada petición en un hilo de trabajo.
-pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Programas, Imprenta, std.tasks.Tasks } {
+pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Programas, Imprenta, PapersEnteros, std.tasks.Tasks } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let inicia_programas = meta.route_id == RUTA_EXPORTAR || meta.route_id == RUTA_PROGRAMAS || meta.route_id == RUTA_API_PROGRAMAS
         if inicia_programas && acceso_de_otra_web(req) {
@@ -218,7 +218,7 @@ priv fn servidor_api_investigaciones() -> http.Response needs { Almacen } {
 }
 
 /// Con `encargo`, solo lo que permite esa credencial.
-priv fn servidor_mcp(req: http.Request, encargo: Option<(str, Permiso)>) -> http.Response needs { Almacen, Credenciales, Programas, std.tasks.Tasks } {
+priv fn servidor_mcp(req: http.Request, encargo: Option<(str, Permiso)>) -> http.Response needs { Almacen, Credenciales, Programas, PapersEnteros, std.tasks.Tasks } {
     let tipo = std.text.ascii_lower_str(req.header("Content-Type") ?? "")
     if !(tipo == "application/json" || tipo.starts_with("application/json;")) {
         return http.Response.error_json(415, "tipo", "El mensaje tiene que ser application/json.")

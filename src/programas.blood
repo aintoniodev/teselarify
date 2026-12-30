@@ -192,7 +192,7 @@ priv fn programas_leido(lectura: Result<u64, std.sys.IoError>) -> bool fails { F
 
 // --- Comprobar qué programas hay ---
 
-const PROGRAMAS_USADOS: [str; 6] = ["yt-dlp", "curl", "chromium", "claude", "codex", "bwrap"]
+const PROGRAMAS_USADOS: [str; 7] = ["yt-dlp", "curl", "chromium", "claude", "codex", "bwrap", "pdftotext"]
 
 @derive(std.Json)
 pub struct EstadoPrograma {
@@ -214,11 +214,17 @@ pub fn programas_comprobar() -> ListaDeProgramas needs { Programas, std.tasks.Ta
 }
 
 priv fn programas_estado(nombre: str) -> EstadoPrograma needs { Programas } {
-    let orden = Orden { programa: nombre.clone(), argumentos: ["--version"], limite_ms: 5000, max_salida: 65_536 }
+    // pdftotext no entiende `--version`, y escribe la suya en la salida de errores.
+    let es_pdftotext = nombre == "pdftotext"
+    let orden = Orden { programa: nombre.clone(), argumentos: [if es_pdftotext { "-v" } else { "--version" }], limite_ms: 5000, max_salida: 65_536 }
     let (disponible, detalle) = match try Programas.ejecutar(orden) {
-        .Err(fallo) => (false, if nombre == "bwrap" { "${fallo.explicar()}. Es opcional: solo hace falta para Codex, si tienes instrucciones globales en AGENTS.md" } else { fallo.explicar() }),
+        .Err(fallo) => (false, match nombre {
+            "bwrap" => "${fallo.explicar()}. Es opcional: solo hace falta para Codex, si tienes instrucciones globales en AGENTS.md",
+            "pdftotext" => "${fallo.explicar()}. Es opcional: solo hace falta para leer enteros los papers que arXiv no tiene en HTML",
+            _ => fallo.explicar(),
+        }),
         .Ok(s) => match s.fin {
-            .Code { code: 0 } => (true, programas_primera_linea(s.salida)),
+            .Code { code: 0 } => (true, programas_primera_linea(if es_pdftotext { s.errores } else { s.salida })),
             .Code { code } => (false, "terminó con código $code: ${programas_primera_linea(s.errores)}"),
             _ => (false, "terminó de golpe"),
         },

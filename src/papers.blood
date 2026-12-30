@@ -1,7 +1,8 @@
 /// Papers recientes de OpenAlex y arXiv, con sus API públicas y sin cuenta.
 ///
 /// La búsqueda ya trae todo lo que se guarda, así que `leer` no hace peticiones. De cada paper se
-/// guarda el resumen, marcado como tal: el texto completo no se descarga.
+/// guarda el resumen, marcado como tal. El texto completo solo se descarga si alguien lo pide para
+/// uno concreto: ver `paper_entero.blood`.
 ///
 /// Límites que se respetan, consultados el 29-12-2026:
 /// - arXiv: una petición cada tres segundos y una sola conexión.
@@ -85,7 +86,7 @@ pub fn papers_buscar(e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, s
     for sitio in juntos.papers {
         let .Some(p) = sitio else { continue }
         candidatas.push(Candidata {
-            clave: p.enlace.clone(),
+            clave: papers_clave(p),
             titulo: p.titulo.clone(),
             enlace: p.enlace.clone(),
             datos: std.json.encode(p.datos),
@@ -94,6 +95,15 @@ pub fn papers_buscar(e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, s
         })
     }
     Busqueda { candidatas: filtros_ordenar(candidatas, e.peticion.orden), aviso }
+}
+
+/// Su dirección en arXiv, si está, aunque el enlace sea el de la revista: así se sabe después dónde
+/// leer su texto completo.
+priv fn papers_clave(p: Paper) -> str {
+    for id in p.ids {
+        if id.starts_with("arxiv:") && estudio_arxiv_numero(id.replace("arxiv:", "")) is .Some(numero) { return "https://arxiv.org/abs/$numero" }
+    }
+    p.enlace.clone()
 }
 
 /// Lo que se pide en cada búsqueda. Con varias se repiten papers: se pide el doble de su parte.
@@ -284,10 +294,11 @@ priv fn arxiv_buscar(palabras: Vec<str>, cuantos: i64, e: PedidoDeCanal, mut pap
 
 /// Espera el turno, pide una dirección de la API y añade los papers que dé.
 priv fn arxiv_pedir(direccion: str, e: PedidoDeCanal, mut papers: Vec<Paper>) -> () needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
-    arxiv_esperar_turno(e)?
+    let reserva = arxiv_reservar(e.carpeta)?
+    defer reserva.release()
     let respuesta = try papers_pedir("arXiv", direccion, e)
     // Otra vez al acabar: con el equipo cargado, curl puede tardar en salir desde que se lanza.
-    arxiv_anotar_turno(e)?
+    arxiv_anotar_turno("${e.carpeta}-arxiv")?
     let cuerpo = match respuesta {
         .Ok(c) => c.clone(),
         .Err(fallo) => fail fallo.clone(),
@@ -298,22 +309,37 @@ priv fn arxiv_pedir(direccion: str, e: PedidoDeCanal, mut papers: Vec<Paper>) ->
     }
 }
 
-/// La hora de la última petición se guarda en disco, junto a la carpeta de paso: el límite vale
-/// también entre dos investigaciones y tras un reinicio.
-priv fn arxiv_esperar_turno(e: PedidoDeCanal) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
-    let marca = "${e.carpeta}-arxiv"
-    let ultima = std.num.parse_i64(std.sys.Fs.read_text(marca) ?? "") ?? 0
-    let pasado = std.sys.Clock.wall().ns.checked_sub(ultima) ?? 0
-    if pasado < PAPERS_TURNO_NS {
-        // Si el reloj se ha atrasado, basta con esperar un turno entero.
-        let falta = PAPERS_TURNO_NS - std.num.max(pasado, 0)
-        if (try std.tasks.sleep(std.time.Duration { ns: falta })).is_err() { fail .Cancelado }
+/// Espera el turno de arXiv y lo reserva: pide una sola conexión a la vez, y la comparten la búsqueda
+/// y la descarga de papers enteros, que van en tareas distintas. `carpeta` es la de paso de la
+/// recogida. Quien lo recibe apunta la hora otra vez al acabar y lo suelta.
+priv fn arxiv_reservar(carpeta: str) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    loop {
+        match try std.sys.Fs.try_lock_path("$carpeta-arxiv-uso") {
+            .Ok(.Some(reserva)) => {
+                errdefer reserva.release()
+                arxiv_esperar_turno("$carpeta-arxiv", PAPERS_TURNO_NS)?
+                return reserva
+            }
+            .Ok(.None) => if !tarea_dormir(TAREA_PASO_MS) { fail .Cancelado },
+            .Err(_) => fail .Fallo { motivo: "no se pudo reservar el turno en la carpeta de datos." },
+        }
     }
-    arxiv_anotar_turno(e)?
 }
 
-priv fn arxiv_anotar_turno(e: PedidoDeCanal) needs { std.sys.Fs, std.sys.Clock } fails { FalloCanal } {
-    let marca = "${e.carpeta}-arxiv"
+/// La hora de la última petición se guarda en disco, en `marca`, junto a la carpeta de paso: el
+/// límite vale también entre dos investigaciones y tras un reinicio.
+priv fn arxiv_esperar_turno(marca: str, turno_ns: i64) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    let ultima = std.num.parse_i64(std.sys.Fs.read_text(marca) ?? "") ?? 0
+    let pasado = std.sys.Clock.wall().ns.checked_sub(ultima) ?? 0
+    if pasado < turno_ns {
+        // Si el reloj se ha atrasado, basta con esperar un turno entero.
+        let falta = turno_ns - std.num.max(pasado, 0)
+        if (try std.tasks.sleep(std.time.Duration { ns: falta })).is_err() { fail .Cancelado }
+    }
+    arxiv_anotar_turno(marca)?
+}
+
+priv fn arxiv_anotar_turno(marca: str) needs { std.sys.Fs, std.sys.Clock } fails { FalloCanal } {
     let ahora = "${std.sys.Clock.wall().ns}"
     if (try std.sys.Fs.write_atomic(marca, std.bytes.of_str(ahora))).is_err() {
         fail .Fallo { motivo: "no se pudo anotar la hora de la petición en la carpeta de datos." }

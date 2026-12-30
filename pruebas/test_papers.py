@@ -47,14 +47,18 @@ def de_arxiv(n, titulo=None, autores=("Blas Inventado",), resumen="Otro resumen"
     }
 
 
-def poner_papers(programas, openalex=(), arxiv=(), modo_openalex="", modo_arxiv="", desde_pagina=1, cuota=()):
-    """Pone un curl que contesta como OpenAlex y arXiv. `cuota` es lo que queda, el límite y los segundos."""
+def poner_papers(programas, openalex=(), arxiv=(), modo_openalex="", modo_arxiv="", desde_pagina=1, cuota=(), paginas=None):
+    """Pone un curl que contesta como OpenAlex y arXiv. `cuota` es lo que queda, el límite y los segundos.
+
+    `paginas` son las de arxiv.org: ver `papers_falso.py`.
+    """
     guion = programas.carpeta / "papers.json"
     guion.write_text(
         json.dumps(
             {
                 "openalex": {"papers": list(openalex), "modo": modo_openalex, "desde_pagina": desde_pagina, "cuota": cuota},
                 "arxiv": {"papers": list(arxiv), "modo": modo_arxiv},
+                "paginas": paginas or {},
             }
         )
     )

@@ -1,0 +1,423 @@
+/// Saca el texto de un paper de su versión HTML o de lo que da `pdftotext`.
+///
+/// El HTML es de terceros: de él solo sale texto plano, nunca etiquetas. No hace falta que esté bien
+/// escrito. Las clases `ltx_…` son las de LaTeXML, con el que arXiv convierte los papers.
+///
+/// Cada párrafo, fila de tabla, fórmula suelta o nota al pie es un tramo. El que abre un apartado
+/// empieza con `PAPER_APARTADO` y su título.
+namespace teselarify
+
+const PAPER_APARTADO: str = "§ "
+/// Bytes a partir de los que un párrafo se parte en varios tramos, para leerlo por partes.
+const PAPER_TRAMO: u64 = 8000
+/// Etiquetas abiertas a la vez. Con más, no es un paper.
+const PAPER_HONDURA: u64 = 500
+/// Lo que puede ocupar una celda. Con más, no es una tabla de verdad.
+const PAPER_CELDAS: u64 = 50
+
+const PAPER_SIN_CIERRE: [str; 13] = ["br", "img", "hr", "input", "meta", "link", "wbr", "col", "source", "area", "embed", "param", "track"]
+const PAPER_FUERA: [str; 17] = [
+    "script", "style", "svg", "nav", "head", "header", "button", "footer", "form", "template", "noscript", "object", "iframe",
+    "select", "title", "annotation", "annotation-xml",
+]
+const PAPER_CLASES_FUERA: [str; 13] = [
+    "ltx_bibliography", "ltx_biblist", "ltx_authors", "ltx_dates", "ltx_TOC", "ltx_page_header", "ltx_page_footer",
+    // La llamada a una nota va pegada a la palabra: «95» con la nota 1 parecería «951».
+    "ltx_note_mark", "ltx_tag_note", "ltx_ERROR", "ltx_listing_data", "ltx_title_document", "ltx_title_bibliography",
+]
+const PAPER_BLOQUES: [str; 23] = [
+    "p", "div", "section", "article", "main", "aside", "details", "figure", "figcaption", "caption", "ul", "ol", "li", "dl", "dt", "dd",
+    "blockquote", "pre", "table", "tr", "h4", "h5", "h6",
+]
+const PAPER_TITULOS: [str; 8] = [
+    "ltx_title_part", "ltx_title_chapter", "ltx_title_section", "ltx_title_subsection", "ltx_title_subsubsection",
+    "ltx_title_paragraph", "ltx_title_appendix", "ltx_title_acknowledgements",
+]
+
+/// Qué se hace con lo que hay dentro de una etiqueta.
+@derive(Copy, Eq)
+priv enum PaperPapel { Linea, Bloque, Fuera, Apartado, Vineta, Nota, Tabla, Fila, Celda }
+
+priv struct PaperEtiqueta {
+    nombre: str
+    papel: PaperPapel
+    /// Las columnas y filas que ocupa una celda.
+    ancho: u64 = 1
+    alto: u64 = 1
+}
+
+priv struct PaperLector {
+    con_resumen: bool
+    abiertas: Vec<PaperEtiqueta> = []
+    tramos: Vec<Tramo> = []
+    texto: str = ""
+    /// El título y la viñeta que esperan a su párrafo.
+    titulo: str = ""
+    vineta: str = ""
+    /// Las notas al pie van detrás del párrafo que las lleva, para no cortar su frase.
+    notas: Vec<str> = []
+    interrumpidos: Vec<str> = []
+    fuera: u64 = 0
+    /// Cuántos títulos, viñetas, notas o celdas hay abiertos: dentro, un bloque no corta el texto.
+    dentro: u64 = 0
+    en_tabla: bool = false
+    en_celda: bool = false
+    celdas: Vec<str> = []
+    /// Las filas que le quedan a la celda que baja por cada columna.
+    ocupadas: Vec<u64> = []
+}
+
+/// Con `con_resumen`, el resumen ya está guardado y no se repite.
+pub fn paper_de_html(pagina: str, con_resumen: bool) -> Vec<Tramo> {
+    let l = PaperLector { con_resumen }
+    let desde = std.text.find_from(pagina, "<article", 0) ?? (std.text.find_from(pagina, "<body", 0) ?? 0)
+    while desde < pagina.len() {
+        let abre = std.text.find_from(pagina, "<", desde) ?? pagina.len()
+        if l.fuera == 0 && abre > desde { l.texto.push(html.decode_entities(pagina[desde..abre].clone())) }
+        if abre + 1 >= pagina.len() { break }
+        if pagina[abre..pagina.len()].starts_with("<!--") {
+            desde = (std.text.find_from(pagina, "-->", abre) ?? pagina.len()).saturating_add(3)
+            continue
+        }
+        let sigue = pagina.byte(abre + 1)
+        if !(std.text.is_ascii_alpha(sigue) || sigue == 47 || sigue == 33 || sigue == 63) {
+            if l.fuera == 0 { l.texto.push("<") }
+            desde = abre + 1
+            continue
+        }
+        let cierra = paper_fin_de_etiqueta(pagina, abre)
+        desde = cierra + 1
+        if sigue == 33 || sigue == 63 || cierra >= pagina.len() { continue }
+        let es_cierre = sigue == 47
+        let principio = if es_cierre { abre + 2 } else { abre + 1 }
+        let fin = principio
+        while fin < cierra && !paper_es_hueco(pagina.byte(fin)) && pagina.byte(fin) != 47 { fin += 1 }
+        let nombre = std.text.ascii_lower_str(pagina[principio..fin].clone())
+        if es_cierre { l.cerrar(nombre); continue }
+        let suelta = pagina.byte(cierra - 1) == 47
+        l.abrir(nombre, pagina[fin..cierra].clone(), suelta)
+        if l.abiertas.len() > PAPER_HONDURA { return [] }
+        // Lo de dentro no es HTML: puede llevar «<» sueltos.
+        if !suelta && (nombre == "script" || nombre == "style") { desde = std.text.find_fold_from(pagina, "</$nombre", desde) ?? pagina.len() }
+    }
+    while !l.abiertas.is_empty() { l.cerrar_ultima() }
+    l.cortar()
+    l.soltar_titulo()
+    l.tramos
+}
+
+priv fn paper_es_hueco(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+
+/// Dónde está el `>` que cierra la etiqueta, sin contar los que van entre comillas.
+priv fn paper_fin_de_etiqueta(pagina: str, abre: u64) -> u64 {
+    let comilla: u8 = 0
+    for i in abre..pagina.len() {
+        let b = pagina.byte(i)
+        if comilla != 0 {
+            if b == comilla { comilla = 0 }
+        } else if b == 34 || b == 39 { comilla = b } else if b == 62 { return i }
+    }
+    pagina.len()
+}
+
+/// El valor de un atributo, o vacío.
+priv fn paper_atributo(atributos: str, nombre: str) -> str {
+    let i: u64 = 0
+    let n = atributos.len()
+    while i < n {
+        while i < n && (paper_es_hueco(atributos.byte(i)) || atributos.byte(i) == 47) { i += 1 }
+        let desde = i
+        while i < n && atributos.byte(i) != 61 && !paper_es_hueco(atributos.byte(i)) { i += 1 }
+        let suyo = atributos[desde..i].clone()
+        if i >= n || atributos.byte(i) != 61 { i += 1; continue }
+        i += 1
+        if i >= n { break }
+        let comilla = atributos.byte(i)
+        let entre_comillas = comilla == 34 || comilla == 39
+        if entre_comillas { i += 1 }
+        let empieza = i
+        while i < n && (if entre_comillas { atributos.byte(i) != comilla } else { !paper_es_hueco(atributos.byte(i)) }) { i += 1 }
+        if suyo == nombre { return html.decode_entities(atributos[empieza..i].clone()) }
+        i += 1
+    }
+    ""
+}
+
+priv fn PaperLector.papel(l: PaperLector, nombre: str, clases: Vec<str>) -> PaperPapel {
+    if PAPER_FUERA.to_vec().contains(nombre) { return .Fuera }
+    for c in clases {
+        if PAPER_CLASES_FUERA.to_vec().contains(c) || (l.con_resumen && c == "ltx_abstract") { return .Fuera }
+    }
+    if clases.contains("ltx_note") { return .Nota }
+    if clases.contains("ltx_tag_item") { return .Vineta }
+    let es_titulo = nombre.len() == 2 && nombre.starts_with("h") && nombre.byte(1) >= 49 && nombre.byte(1) <= 54
+    if es_titulo {
+        // Un teorema también lleva título, pero no es un apartado.
+        if !clases.contains("ltx_title") { return .Apartado }
+        for c in clases { if PAPER_TITULOS.to_vec().contains(c) { return .Apartado } }
+        return .Bloque
+    }
+    let de_formulas = clases.contains("ltx_eqn_table")
+    if l.dentro == 0 && !l.en_tabla && !de_formulas && (nombre == "table" || clases.contains("ltx_tabular")) { return .Tabla }
+    if l.en_tabla && l.dentro == 0 {
+        if nombre == "tr" || clases.contains("ltx_tr") { return .Fila }
+        if nombre == "td" || nombre == "th" || clases.contains("ltx_td") { return .Celda }
+    }
+    if nombre == "td" || nombre == "th" || PAPER_BLOQUES.to_vec().contains(nombre) || clases.contains("ltx_tabular") || clases.contains("ltx_tr") || clases.contains("ltx_td") {
+        // En una fórmula partida en celdas, la celda solo separa.
+        return if nombre == "td" || nombre == "th" { .Linea } else { .Bloque }
+    }
+    .Linea
+}
+
+priv fn PaperLector.abrir(mut l: PaperLector, nombre: str, atributos: str, suelta: bool) {
+    let sin_cierre = suelta || PAPER_SIN_CIERRE.to_vec().contains(nombre)
+    if l.fuera > 0 {
+        if !sin_cierre { l.abiertas.push(PaperEtiqueta { nombre: nombre.clone(), papel: .Linea }) }
+        return
+    }
+    if sin_cierre {
+        if nombre == "br" || nombre == "hr" { l.texto.push(" ") }
+        return
+    }
+    if nombre == "math" {
+        // Dentro va la misma fórmula dos o tres veces. Sin texto alternativo se lee la que se ve.
+        let formula = paper_atributo(atributos, "alttext")
+        if !formula.trim().is_empty() {
+            l.texto.push(formula)
+            l.fuera += 1
+            l.abiertas.push(PaperEtiqueta { nombre: nombre.clone(), papel: .Fuera })
+            return
+        }
+    }
+    let clases = std.text.split_whitespace(paper_atributo(atributos, "class"))
+    let e = PaperEtiqueta { nombre: nombre.clone(), papel: l.papel(nombre, clases) }
+    match e.papel {
+        .Fuera => l.fuera += 1,
+        .Bloque => l.cortar(),
+        .Apartado => { l.cortar(); l.dentro += 1 }
+        .Vineta => { l.cortar(); l.dentro += 1 }
+        .Nota => {
+            l.interrumpidos.push(l.texto.clone())
+            l.texto = ""
+            l.dentro += 1
+        }
+        .Tabla => { l.cortar(); l.en_tabla = true; l.ocupadas = [] }
+        .Fila => { l.texto = ""; l.celdas = [] }
+        .Celda => {
+            l.texto = ""
+            l.en_celda = true
+            l.dentro += 1
+            e.ancho = paper_cuantas(atributos, clases, "colspan")
+            e.alto = paper_cuantas(atributos, clases, "rowspan")
+            l.saltar_ocupadas()
+        }
+        .Linea => {
+            // «10<sup>-3</sup>» no es «10-3».
+            if nombre == "sup" { l.texto.push("^") } else if nombre == "sub" { l.texto.push("_") } else if nombre == "td" || nombre == "th" { l.texto.push(" ") }
+        }
+    }
+    l.abiertas.push(e)
+}
+
+/// `colspan="2"`, o la clase `ltx_colspan_2` en las tablas hechas sin `<table>`.
+priv fn paper_cuantas(atributos: str, clases: Vec<str>, que: str) -> u64 {
+    let numero = paper_atributo(atributos, que)
+    for c in clases { if c.starts_with("ltx_${que}_") { numero = c.replace("ltx_${que}_", "") } }
+    let n: Option<u64> = try std.num.parse_u64(numero.trim())
+    std.num.min(std.num.max(n ?? 1, 1), PAPER_CELDAS)
+}
+
+/// Una celda que baja desde otra fila deja su hueco: así cada cifra sigue en su columna.
+priv fn PaperLector.saltar_ocupadas(mut l: PaperLector) {
+    while l.celdas.len() < l.ocupadas.len() && l.ocupadas[l.celdas.len()] > 0 {
+        l.ocupadas[l.celdas.len()] -= 1
+        l.celdas.push("")
+    }
+}
+
+/// Cierra la etiqueta y las que quedaran abiertas dentro. Un cierre de más no hace nada.
+priv fn PaperLector.cerrar(mut l: PaperLector, nombre: str) {
+    let esta = false
+    for e in l.abiertas { esta = esta || e.nombre == nombre }
+    while esta && !l.abiertas.is_empty() {
+        esta = l.abiertas[l.abiertas.len() - 1].nombre != nombre
+        l.cerrar_ultima()
+    }
+}
+
+priv fn PaperLector.cerrar_ultima(mut l: PaperLector) {
+    let e = l.abiertas[l.abiertas.len() - 1].clone()
+    l.abiertas.truncate(l.abiertas.len() - 1)
+    match e.papel {
+        .Linea => (),
+        .Bloque => l.cortar(),
+        .Fuera => l.fuera -= 1,
+        .Apartado => {
+            l.dentro -= 1
+            let titulo = texto_en_una_linea(l.texto)
+            l.texto = ""
+            if titulo.is_empty() { return }
+            l.soltar_titulo()
+            l.titulo = titulo
+        }
+        .Vineta => {
+            l.dentro -= 1
+            l.vineta = texto_en_una_linea(l.texto)
+            l.texto = ""
+        }
+        .Nota => {
+            l.dentro -= 1
+            let nota = texto_en_una_linea(l.texto)
+            if !nota.is_empty() { l.notas.push("Nota al pie: $nota") }
+            l.texto = l.interrumpidos[l.interrumpidos.len() - 1].clone()
+            l.interrumpidos.truncate(l.interrumpidos.len() - 1)
+        }
+        .Celda => {
+            l.dentro -= 1
+            l.en_celda = false
+            let columna = l.celdas.len()
+            l.celdas.push(texto_en_una_linea(l.texto).replace("|", "/"))
+            l.texto = ""
+            for _ in 1..e.ancho { l.celdas.push("") }
+            while l.ocupadas.len() < l.celdas.len() { l.ocupadas.push(0) }
+            for i in columna..l.celdas.len() { l.ocupadas[i] = e.alto - 1 }
+        }
+        .Fila => {
+            l.saltar_ocupadas()
+            let vacia = true
+            for c in l.celdas { vacia = vacia && c.is_empty() }
+            if !vacia { l.anadir("| ${std.text.join(l.celdas, " | ")} |") }
+            l.celdas = []
+            l.texto = ""
+            l.soltar_notas()
+        }
+        .Tabla => { l.en_tabla = false; l.texto = "" }
+    }
+}
+
+/// Acaba el párrafo que se estuviera leyendo.
+priv fn PaperLector.cortar(mut l: PaperLector) {
+    if l.dentro > 0 { l.texto.push(" "); return }
+    let texto = texto_en_una_linea(l.texto)
+    l.texto = ""
+    if !texto.is_empty() { l.anadir(texto) }
+    l.soltar_notas()
+}
+
+priv fn PaperLector.soltar_notas(mut l: PaperLector) {
+    let notas = l.notas.clone()
+    l.notas = []
+    for n in notas { l.anadir(n) }
+}
+
+/// Un título al que no le sigue texto, como el de un apartado que empieza con otro.
+priv fn PaperLector.soltar_titulo(mut l: PaperLector) {
+    if !l.titulo.is_empty() { l.tramos.push(Tramo { texto: "$PAPER_APARTADO${l.titulo}" }) }
+    l.titulo = ""
+}
+
+priv fn PaperLector.anadir(mut l: PaperLector, texto: str) {
+    let entero = if l.vineta.is_empty() { texto.clone() } else { "${l.vineta} $texto" }
+    l.vineta = ""
+    paper_anadir(mut l.tramos, l.titulo, entero)
+    l.titulo = ""
+}
+
+/// Añade un párrafo, con su título delante si abre un apartado, y partido por un espacio si es muy
+/// largo: los tramos se vuelven a unir con uno.
+priv fn paper_anadir(mut tramos: Vec<Tramo>, titulo: str, texto: str) {
+    let queda = if titulo.is_empty() { texto.clone() } else { "$PAPER_APARTADO$titulo — $texto" }
+    while queda.len() > PAPER_TRAMO {
+        let corte = PAPER_TRAMO
+        while corte > 0 && queda.byte(corte) != 32 { corte -= 1 }
+        if corte == 0 { break }
+        tramos.push(Tramo { texto: queda[0..corte].clone() })
+        queda = queda[corte + 1..queda.len()].clone()
+    }
+    if !queda.is_empty() { tramos.push(Tramo { texto: queda }) }
+}
+
+pub fn paper_apartados(tramos: Vec<Tramo>) -> u64 {
+    let cuantos: u64 = 0
+    for t in tramos { if t.texto.starts_with(PAPER_APARTADO) { cuantos += 1 } }
+    cuantos
+}
+
+// --- El PDF ---
+
+const PAPER_CONOCIDOS: [str; 14] = [
+    "abstract", "introduction", "background", "related work", "method", "methods", "experiments", "results", "discussion",
+    "conclusion", "conclusions", "limitations", "acknowledgements", "acknowledgments",
+]
+
+/// Lo que escribe `pdftotext`: párrafos separados por una línea vacía. Los apartados se reconocen
+/// por su número o por su nombre. Con `con_resumen` se quita lo de antes de la introducción, que
+/// son el título, los autores y el resumen.
+pub fn paper_de_pdf(texto: str, con_resumen: bool) -> Vec<Tramo> {
+    let lineas: Vec<str> = []
+    for linea in texto.lines() { lineas.push(texto_en_una_linea(linea)) }
+    let desde: u64 = 0
+    // La última: antes puede salir en un índice.
+    let bibliografia = lineas.len()
+    for i in 0..lineas.len() {
+        let nombre = paper_nombre_de_apartado(lineas[i])
+        if con_resumen && desde == 0 && nombre == "introduction" { desde = i }
+        if nombre == "references" || nombre == "bibliography" { bibliografia = i }
+    }
+    if desde > bibliografia { desde = 0 }
+    let tramos: Vec<Tramo> = []
+    let titulo = ""
+    let parrafo = ""
+    let nuevo = true
+    let en_bibliografia = false
+    for i in desde..lineas.len() {
+        let linea = lineas[i]
+        if i == bibliografia { en_bibliografia = true }
+        if en_bibliografia && nuevo {
+            let minusculas = std.text.ascii_lower_str(linea)
+            en_bibliografia = !(minusculas.starts_with("appendix") || minusculas.starts_with("appendices") || minusculas.starts_with("supplementary"))
+        }
+        let empieza = nuevo
+        nuevo = linea.is_empty()
+        let es_titulo = empieza && !en_bibliografia && paper_es_apartado(linea)
+        if linea.is_empty() || es_titulo || en_bibliografia {
+            if !parrafo.is_empty() { paper_anadir(mut tramos, titulo, parrafo); titulo = ""; parrafo = "" }
+            if es_titulo {
+                if !titulo.is_empty() { tramos.push(Tramo { texto: "$PAPER_APARTADO$titulo" }) }
+                titulo = linea.clone()
+            }
+            continue
+        }
+        if !parrafo.is_empty() { parrafo.push(" ") }
+        parrafo.push(linea)
+    }
+    if !parrafo.is_empty() { paper_anadir(mut tramos, titulo, parrafo) } else if !titulo.is_empty() { tramos.push(Tramo { texto: "$PAPER_APARTADO$titulo" }) }
+    tramos
+}
+
+/// En minúsculas y sin el número de delante: «1. Introduction» es «introduction».
+priv fn paper_nombre_de_apartado(linea: str) -> str {
+    std.text.ascii_lower_str(linea[paper_numero_de_apartado(linea)..linea.len()].trim())
+}
+
+/// Cuántos bytes ocupa el «2.1.» con el que empieza una línea. 0 si no empieza así.
+priv fn paper_numero_de_apartado(linea: str) -> u64 {
+    let i: u64 = 0
+    let cifras: u64 = 0
+    while i < linea.len() && (std.text.is_ascii_digit(linea.byte(i)) || (i > 0 && linea.byte(i) == 46)) {
+        cifras = if linea.byte(i) == 46 { 0 } else { cifras + 1 }
+        // Un año o una cifra de una tabla no son un apartado.
+        if cifras > 2 { return 0 }
+        i += 1
+    }
+    if i < linea.len() && linea.byte(i) == 32 { i } else { 0 }
+}
+
+priv fn paper_es_apartado(linea: str) -> bool {
+    if linea.is_empty() || linea.len() > 90 || linea.ends_with(".") || linea.ends_with(",") { return false }
+    if std.text.ascii_lower_str(linea).starts_with("appendix") { return true }
+    let numero = paper_numero_de_apartado(linea)
+    if numero > 0 && numero + 1 < linea.len() && linea.byte(numero + 1) >= 65 && linea.byte(numero + 1) <= 90 { return true }
+    PAPER_CONOCIDOS.to_vec().contains(paper_nombre_de_apartado(linea))
+}

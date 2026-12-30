@@ -49,6 +49,7 @@ class Mcp(PruebaConServidor):
                         "volver_a_ver_videos",
                         "listar_fuentes",
                         "leer_fuente",
+                        "leer_paper_entero",
                         "leer_notas_de_video",
                         "entregar_informe",
                         "leer_informe",

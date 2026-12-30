@@ -32,6 +32,7 @@ class Programas(PruebaConServidor):
                 {"nombre": "claude", "disponible": True, "detalle": "99.1-falso (Claude Code)"},
                 {"nombre": "codex", "disponible": False, "detalle": "no está instalado"},
                 {"nombre": "bwrap", "disponible": False, "detalle": "no está instalado. Es opcional: solo hace falta para Codex, si tienes instrucciones globales en AGENTS.md"},
+                {"nombre": "pdftotext", "disponible": False, "detalle": "no está instalado. Es opcional: solo hace falta para leer enteros los papers que arXiv no tiene en HTML"},
             ]
         }
         self.assertEqual(self.servidor.ver("/api/programas").json, esperado)

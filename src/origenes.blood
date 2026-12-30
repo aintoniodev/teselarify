@@ -55,6 +55,10 @@ pub struct Comparable {
     pub enlaces: Option<Vec<str>>
     /// Vacía si se guardó con una versión que no la calculaba.
     pub huella: Option<Vec<u64>>
+    /// De un paper con su texto completo se compara también solo el resumen: haberlo leído entero no
+    /// puede separarlo de otra fuente que copia ese resumen.
+    pub es_paper_entero: bool = false
+    pub huella_resumen: Option<Vec<u64>> = .None
 }
 
 const ORIGENES_PROPUESTAS: u64 = 200
@@ -88,6 +92,9 @@ pub fn origenes_revisar(id: i64, mut i: Informe) -> Vec<ErrorDeInforme> needs { 
     }
     for p in 0..fuentes.len() {
         if usada[p] && fuentes[p].huella.is_none() { fuentes[p].huella = .Some(huella_de(Almacen.texto_de_fuente(id, fuentes[p].numero)?)) }
+    }
+    for p in 0..fuentes.len() {
+        if usada[p] && fuentes[p].es_paper_entero { fuentes[p].huella_resumen = .Some(huella_de(Almacen.texto_de_fuente(id, fuentes[p].numero)?.slice(0, 1))) }
     }
     let piezas = origenes_piezas(fuentes)
     for n in 0..i.consenso.len() {
@@ -212,9 +219,7 @@ priv fn origenes_contar(citadas: Vec<u64>, fuentes: Vec<Comparable>, piezas: Vec
     let copias = juntas_de(cuantas)
     for a in 0..cuantas {
         for b in a + 1..cuantas {
-            if fuentes[citadas[a]].huella is .Some(una) && fuentes[citadas[b]].huella is .Some(otra) {
-                if huella_casi_igual(una, otra) { let _ = copias.unir([a, b]) }
-            }
+            if origenes_casi_iguales(fuentes[citadas[a]], fuentes[citadas[b]]) { let _ = copias.unir([a, b]) }
         }
     }
     let por_copia: Vec<Vec<u64>> = Vec.filled(cuantas, [])
@@ -252,6 +257,15 @@ priv fn origenes_contar(citadas: Vec<u64>, fuentes: Vec<Comparable>, piezas: Vec
     let sin_confirmar = origenes_confirmar(mut grupos, sitios, fuentes)
     let origenes = grupos.len().to_i64()
     Recuento { menciones: cuantas.to_i64(), origenes, sin_confirmar, explicacion: origenes_explicar(origenes, sin_confirmar), grupos }
+}
+
+priv fn origenes_casi_iguales(a: Comparable, b: Comparable) -> bool {
+    origenes_huellas(a.huella, b.huella) || origenes_huellas(a.huella_resumen, b.huella)
+        || origenes_huellas(a.huella, b.huella_resumen) || origenes_huellas(a.huella_resumen, b.huella_resumen)
+}
+
+priv fn origenes_huellas(a: Option<Vec<u64>>, b: Option<Vec<u64>>) -> bool {
+    if a is .Some(una) && b is .Some(otra) { huella_casi_igual(una, otra) } else { false }
 }
 
 priv fn origenes_union(lista: Vec<u64>, citadas: Vec<u64>, fuentes: Vec<Comparable>, motivo: str, por: str) -> UnionDeOrigen {
