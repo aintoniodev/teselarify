@@ -6,26 +6,30 @@ Pruebas hechas sin cuentas, sin cookies, sin APIs de pago y sin proxies. No se e
 
 ## X
 
-**Activo, con pocas publicaciones.** X no deja buscar ni leer sin cuenta: se busca en DuckDuckGo y se lee en FxTwitter. Son dos servicios de terceros: **el primero recibe lo que se busca, y el segundo, qué publicaciones se leen.** La vía no es oficial y puede dejar de funcionar.
+**Activo, con pocas publicaciones.** X no deja buscar ni leer sin cuenta: las publicaciones se encuentran con You.com y se leen en FxTwitter. Son dos servicios de terceros: **el primero recibe lo que se busca, y el segundo, qué publicaciones se leen.** La vía no es oficial y puede dejar de funcionar.
 
 Probado el 30 de diciembre de 2026 con curl y un agente de usuario genérico:
 
 | Qué | Dirección | Resultado |
 |---|---|---|
-| Buscar por tema | `html.duckduckgo.com/html/?q=site:x.com TEMA` | A veces: 200 con unas 2 publicaciones, y el resto páginas de ayuda de X. O un reto, con un 202 |
+| Buscar por tema | `api.you.com/mcp/free`, herramienta `you-search`, con `site:x.com TEMA` | Sí, sin clave: entre 6 y 20 publicaciones o artículos por búsqueda, en 3 de 3. A veces, «Rate limited» dentro de una respuesta 200 |
+| Buscar solo con `site:x.com/CUENTA` | La misma | No: «Query is empty after normalizing search operators». Por eso se añade el nombre de la cuenta; esa forma no se ha probado de verdad |
 | Leer una publicación | `api.fxtwitter.com/2/status/NÚMERO` | Sí, todas las que se pidieron, en unos 2,5 s: autor, fecha, texto entero, vistas, «me gusta», respuestas e idioma |
-| Leer un artículo largo | La misma | Sí: el texto de la publicación es solo un enlace, y el artículo viene entero en `status.article.content.blocks` |
+| Leer un artículo largo | La misma, con el número de su publicación | Sí: el texto de la publicación es solo un enlace, y el artículo viene entero en `status.article.content.blocks` |
+| Leer `x.com/CUENTA/article/NÚMERO` | La misma, con el número del artículo | No: 404. Ese número no es el de su publicación, así que estas direcciones no se admiten |
 | Una publicación que no existe | La misma | Contesta con error y se reconoce como borrada |
+| Buscar en DuckDuckGo | `html.duckduckgo.com/html/?q=site:x.com TEMA` | Descartado: unas 2 publicaciones la primera vez y un reto en las siguientes |
 | Buscar en FxTwitter | — | No: 503 |
 | Las publicaciones de una cuenta | `/2/profile/CUENTA/statuses` | No: falló 9 de 10 veces |
 | Nitter público | — | No |
 
-- **El límite está en DuckDuckGo.** Una búsqueda suelta funcionó y la siguiente, 33 segundos después y con filtro de fecha, dio el reto («Select all squares containing a duck»). Seis minutos más tarde, en la prueba con Teselarify y el tema «meta ads», la primera búsqueda también lo dio: 1 búsqueda, 0 publicaciones. No se insistió, así que no se sabe cuánto dura el bloqueo ni cuántas búsquedas seguidas aguanta.
-- Por eso se busca de una en una, con 10 segundos de espera antes de cada búsqueda y 10 como mucho por investigación, contando las cuentas. No está probado que ese ritmo evite el reto. Cuando sale, no se busca más y se lee lo ya encontrado.
+- **You.com limitó todas las búsquedas por tema que hizo Teselarify.** Fueron 6 consultas, después de otras 10 hechas a mano el mismo día: 4 dieron «Rate limited», también al repetir 20 segundos después, y 2 se rechazaron por llevar solo `site:`. Ninguna dio publicaciones: el recorrido completo con «meta ads» solo está comprobado con respuestas inventadas. No se insistió, así que no se sabe cuánto dura el límite.
+- **Las condiciones de You.com dejan dudas.** Su [política de uso](https://you.com/aup) prohíbe copiar o guardar para reutilizar «partes significativas» de su contenido y usar bots sin permiso escrito, y [sus condiciones](https://you.com/terms) limitan la automatización a su API o a lo que permitan expresamente. El servidor MCP gratuito es suyo, no pide clave y está [documentado para agentes](https://you.com/docs/build-with-agents/mcp-server.md), con 100 consultas al día. Teselarify lo usa solo para encontrar publicaciones y **de la respuesta guarda solo la dirección de cada una**: ni títulos, ni descripciones, ni fragmentos. Que eso cumpla es una interpretación nuestra, no algo que You.com haya confirmado.
+- Se permite 20 consultas en 24 horas, contando los reintentos, y la cuenta se guarda. En cada investigación hace 5 búsquedas como mucho, contando las cuentas, de una en una y con 10 segundos de espera antes de cada una.
+- Si You.com limita, espera 20 segundos y repite una sola vez. Si sigue, no busca más y lee lo ya encontrado.
 - Se leen 30 publicaciones como mucho por investigación. FxTwitter [admite 1.000 peticiones por minuto](https://docs.fxembed.com/api/introduction/); aquí se deja una pausa de 2 segundos entre dos.
 - El código bueno de FxTwitter es el `code` del cuerpo. Un 401 es una publicación privada, no un bloqueo.
 - La fecha sale del número de la publicación: `(número >> 22) + 1288834974657` son milisegundos desde 1970. Así se descartan las antiguas sin leerlas.
-- Una cuenta se busca con `site:x.com/CUENTA`. Eso no se ha probado de verdad, solo con páginas inventadas.
 - Una publicación que solo lleva enlaces, imágenes o vídeo entra como fuente sin texto. Los vídeos no se transcriben y el texto de una publicación citada no se guarda.
 
 Probado el 29 de diciembre de 2026, y descartado:
@@ -38,7 +42,13 @@ Probado el 29 de diciembre de 2026, y descartado:
 
 ## Reddit
 
-**Canal desactivado.** Probado el 29 de diciembre de 2026 con curl 8.23.0 y un agente de usuario genérico.
+**Búsqueda desactivada. Solo entran los hilos que pega el usuario.** Teselarify no hace ninguna petición a Reddit.
+
+El 30 de diciembre de 2026, Reddit pidió un captcha también en un navegador normal sin sesión. Los captchas no se eluden, así que no hay forma de buscar ni leer solos.
+
+**Pegar un hilo.** El usuario lo abre en su navegador, copia el texto y lo pega con su dirección. Es una fuente más, pero nadie ha comprobado que el texto sea el de esa dirección: lleva siempre la marca «texto pegado por el usuario, sin comprobar», también en cada cita. Lo que no diga el usuario, como el autor, la fecha o los votos, queda como desconocido.
+
+Probado antes, el 29 de diciembre de 2026, con curl 8.23.0 y un agente de usuario genérico.
 
 | Qué se pidió | Qué pasó |
 |---|---|
@@ -47,11 +57,9 @@ Probado el 29 de diciembre de 2026, y descartado:
 | Archivo de terceros Arctic Shift | 301 a la misma dirección, en bucle |
 | Archivo de terceros PullPush | Sin respuesta en 25 segundos |
 
-No se probó, por el bloqueo: oEmbed, `old.reddit.com`, las páginas HTML, `yt-dlp` ni leer una publicación suelta.
-
 Leído, en blogs de terceros y no en anuncios oficiales: Reddit cerró el `.json` sin sesión en mayo de 2026 y el RSS en noviembre de 2026. La API oficial pide cuenta y registro.
 
-Conclusión: no hay forma probada de leer Reddit sin cuenta. Usar una copia hecha por terceros, si alguna vuelve a funcionar, sería una decisión aparte.
+Tampoco se usa You.com para Reddit: habría que guardar el texto que devuelve, y su política lo prohíbe. Usar una copia hecha por terceros, si alguna vuelve a funcionar, sería una decisión aparte.
 
 ## YouTube
 

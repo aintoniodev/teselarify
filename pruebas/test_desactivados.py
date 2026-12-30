@@ -5,8 +5,8 @@ import unittest
 from arnes import PruebaConServidor, esperar_a, video
 
 MOTIVO_REDDIT = (
-    "Desactivado: sin cuenta, Reddit bloqueó la lectura (403) y no dio RSS (404) el 29-12-2026, "
-    "así que su parte de fuentes pasa a los demás canales."
+    "Búsqueda desactivada: sin cuenta, Reddit pide un captcha hasta en un navegador normal (probado el 30-12-2026), "
+    "así que su parte de fuentes pasa a los demás canales. Lo que sí puedes hacer es pegar tú el texto de un hilo."
 )
 
 
@@ -55,8 +55,8 @@ class Desactivados(PruebaConServidor):
     def test_un_agente_sabe_que_esta_desactivado_y_por_que(self):
         r = self.servidor.mcp({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json
         [iniciar] = [h for h in r["result"]["tools"] if h["name"] == "iniciar_investigacion"]
-        self.assertIn("Reddit (canal «reddit») está desactivado porque pide cuenta", iniciar["description"])
-        self.assertIn("X (canal «x») da unas 2 publicaciones por búsqueda", iniciar["description"])
+        self.assertIn("Reddit (canal «reddit») tiene la búsqueda desactivada porque pide cuenta", iniciar["description"])
+        self.assertIn("X (canal «x») da unas 6 publicaciones por búsqueda", iniciar["description"])
 
         # Sin elegir canales entran también, así que el motivo queda a la vista.
         numero = self.servidor.usar("iniciar_investigacion", tema="Baterías de sodio")["id"]

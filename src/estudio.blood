@@ -7,7 +7,7 @@
 /// La dirección recibida nunca se pide: de ella se saca un identificador y se construye otra.
 namespace teselarify
 
-const ESTUDIO_ADMITIDAS: str = "Se puede estudiar un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok, Instagram o X."
+const ESTUDIO_ADMITIDAS: str = "Se puede estudiar un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok, Instagram o X. De Reddit, un hilo si pegas también su texto."
 
 /// Lo que pasó al pedir un estudio.
 pub struct EstudioPedido {
@@ -19,9 +19,12 @@ pub struct EstudioPedido {
 }
 
 /// La petición de estudiar una dirección, o por qué no se admite. No hace ninguna petición a la red.
-pub fn estudio_peticion(url: str, idioma: str, ver_video: bool) -> Peticion fails { PeticionNoValida } {
+/// De `pegada` solo hace falta la dirección, salvo en Reddit.
+pub fn estudio_peticion(pegada: Pegada, idioma: str, ver_video: bool) -> Peticion fails { PeticionNoValida } {
     if !peticion_idioma_valido(idioma) { fail PeticionNoValida { motivo: "idioma tiene que ser un código, como es, en o pt-BR." } }
-    let (canal, pieza) = estudio_leer_enlace(url)?
+    if pegada_es_de_reddit(pegada.url) { return pegada_estudio(pegada, idioma)? }
+    let (canal, pieza) = estudio_leer_enlace(pegada.url)?
+    if !pegada.texto.trim().is_empty() { fail PeticionNoValida { motivo: "Solo se puede pegar el texto de un hilo de Reddit: lo demás lo lee Teselarify. Borra el texto o pon la dirección del hilo." } }
     Peticion {
         max_fuentes: 1,
         antiguedad: "todo",
@@ -31,6 +34,13 @@ pub fn estudio_peticion(url: str, idioma: str, ver_video: bool) -> Peticion fail
         estudio: pieza.enlace.clone(),
         canales: [canal],
     }
+}
+
+/// Inicia el estudio o da el que ya hay. Un hilo de Reddit con otro texto es otro estudio.
+pub fn estudio_pedir(p: Peticion, rehacer: bool, pedir_guia: bool) -> EstudioPedido needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    let pedido = Almacen.estudiar(p, rehacer, pedir_guia)?
+    if pedido.id == 0 { fail PeticionNoValida { motivo: "Reddit no deja leer sin cuenta y Teselarify no usa cuentas. Abre ${p.estudio} en tu navegador, copia el texto del hilo y pégalo junto con su dirección." } }
+    pedido
 }
 
 /// El canal y la publicación a la que lleva, con su dirección escrita siempre igual.
@@ -62,10 +72,8 @@ priv fn estudio_leer_enlace(url: str) -> (str, Candidata) fails { PeticionNoVali
         "vm.tiktok.com" | "vt.tiktok.com" => fail PeticionNoValida { motivo: estudio_corto(corto, "TikTok") },
         "instagr.am" | "www.instagr.am" => fail PeticionNoValida { motivo: estudio_corto(corto, "Instagram") },
         "t.co" => fail PeticionNoValida { motivo: estudio_corto(corto, "X") },
-        "redd.it" | "reddit.com" => fail PeticionNoValida { motivo: estudio_cerrada("Reddit", "bloquea la lectura") },
         _ => (),
     }
-    if sitio.ends_with(".reddit.com") { fail PeticionNoValida { motivo: estudio_cerrada("Reddit", "bloquea la lectura") } }
     if elegidas_canal(sitio) is .None { fail PeticionNoValida { motivo: "«$sitio» no se puede estudiar. $ESTUDIO_ADMITIDAS" } }
     if sitio.ends_with("tiktok.com") && limpio.contains("tiktok.com/t/") { fail PeticionNoValida { motivo: estudio_corto(corto, "TikTok") } }
     let (canal, pieza) = elegidas_leer_enlace(limpio)?
@@ -74,10 +82,6 @@ priv fn estudio_leer_enlace(url: str) -> (str, Candidata) fails { PeticionNoVali
 
 priv fn estudio_corto(url: str, red: str) -> str {
     "«$url» es un enlace corto de $red y no dice a qué publicación lleva. Ábrelo en el navegador y copia la dirección completa."
-}
-
-priv fn estudio_cerrada(red: str, motivo: str) -> str {
-    "$red no se puede estudiar: sin cuenta, $motivo, y Teselarify no usa cuentas. $ESTUDIO_ADMITIDAS"
 }
 
 /// `1706.03762`, o los de antes de 2007, como `hep-th/9901001`. Llega en minúsculas y sin versión.
@@ -107,6 +111,7 @@ priv fn estudio_cifras(texto: str) -> bool {
 
 /// En un estudio no se busca: la única candidata es la pedida. arXiv da aquí mismo su ficha.
 pub fn estudio_buscar(e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    if !e.peticion.pegadas.is_empty() { return pegadas_buscar(e)? }
     let (canal, pieza) = estudio_leer_enlace(e.peticion.estudio) catch { PeticionNoValida { motivo } => fail .Fallo { motivo } }
     if canal != "papers" { return Busqueda { candidatas: [pieza] } }
     let direccion = "https://export.arxiv.org/api/query"
@@ -176,6 +181,7 @@ pub fn estudio_falta(f: Fuente, notas: NotasDeEstudio) -> str {
     if f.tipo_texto == TEXTO_DESCRIPCION_DE_VIDEO {
         return "Falta la transcripción: solo hay descripción. La guía puede recoger lo que dice esa descripción, no lo que se dice o se ve en el vídeo. Si es corta, dará para pocas lecciones."
     }
+    if f.tipo_texto == TEXTO_PEGADO { return "Solo está lo que pegaste, y nadie ha comprobado que sea lo que dice el hilo. Puede faltar algún comentario." }
     if f.tipo_texto == TEXTO_RESUMEN { return "Solo está el resumen del paper, no su texto completo. La guía puede enseñar lo que dice el resumen; los métodos y los detalles están en el original." }
     ""
 }

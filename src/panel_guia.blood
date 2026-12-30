@@ -167,7 +167,7 @@ priv fn panel_guia_citas(fuente: str, f: Fuente, citas: Vec<Cita>) -> html.Html 
     let filas: Vec<html.Html> = []
     for c in citas {
         filas.push(html"""
-        <li id="cita-${c.numero}"><q dir="auto" lang="${f.idioma_texto}">${c.texto}</q> <a href="$fuente?guia=${c.numero}#cita">Ver en el texto</a>${panel_guia_minuto(f, c.inicio_ms)}</li>
+        <li id="cita-${c.numero}"><q dir="auto" lang="${f.idioma_texto}">${c.texto}</q> <a href="$fuente?guia=${c.numero}#cita">Ver en el texto</a>${panel_guia_minuto(f, c.inicio_ms)}<span class="estado">${pegada_marca(f)}</span></li>
         """)
     }
     html"""

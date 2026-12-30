@@ -8,7 +8,10 @@ fn almacen_estudiar(mut db: bsqlite.Database, p: Peticion, rehacer: bool, pedir_
     let en_marcha = false
     let filas = db.query("SELECT i.id, i.estado, i.peticion, f.numero FROM investigaciones i LEFT JOIN fuentes f ON f.investigacion = i.id AND f.numero = 1 ORDER BY i.id DESC")?
     for n in 0..filas.len() {
-        if almacen_peticion(almacen_texto(filas, n, 2)).estudio != p.estudio { continue }
+        let suya = almacen_peticion(almacen_texto(filas, n, 2))
+        if suya.estudio != p.estudio { continue }
+        // Quien pega otro texto del mismo hilo quiere que se lea ese.
+        if !p.pegadas.is_empty() && std.json.encode(suya.pegadas) != std.json.encode(p.pegadas) { continue }
         let id = almacen_entero(filas, n, 0)
         let estado = almacen_texto(filas, n, 1)
         if ultimo is .None { ultimo = .Some(id) }
@@ -26,6 +29,8 @@ fn almacen_estudiar(mut db: bsqlite.Database, p: Peticion, rehacer: bool, pedir_
             return EstudioPedido { id, reutilizado: true, intento_fallido: (ultimo ?? id) != id }
         }
     }
+    // Sin su texto no hay nada que leer. Quien llama lo explica.
+    if p.pegadas.is_empty() && plan_esta(p.canales, "reddit") { return EstudioPedido { id: 0, reutilizado: false, intento_fallido: false } }
     let id = db.transaction_immediate { mut t => almacen_crear(mut t, p.estudio, p, "en cola", ahora, ahora)? }?
     if pedir_guia { almacen_estudio_pedir_guia(mut db, id, ahora)? }
     EstudioPedido { id, reutilizado: false, intento_fallido: false }

@@ -1,12 +1,15 @@
 /// La herramienta con la que un agente estudia una sola dirección.
 namespace teselarify
 
-const MCP_ESTUDIAR_DESCRIPCION: str = "Estudia una sola dirección, sin investigar un tema: un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok, Instagram o X. Vuelve enseguida; llámala otra vez con la misma dirección para ver cómo va. «estado» puede ser: «en marcha» (todavía se está leyendo), «encargo» (ya hay texto: lee «encargo» y escribe la guía con entregar_guia), «guardada» (la guía ya está en «guia»), «sin texto» (no se puede escribir guía; «falta» dice por qué y qué hay) o «fallido» (no se pudo leer). «notas» dice si Gemini ha visto el vídeo: se leen con leer_notas_de_video. Si la dirección ya se había estudiado, devuelve lo guardado; con `rehacer` la estudia de nuevo."
+const MCP_ESTUDIAR_DESCRIPCION: str = "Estudia una sola dirección, sin investigar un tema: un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok, Instagram o X. De Reddit, un hilo, si el usuario te da también su texto copiado: ponlo en «texto»; Teselarify no abre esa dirección. Vuelve enseguida; llámala otra vez con la misma dirección para ver cómo va. «estado» puede ser: «en marcha» (todavía se está leyendo), «encargo» (ya hay texto: lee «encargo» y escribe la guía con entregar_guia), «guardada» (la guía ya está en «guia»), «sin texto» (no se puede escribir guía; «falta» dice por qué y qué hay) o «fallido» (no se pudo leer). «notas» dice si Gemini ha visto el vídeo: se leen con leer_notas_de_video. Si la dirección ya se había estudiado, devuelve lo guardado; con `rehacer` la estudia de nuevo."
 
-const MCP_ESTUDIAR: str = r#"{"type":"object","properties":{"url":{"type":"string","description":"Dirección completa del vídeo, el paper o la publicación."},"rehacer":{"type":"boolean","default":false,"description":"Leerla de nuevo aunque ya esté estudiada. Úsalo una vez y solo si el usuario lo quiere; para ver cómo va, llama sin él."},"idioma":{"type":"string","description":"Idioma de la guía y de las notas, como código: es, en, pt-BR. Si no se indica, es."},"ver_video":{"type":"boolean","default":true,"description":"Que Gemini vea el vídeo de YouTube y anote lo que sale en pantalla. Gasta cuota gratuita."}},"required":["url"],"additionalProperties":false}"#
+const MCP_ESTUDIAR: str = r#"{"type":"object","properties":{"url":{"type":"string","description":"Dirección completa del vídeo, el paper, la publicación o el hilo."},CAMPOS,"rehacer":{"type":"boolean","default":false,"description":"Leerla de nuevo aunque ya esté estudiada. Úsalo una vez y solo si el usuario lo quiere; para ver cómo va, llama sin él."},"idioma":{"type":"string","description":"Idioma de la guía y de las notas, como código: es, en, pt-BR. Si no se indica, es."},"ver_video":{"type":"boolean","default":true,"description":"Que Gemini vea el vídeo de YouTube y anote lo que sale en pantalla. Gasta cuota gratuita."}},"required":["url"],"additionalProperties":false}"#
+
+/// Lo que solo vale para un hilo de Reddit.
+priv fn mcp_estudiar_esquema() -> str { MCP_ESTUDIAR.replace("CAMPOS", MCP_PEGADA_CAMPOS.replace("\"description\":\"", "\"description\":\"Solo para un hilo de Reddit. ")) }
 
 @derive(std.Json)
-priv struct ArgumentosEstudiar { url: str, rehacer: bool = false, idioma: Option<str> = .None, ver_video: bool = true }
+priv struct ArgumentosEstudiar { url: str, texto: str = "", titulo: str = "", autor: str = "", fecha: str = "", rehacer: bool = false, idioma: Option<str> = .None, ver_video: bool = true }
 
 @derive(std.Json)
 priv struct EstudioDeUrl {
@@ -28,8 +31,13 @@ priv struct EstudioDeUrl {
 
 priv fn mcp_estudiar(a: ArgumentosEstudiar) -> EstudioDeUrl needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
     let idioma = a.idioma ?? "es"
-    let peticion = estudio_peticion(a.url, idioma, a.ver_video) catch { PeticionNoValida { motivo } => fail ErrorDeUso { motivo } }
-    let pedido = Almacen.estudiar(peticion, a.rehacer, false)?
+    let pedido = try {
+        let pegada = Pegada { url: a.url.clone(), texto: a.texto.clone(), titulo: a.titulo.clone(), autor: a.autor.clone(), fecha: a.fecha.clone() }
+        estudio_pedir(estudio_peticion(pegada, idioma, a.ver_video)?, a.rehacer, false)?
+    } catch {
+        PeticionNoValida { motivo } => fail ErrorDeUso { motivo }
+        _ => ?
+    }
     let i = mcp_consultar(pedido.id)?
     let e = EstudioDeUrl { id: i.id, enlace: i.estudio.clone(), estado: "", mensaje: "", reutilizado: pedido.reutilizado, notas: estudio_notas(i) }
     let avisos: Vec<str> = []
@@ -73,6 +81,6 @@ priv fn mcp_estudiar(a: ArgumentosEstudiar) -> EstudioDeUrl needs { Almacen } fa
 }
 
 priv fn mcp_herramienta_estudiar() -> mcp.Tool fails { mcp.Error } {
-    mcp.Tool.new("estudiar_url", MCP_ESTUDIAR_DESCRIPCION.clone(), mcp.Schema.parse(MCP_ESTUDIAR)?)
+    mcp.Tool.new("estudiar_url", MCP_ESTUDIAR_DESCRIPCION.clone(), mcp.Schema.parse(mcp_estudiar_esquema())?)
         .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(true) })
 }

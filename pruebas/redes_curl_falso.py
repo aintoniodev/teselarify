@@ -56,7 +56,22 @@ if valor("--config") == "-":
     # Lo que va por la entrada: cabeceras y formulario, como los entiende curl.
     ajustes = [linea.split(" = ", 1) for linea in sys.stdin.read().splitlines()]
     cabeceras = dict(json.loads(v).split(": ", 1) for n, v in ajustes if n == "header")
-    [datos] = [json.loads(v) for n, v in ajustes if n == "data"]
+    [(tipo, datos)] = [(n, json.loads(v)) for n, v in ajustes if n != "header"]
+    if tipo == "data-raw":
+        # Un cuerpo JSON. La página se distingue por lo que se busca; una lista da una respuesta cada vez.
+        cuerpo = json.loads(datos)
+        clave = f"{direccion}#{cuerpo['params']['arguments']['query']}"
+        antes = pathlib.Path(sys.argv[2]).read_text().splitlines()
+        veces = sum(json.loads(linea).get("clave") == clave for linea in antes)
+        with open(sys.argv[2], "a") as registro:
+            registro.write(json.dumps({"cabeceras": cabeceras, "clave": clave, "cuerpo": cuerpo}) + "\n")
+        pagina = paginas.get(clave)
+        if isinstance(pagina, list):
+            pagina = pagina[min(veces, len(pagina) - 1)]
+        if pagina is None:
+            salir(f"falso: nadie esperaba {clave}", 95)
+        datos = None
+if valor("--config") == "-" and datos is not None:
     formulario = dict(urllib.parse.parse_qsl(datos, strict_parsing=True))
     variables = json.loads(formulario["variables"])
     with open(sys.argv[2], "a") as registro:

@@ -34,7 +34,7 @@ class Estimar(ConEstimacion):
         canales = {c["canal"]: c for c in e["canales"]}
         # Lo de Reddit pasa a los demás, en proporción a 20 y 60.
         self.assertEqual({c: v["fuentes"] for c, v in canales.items()}, {"reddit": 0, "papers": 25, "youtube": 75})
-        self.assertIn("Desactivado", canales["reddit"]["desactivado"])
+        self.assertIn("Búsqueda desactivada", canales["reddit"]["desactivado"])
         self.assertEqual((canales["papers"]["segundos"], canales["youtube"]["segundos"]), (10, 3 * 5 + 75 * 7))
         self.assertEqual(e["segundos"], 10 + 540)
         self.assertEqual(e["videos"], {"cuantos": 0, "automatico": False, "segundos": 0})
@@ -50,9 +50,9 @@ class Estimar(ConEstimacion):
     def test_x_cuenta_como_mucho_las_busquedas_que_hace(self):
         por_canal = [{"canal": "x", "busquedas": [f"b{n}" for n in range(12)], "fuentes": 10}]
         [c] = self.estimar(por_canal=por_canal, cuentas=[{"canal": "x", "cuenta": "ana"}])["canales"]
-        self.assertEqual((c["desactivado"], c["segundos"]), ("", 10 * 11 + 45))
+        self.assertEqual((c["desactivado"], c["segundos"]), ("", 5 * 11 + 45))
         pagina = self.panel(por_canal=por_canal)
-        self.assertIn("DuckDuckGo", pagina)
+        self.assertIn("You.com", pagina)
         self.assertIn("puede dejar de funcionar", pagina)
 
     def test_avisa_de_lo_que_no_va_a_llegar(self):
@@ -62,8 +62,8 @@ class Estimar(ConEstimacion):
             ({"canales": ["instagram"], "max_fuentes": 60}, "unas 48 publicaciones"),
             ({"canales": ["tiktok"], "max_fuentes": 60}, "unas 10 publicaciones"),
             ({"canales": ["reddit"]}, "terminará sin fuentes"),
-            ({"canales": ["x"], "max_fuentes": 60}, "unas 2 publicaciones"),
-            ({"por_canal": [{"canal": "x", "busquedas": [f"b{n}" for n in range(20)]}], "max_fuentes": 60}, "unas 20 publicaciones"),
+            ({"canales": ["x"], "max_fuentes": 60}, "unas 6 publicaciones"),
+            ({"por_canal": [{"canal": "x", "busquedas": [f"b{n}" for n in range(20)]}], "max_fuentes": 60}, "unas 30 publicaciones"),
             ({"canales": ["instagram"], "idioma_fuentes": "es"}, "Instagram no lo dice"),
         ]:
             with self.subTest(aviso=aviso):

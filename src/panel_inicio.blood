@@ -42,7 +42,7 @@ priv fn panel_empezar() -> html.Html {
         <p id="que-pasa" class="estado">No se inicia nada todavía: antes eliges canales y fuentes, y ves cuánto tardará.</p>
         </form>
         <div class="otras">
-        ${panel_estudio_campo("")}
+        ${panel_estudio_campo(Pegada { url: "", texto: "" })}
         <form class="estudiar" action="/buscar" role="search">
         <label for="q">Buscar en lo guardado</label>
         <input id="q" type="search" name="q" required maxlength="500" aria-describedby="donde-busca">

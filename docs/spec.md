@@ -22,7 +22,7 @@ La base iguala las funciones que describe el artículo de Eciton. Los addons, co
 8. Como usuario, quiero añadir vídeos concretos, para incluir los que ya conozco.
 9. Como usuario, quiero fuentes de YouTube con transcripción, para que el informe use lo que se dice.
 10. Como usuario, quiero papers de OpenAlex y arXiv, para contrastar opiniones con estudios.
-11. Como usuario, quiero publicaciones de X y Reddit, para conocer lo que discuten los profesionales.
+11. Como usuario, quiero publicaciones de X y los hilos de Reddit que yo pegue, para conocer lo que discuten los profesionales. Reddit no deja leer sin cuenta: ver [redes](redes.md#reddit).
 12. Como usuario, quiero publicaciones de TikTok e Instagram, para ver qué formatos funcionan ahora.
 13. Como usuario, quiero que un canal que exige iniciar sesión quede desactivado y avisado, para no arriesgar una cuenta sin decidirlo.
 14. Como usuario, quiero que un canal que falla no detenga los demás, para obtener igualmente un informe.

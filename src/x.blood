@@ -1,19 +1,15 @@
 /// X sin cuenta: temas, cuentas y enlaces, con dos servicios de terceros.
 ///
-/// X no deja buscar ni leer sin cuenta. Las publicaciones se buscan en DuckDuckGo, que da solo unas
-/// pocas por búsqueda, y cada una se lee en FxTwitter. DuckDuckGo enseña a menudo un reto: se
-/// busca despacio y poco, y ante un reto no se busca más. Como la lectura va por otro
-/// sitio, lo ya encontrado se lee igual. Lo que se probó está en `docs/redes.md`.
+/// X no deja buscar ni leer sin cuenta. Las publicaciones se encuentran con You.com, del que solo se
+/// toma su dirección (`you.blood`), y cada una se lee en FxTwitter. Se busca despacio y poco, y si
+/// You.com limita no se insiste. Como la lectura va por otro sitio, lo ya encontrado se lee
+/// igual. Lo que se probó está en `docs/redes.md`.
 namespace teselarify
 
 /// Las búsquedas que se hacen como mucho en una investigación, contando las cuentas.
-const X_BUSQUEDAS: i64 = 10
+const X_BUSQUEDAS: i64 = 5
 /// Las publicaciones que se leen como mucho en una investigación.
 const X_PUBLICACIONES: i64 = 30
-/// Las pausas que se esperan antes de cada búsqueda.
-const X_PAUSAS: i64 = 5
-
-const X_RETO: str = "DuckDuckGo muestra un reto o limita las búsquedas, y eso no se elude."
 
 @derive(std.Json)
 priv struct XRespuesta {
@@ -80,7 +76,7 @@ priv struct XEntidadDatos { url: Option<str> = .None }
 // --- Buscar ---
 
 /// Primero los enlaces, luego las cuentas y después el tema.
-pub fn x_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+pub fn x_buscar(e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let elegidas = elegidas_enlaces(e.peticion, "x")
     let cuentas = elegidas_cuentas(e.peticion, "x")
     let hechas: i64 = 0
@@ -89,7 +85,8 @@ pub fn x_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas, std.tasks.Tasks
     for cuenta in cuentas {
         if hechas >= X_BUSQUEDAS || !parado.is_empty() { break }
         hechas += 1
-        match try x_buscar_en("site:x.com/$cuenta", cuenta, e) {
+        // Con solo «site:», You.com dice que la búsqueda está vacía.
+        match try x_buscar_en("site:x.com/$cuenta $cuenta", cuenta, e) {
             .Ok(suyas) => listas.push(suyas.clone()),
             .Err(.Fallo { motivo }) => listas.push([elegidas_aviso("@$cuenta", "La cuenta @$cuenta", "https://x.com/$cuenta", motivo)]),
             .Err(.Parar { motivo }) => parado = motivo.clone(),
@@ -101,9 +98,8 @@ pub fn x_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas, std.tasks.Tasks
     for busqueda in e.busquedas {
         if hechas >= X_BUSQUEDAS || !parado.is_empty() { break }
         hechas += 1
-        let consulta = "site:x.com $busqueda"
-        let t = TemaBuscado { busqueda: busqueda.clone(), enlace: x_direccion(consulta) }
-        match try x_buscar_en(consulta, "", e) {
+        let t = TemaBuscado { busqueda: busqueda.clone(), enlace: x_direccion(busqueda) }
+        match try x_buscar_en("site:x.com $busqueda", "", e) {
             .Ok(suyas) => t.candidatas = suyas.clone(),
             .Err(.Fallo { motivo }) => t.motivo = motivo.clone(),
             .Err(.Parar { motivo }) => { parado = motivo.clone(); break }
@@ -140,50 +136,30 @@ priv fn x_recortar(lista: Vec<Candidata>) -> Vec<Candidata> {
     quedan
 }
 
-priv fn x_direccion(consulta: str) -> str {
-    let direccion = "https://html.duckduckgo.com/html/?q="
-    std.enc.push_percent(mut direccion, consulta, .Component)
+/// La búsqueda en la web de X, para que la repita el usuario si falla. Teselarify no la abre.
+priv fn x_direccion(busqueda: str) -> str {
+    let direccion = "https://x.com/search?q="
+    std.enc.push_percent(mut direccion, busqueda, .Component)
     direccion
 }
 
 /// Las publicaciones de X que da una búsqueda, dentro de la antigüedad pedida. Con `cuenta`, solo las suyas.
-priv fn x_buscar_en(consulta: str, cuenta: str, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
-    // La que falta la espera `descargar`.
-    for _ in 1..X_PAUSAS { descarga_pausa(e)? }
-    let d = descargar(x_direccion(consulta), e)?
-    // El reto llega con un 202.
-    if d.estado == 202 { fail .Parar { motivo: X_RETO.clone() } }
-    let pagina = std.text.from_utf8_lossy(d.pagina("DuckDuckGo")?.view_of())
-    for senal in ["anomaly-modal", "challenge-form"] { if pagina.contains(senal) { fail .Parar { motivo: X_RETO.clone() } } }
-    if !pagina.contains("result__a") && !pagina.contains("no-results") {
-        fail .Parar { motivo: "DuckDuckGo no enseñó una página de resultados: puede ser un reto, y no se eluden." }
-    }
+priv fn x_buscar_en(consulta: str, cuenta: str, e: PedidoDeCanal) -> Vec<Candidata> needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
     let lista: Vec<Candidata> = []
     let vistas: Vec<str> = []
     let antiguas: u64 = 0
-    let primero = true
-    for trozo in pagina.split("uddg=") {
-        if primero { primero = false; continue }
-        let codificado = ""
-        for parte in trozo.replace("\"", "&").split("&") { codificado = parte.clone(); break }
-        let .Some(c) = x_de_resultado(codificado) else { continue }
-        if plan_esta(vistas, c.clave) || (!cuenta.is_empty() && !c.enlace.starts_with("https://x.com/$cuenta/")) { continue }
-        vistas.push(c.clave.clone())
-        if e.desde is .Some(limite) { if (c.fecha ?? 0) < limite { antiguas += 1; continue } }
-        lista.push(c)
+    for direccion in you_buscar(consulta, e)? {
+        // Las demás son páginas de ayuda, perfiles o artículos (`/article/ID`), que FxTwitter no lee.
+        let .Ok((canal, pieza)) = try elegidas_leer_enlace(direccion) else { continue }
+        if canal != "x" || plan_esta(vistas, pieza.clave) || (!cuenta.is_empty() && !pieza.enlace.starts_with("https://x.com/$cuenta/")) { continue }
+        vistas.push(pieza.clave.clone())
+        let fecha = x_fecha(pieza.clave)
+        if e.desde is .Some(limite) { if (fecha ?? 0) < limite { antiguas += 1; continue } }
+        lista.push(Candidata { clave: pieza.clave.clone(), titulo: pieza.enlace.clone(), enlace: pieza.enlace.clone(), fecha })
     }
     if !lista.is_empty() { return lista }
-    if antiguas > 0 { fail .Fallo { motivo: "DuckDuckGo solo encontró publicaciones de X más antiguas de lo pedido ($antiguas)." } }
-    fail .Fallo { motivo: "DuckDuckGo no encontró ninguna publicación de X." }
-}
-
-/// La publicación a la que lleva un resultado. Nada si es otra página: casi todas son de ayuda de X.
-priv fn x_de_resultado(codificado: str) -> Option<Candidata> {
-    let direccion = ""
-    if (try std.enc.push_percent_decode(mut direccion, codificado)).is_err() { return .None }
-    let .Ok((canal, pieza)) = try elegidas_leer_enlace(direccion) else { return .None }
-    if canal != "x" { return .None }
-    .Some(Candidata { clave: pieza.clave.clone(), titulo: pieza.enlace.clone(), enlace: pieza.enlace.clone(), fecha: x_fecha(pieza.clave) })
+    if antiguas > 0 { fail .Fallo { motivo: "You.com solo encontró publicaciones de X más antiguas de lo pedido ($antiguas)." } }
+    fail .Fallo { motivo: "You.com no encontró ninguna publicación de X." }
 }
 
 /// El número de una publicación lleva en sus bits altos cuándo se creó, en milisegundos. Da esa fecha

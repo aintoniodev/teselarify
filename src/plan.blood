@@ -53,6 +53,7 @@ pub struct CambiosDePlan {
     pub interaccion_minima: Option<i64> = .None
     pub videos: Option<i64> = .None
     pub cuota_agotada: Option<str> = .None
+    pub pegadas: Option<Vec<Pegada>> = .None
 }
 
 /// Las fuentes de una profundidad, si existe.
@@ -63,7 +64,7 @@ pub fn plan_fuentes_de(profundidad: str) -> Option<i64> {
 
 /// El total que sale si no se indica un máximo: la suma de un reparto completo o la profundidad.
 pub fn plan_fuentes_automaticas(p: Peticion) -> i64 {
-    if !p.canales.is_empty() && plan_libres(p, p.canales) == 0 { return plan_fijas(p) }
+    if plan_completo(p) { return plan_fijas(p) }
     plan_fuentes_de(p.profundidad) ?? 0
 }
 
@@ -104,6 +105,12 @@ pub fn plan_aplicar(base: Peticion, c: CambiosDePlan) -> Peticion {
     if p.canales.is_empty() {
         for canal in CANALES { p.canales.push(canal.clone()) }
     }
+    if c.pegadas is .Some(v) { p.pegadas = v.clone() }
+    if !p.pegadas.is_empty() {
+        // Pegar un hilo ya es pedir su canal, y sus fuentes son los hilos pegados.
+        if !plan_esta(p.canales, "reddit") { p.canales.push("reddit") }
+        for i in 0..p.por_canal.len() { if p.por_canal[i].canal == "reddit" { p.por_canal[i].fuentes = .None } }
+    }
     // Lo que se dijo de un canal ya no vale si ahora se usa.
     let fuera: Vec<CanalSinUsar> = []
     for uno in c.sin_usar ?? p.sin_usar {
@@ -116,7 +123,7 @@ pub fn plan_aplicar(base: Peticion, c: CambiosDePlan) -> Peticion {
     }
     match c.max_fuentes {
         .Some(v) => p.max_fuentes = v,
-        .None => if c.por_canal is .Some(_) && p.por_canal.len() == p.canales.len() && plan_libres(p, p.canales) == 0 { p.max_fuentes = plan_fijas(p) },
+        .None => if c.por_canal is .Some(_) && plan_completo(p) { p.max_fuentes = plan_fijas(p) },
     }
     p
 }
@@ -172,7 +179,7 @@ pub fn plan_validar(p: Peticion) fails { PeticionNoValida } {
     }
     let fijas = plan_fijas(p)
     let libres = plan_libres(p, p.canales)
-    if fijas > p.max_fuentes || (libres == 0 && fijas != p.max_fuentes) { fail PeticionNoValida { motivo: "El reparto por canal suma $fijas fuentes y el total pedido es ${p.max_fuentes}: tienen que coincidir." } }
+    if fijas > p.max_fuentes || (plan_completo(p) && fijas != p.max_fuentes) { fail PeticionNoValida { motivo: "El reparto por canal suma $fijas fuentes y el total pedido es ${p.max_fuentes}: tienen que coincidir." } }
     if fijas > 0 && libres > p.max_fuentes - fijas { fail PeticionNoValida { motivo: "El reparto por canal no deja fuentes para todos los canales que no tienen un número." } }
     for (canal, fuentes) in plan_partes(p) {
         let enlaces = elegidas_enlaces(p, canal).len().to_i64()
@@ -189,8 +196,18 @@ priv fn plan_de(p: Peticion, canal: str) -> PlanDeCanal {
     PlanDeCanal { canal: canal.clone() }
 }
 
+/// Las fuentes que da Reddit: un hilo pegado es una fuente.
+priv fn plan_pegadas(p: Peticion) -> i64 { p.pegadas.len().to_i64() }
+
+/// Si cada canal tiene ya su número. Con solo hilos pegados no hay nada que repartir.
+priv fn plan_completo(p: Peticion) -> bool {
+    let repartido = p.pegadas.is_empty()
+    for suyo in p.por_canal { repartido = repartido || suyo.fuentes.is_some() }
+    repartido && !p.canales.is_empty() && plan_libres(p, p.canales) == 0
+}
+
 priv fn plan_fijas(p: Peticion) -> i64 {
-    let suma: i64 = 0
+    let suma = plan_pegadas(p)
     for suyo in p.por_canal { suma += suyo.fuentes ?? 0 }
     suma
 }
@@ -199,13 +216,14 @@ priv fn plan_fijas(p: Peticion) -> i64 {
 priv fn plan_libres(p: Peticion, canales: Vec<str>) -> i64 {
     let libres: i64 = 0
     for canal in canales {
-        if plan_de(p, canal).fuentes is .None { libres += 1 }
+        if plan_de(p, canal).fuentes is .None && !(canal == "reddit" && plan_pegadas(p) > 0) { libres += 1 }
     }
     libres
 }
 
-/// Lo que hay que buscar en un canal.
+/// Lo que hay que buscar en un canal. En Reddit no se busca nada.
 pub fn plan_busquedas(p: Peticion, canal: str, tema: str) -> Vec<str> {
+    if canal == "reddit" { return [] }
     let suyas = plan_de(p, canal).busquedas
     if suyas.is_empty() { [tema.clone()] } else { suyas.clone() }
 }
@@ -214,6 +232,14 @@ pub fn plan_busquedas(p: Peticion, canal: str, tema: str) -> Vec<str> {
 /// detrás: así, lo que no da uno se reparte entre los que quedan, en proporción a lo planeado.
 pub fn plan_parte(p: Peticion, canales: Vec<str>, faltan: i64) -> i64 {
     if canales.is_empty() || faltan <= 0 { return 0 }
+    // Los hilos pegados entran todos, y lo demás se reparte entre los otros.
+    if plan_pegadas(p) > 0 && plan_esta(canales, "reddit") {
+        let suyas = std.num.min(plan_pegadas(p), faltan)
+        if canales[0] == "reddit" { return suyas }
+        let otros: Vec<str> = []
+        for canal in canales { if canal != "reddit" { otros.push(canal.clone()) } }
+        return plan_parte(p, otros, faltan - suyas)
+    }
     let libres = plan_libres(p, canales)
     let sin_dueno = p.max_fuentes - plan_fijas(p)
     let suma: i64 = 0
@@ -233,7 +259,7 @@ pub fn plan_parte(p: Peticion, canales: Vec<str>, faltan: i64) -> i64 {
 /// Cuántas fuentes le tocan a cada canal si todos dan su parte. Ninguna a los que no se pueden usar.
 pub fn plan_partes(p: Peticion) -> Vec<(str, i64)> {
     let quedan: Vec<str> = []
-    for canal in p.canales { if canal_desactivado(canal) is .None { quedan.push(canal.clone()) } }
+    for canal in p.canales { if canal_cerrado(p, canal) is .None { quedan.push(canal.clone()) } }
     let faltan = p.max_fuentes
     let partes: Vec<(str, i64)> = []
     for canal in p.canales {
@@ -301,7 +327,7 @@ pub fn plan_completar(id: i64, c: CambiosDePlan) needs { Almacen } fails { Petic
     for canal in marcados {
         let explicado = plan_esta(usados, canal)
         for uno in fuera { explicado = explicado || uno.canal == canal }
-        if explicado { continue }
+        if explicado || (canal == "reddit" && !g.peticion.pegadas.is_empty()) { continue }
         let motivo = canal_desactivado(canal) ?? ""
         if motivo.is_empty() { fail PeticionNoValida { motivo: "El usuario ha marcado ${canal_titulo(canal)}. Ponlo en «por_canal» o, si no da nada en este tema, en «sin_usar» con el motivo." } }
         fuera.push(CanalSinUsar { canal: canal.clone(), motivo, marcado: true })
@@ -348,10 +374,10 @@ pub fn plan_poner(id: Option<i64>, tema: str, p: Peticion) -> i64 needs { Almace
     fail plan_ya_iniciado(numero)?
 }
 
-/// La investigación reciente del mismo tema, si la hay. Quien pide cuentas o publicaciones concretas
-/// quiere esas, no una hecha sin ellas.
+/// La investigación reciente del mismo tema, si la hay. Quien pide cuentas o publicaciones concretas,
+/// o pega un hilo, quiere esas, no una hecha sin ellas.
 pub fn plan_ya_investigado(tema: str, p: Peticion, dias: i64) -> Option<InvestigacionExistente> needs { Almacen } fails { FalloAlmacen } {
-    if !p.cuentas.is_empty() || !p.enlaces.is_empty() { return .None }
+    if !p.cuentas.is_empty() || !p.enlaces.is_empty() || !p.pegadas.is_empty() { return .None }
     parecida_reciente(tema, dias)?
 }
 

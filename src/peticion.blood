@@ -36,6 +36,8 @@ pub struct Peticion {
     pub cuota_agotada: str = "terminar"
     /// La dirección que se estudia, ya normalizada. Vacía en una investigación. Ver `estudio.blood`.
     pub estudio: str = ""
+    /// Hilos de Reddit copiados a mano, con su texto. Ver `pegadas.blood`.
+    pub pegadas: Vec<Pegada> = []
 }
 
 pub struct PeticionNoValida {
@@ -70,6 +72,7 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
         }
     }
     elegidas_validar(p)?
+    pegadas_validar(p)?
     plan_validar(p)?
     if p.max_fuentes < FUENTES_MINIMAS || p.max_fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "max_fuentes tiene que estar entre $FUENTES_MINIMAS y $FUENTES_MAXIMAS." } }
     limpio

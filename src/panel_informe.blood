@@ -138,17 +138,19 @@ priv fn panel_citas_en(id: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>, abiertas
     for c in citas {
         let titulo = ""
         let idioma = ""
+        let marca = ""
         if !numeros.contains(c.fuente) { numeros.push(c.fuente) }
         if c.fuente >= 1 && c.fuente <= fuentes.len().to_i64() {
             let f = fuentes[(c.fuente - 1).to_u64()]
             if f.numero == c.fuente {
                 titulo = f.titulo.clone()
                 idioma = f.idioma_texto.clone()
+                marca = pegada_marca(f)
             }
         }
         let minuto = panel_minuto(c.inicio_ms)
         filas.push(html"""
-        <li id="cita-${c.numero}"><q dir="auto" lang="$idioma">${c.texto}</q> <a href="/investigaciones/$id/fuentes/${c.fuente}?cita=${c.numero}#cita">Fuente ${c.fuente}: $titulo $minuto</a></li>
+        <li id="cita-${c.numero}"><q dir="auto" lang="$idioma">${c.texto}</q> <a href="/investigaciones/$id/fuentes/${c.fuente}?cita=${c.numero}#cita">Fuente ${c.fuente}: $titulo $minuto</a><span class="estado">$marca</span></li>
         """)
     }
     let cuantas = if citas.len() == 1 { "1 cita" } else { "${citas.len()} citas" }

@@ -2,7 +2,7 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, unas pocas publicaciones de X, y papers de OpenAlex y arXiv con su resumen. Reddit está [desactivado](docs/redes.md) porque pide cuenta. También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. También puede [estudiar una sola dirección](#estudiar-una-sola-dirección), sin investigar un tema. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, unas pocas publicaciones de X, y papers de OpenAlex y arXiv con su resumen. En Reddit no se puede [buscar](docs/redes.md) sin cuenta, pero puedes [pegar el texto de un hilo](#pegar-un-hilo-de-reddit). También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. También puede [estudiar una sola dirección](#estudiar-una-sola-dirección), sin investigar un tema. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
 Es una herramienta local para una sola persona. Para TikTok, Instagram y X usa vías no oficiales, que incumplen las condiciones de esas redes y pueden dejar de funcionar. [Qué se puede leer de cada una](docs/redes.md).
 
@@ -106,7 +106,7 @@ mkdir -p ~/.claude/skills && ln -s "$PWD/skills/investigar" ~/.claude/skills/inv
 | `planificar_investigacion` | Guarda un [plan](#planificar) sin iniciarlo y da su estimación. Con `id`, corrige uno guardado |
 | `estimar_investigacion` | Vuelve a estimar un plan guardado |
 | `iniciar_investigacion` | Inicia un plan guardado, con `id`, o empieza directamente con un `tema`. Admite los mismos campos que el plan. Si ya hay [otra reciente o en marcha del mismo tema](#repetir-un-tema), la devuelve en vez de empezar |
-| `consultar_cuota` | Cuota gratuita que queda hoy de Gemini y OpenAlex, si se conoce |
+| `consultar_cuota` | Cuota gratuita que queda hoy de Gemini, OpenAlex y You.com, si se conoce |
 | `consultar_investigacion` | Estado, avance de cada canal, qué vídeos se ven y por qué, y qué no se pudo recoger |
 | `cancelar_investigacion` | La detiene y conserva lo recogido |
 | `volver_a_ver_videos` | Pide otra vez a Gemini los [vídeos que faltaron](#ver-los-vídeos), sin recoger nada |
@@ -152,6 +152,7 @@ Un plan dice qué canales usar y por qué, cuántas fuentes sacar de cada uno y 
 | `orden` | Qué se lee antes: `relevancia`, `interaccion` o `recientes` | `relevancia` |
 | `idioma_fuentes` | Solo fuentes en ese idioma | Cualquiera |
 | `cuentas`, `enlaces` | [Cuentas y publicaciones concretas](#cuentas-y-enlaces) | Ninguna |
+| `pegadas` | [Hilos de Reddit](#pegar-un-hilo-de-reddit) copiados a mano, con su dirección | Ninguno |
 | `excluidos` | Palabras o frases que descartan una fuente si salen enteras en su título, autor, descripción o resumen | Ninguna |
 | `interaccion_minima` | «Me gusta» más comentarios | 0 |
 | `videos`, `cuota_agotada` | [Vídeos que ve Gemini](#ver-los-vídeos) | Automático y `terminar` |
@@ -191,6 +192,7 @@ Los reels de un tema de Instagram llegan enteros en la lista. Las publicaciones 
 
 Un minuto por vídeo que ve Gemini es una suposición sin medir.
 
+- **You.com** solo se usa en X. El tope de 20 búsquedas en 24 horas lo pone Teselarify.
 - **OpenAlex** dice su cuota en cada respuesta. Hasta que se le pregunta algo ese día, no se conoce.
 - **Gemini** no la dice. Se restan de las 8 horas gratuitas las que ha visto Teselarify: es lo máximo que puede quedar, no lo que queda seguro.
 
@@ -208,6 +210,23 @@ Se admiten cuentas (hasta 50) y publicaciones concretas (hasta 200, y 30 de X) d
 
 Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlaces de un canal que fuentes le tocan: el plan se rechaza y dice cuántas hacen falta. De cada cuenta entran sus publicaciones recientes, dentro de la antigüedad pedida. Los enlaces cortos, como los de `vm.tiktok.com`, no valen: usa el completo.
 
+### Pegar un hilo de Reddit
+
+Reddit no deja leer sin cuenta, así que el hilo lo copias tú: ábrelo en tu navegador, selecciona y copia su texto, y pégalo junto con su dirección.
+
+- **Desde el panel**: en el plan, dentro de Reddit, hay huecos para varios hilos. Para uno solo, usa «Es un hilo de Reddit» al estudiar una fuente.
+- **Al agente**: dale la dirección y el texto. Los pone en `pegadas` o, para estudiar uno solo, en `texto` de `estudiar_url`.
+
+```json
+{ "pegadas": [{ "url": "https://www.reddit.com/r/baterias/comments/1abcde/", "texto": "…", "titulo": "…", "autor": "…", "fecha": "2026-03-01" }] }
+```
+
+Solo hacen falta la dirección y el texto. Sin título, sale de la dirección o de la primera línea. Lo demás, si no lo pones, queda como desconocido, igual que los votos.
+
+- Teselarify no abre la dirección. Por eso la fuente, cada cita y las descargas dicen «texto pegado por el usuario, sin comprobar».
+- Cada hilo es una fuente del total. Entra siempre, sin pasar por los filtros.
+- Caben 10 hilos por investigación, de 200 KB cada uno y 600 KB en total. Lo que no cabe se rechaza con un aviso: nunca se corta.
+
 ## Cómo recoge
 
 - Las investigaciones se recogen de una en una; las demás esperan «en cola». Con YouTube, cada vídeo tarda unos 7 segundos.
@@ -217,7 +236,7 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - Al terminar queda en «redactando», a la espera del informe, y con él pasa a «completa». Sin ninguna fuente, termina fallida y dice por qué.
 - Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo. Los que no se usaron también salen, en la página, el resumen y las descargas, con su motivo: desactivado o no elegido.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, sin contar los enlaces que pediste, o si YouTube limita las peticiones, deja de insistir en ese canal.
-- Reddit está desactivado: no se le hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida Reddit termina fallida y dice por qué. [Qué se probó](docs/redes.md).
+- En Reddit no se busca ni se lee nada: solo entran los [hilos que pegues](#pegar-un-hilo-de-reddit). Sin ninguno, su parte de fuentes pasa a los demás canales, y una investigación que solo pida Reddit termina fallida y dice por qué. [Qué se probó](docs/redes.md).
 - Si un canal da menos de su parte, la cubren los demás, vayan antes o después, en la proporción del plan. Si a YouTube se le acaban los vídeos, antes se busca más a fondo, hasta dos veces, con las mismas búsquedas. En papers no se hace: gastaría cuota de OpenAlex y traería cada vez menos relacionados.
 - De los papers guarda el resumen, y la fuente lo dice: «resumen». No descarga el texto completo.
 - Un paper que está en OpenAlex y en arXiv aparece una vez, con el texto y el enlace de arXiv y el número de citas de OpenAlex.
@@ -230,9 +249,10 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - En Instagram busca el tema en su página pública, sin Chromium: hasta 48 reels de cualquier fecha por búsqueda. Hay temas que no dan ninguno. Los reels entran con su descripción y sus vistas, sin «me gusta», comentarios, duración ni transcripción. Las publicaciones de cuentas y enlaces sí traen las demás cifras.
 - Si Instagram cambia esa búsqueda, se usa Chromium de reserva, que enseña unos 12 reels, y el motivo del canal lo dice.
 - Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste ni prueba otra vía. Si pasa al buscar un tema, no busca más, pero sigue con las cuentas y los enlaces que pediste, y el motivo del canal lo dice. Si también se bloquea al leerlos, para.
-- X no deja buscar ni leer sin cuenta, así que se usan dos servicios de terceros: [DuckDuckGo](https://duckduckgo.com) para buscar y [FxTwitter](https://docs.fxembed.com/api/introduction/) para leer. **DuckDuckGo recibe lo que buscas y FxTwitter, qué publicaciones lees.** No es una vía oficial y puede dejar de funcionar.
-- De X salen pocas publicaciones, unas 2 por búsqueda. Hace 10 búsquedas como mucho en cada investigación, contando las cuentas, y lee 30 publicaciones como mucho. Lo que falte lo cubren los demás canales.
-- DuckDuckGo puede mostrar un reto, a veces ya en la primera búsqueda. Entonces no se busca más y se leen las publicaciones que ya se habían encontrado y las que pusiste con su enlace.
+- X no deja buscar ni leer sin cuenta, así que se usan dos servicios de terceros: [You.com](https://you.com/docs/build-with-agents/mcp-server.md) para buscar y [FxTwitter](https://docs.fxembed.com/api/introduction/) para leer. **You.com recibe lo que buscas y FxTwitter, qué publicaciones lees.** No es una vía oficial y puede dejar de funcionar.
+- De X salen pocas publicaciones, unas 6 por búsqueda. Hace 5 búsquedas como mucho en cada investigación, contando las cuentas, y lee 30 publicaciones como mucho. Entre todas las investigaciones son 20 búsquedas en 24 horas, muy por debajo de las 100 gratuitas de You.com. Lo que falte lo cubren los demás canales.
+- De You.com solo se guarda la dirección de cada publicación, nunca sus títulos ni sus textos. Sus condiciones [dejan dudas](docs/redes.md#x) sobre este uso.
+- You.com puede limitar las búsquedas. Entonces se espera un poco y se repite una sola vez; si sigue, no se busca más y se leen las publicaciones que ya se habían encontrado y las que pusiste con su enlace.
 - De una publicación de X se guardan el texto, la fecha, las vistas, los «me gusta» y las respuestas. De un artículo largo, su texto entero si viene. Los vídeos no se transcriben, y el texto de una publicación citada no se guarda.
 
 ## Ver los vídeos
@@ -356,8 +376,9 @@ Para aprender de un vídeo, un paper o una publicación sin investigar un tema:
 | Vídeos de TikTok | Descripción y transcripción, si TikTok la da |
 | Publicaciones y reels de Instagram | Solo la descripción |
 | Publicaciones de X | Su texto o, si es un artículo largo, el artículo |
+| Hilos de Reddit, si [pegas su texto](#pegar-un-hilo-de-reddit) | Lo que pegues, sin comprobar. Con otro texto se crea otro estudio |
 
-- Reddit, los enlaces cortos y cualquier otra web se rechazan con el motivo, sin hacer ninguna petición. Teselarify saca de la dirección el identificador de la publicación y construye otra: nunca descarga la que recibe.
+- Los enlaces cortos y cualquier otra web se rechazan con el motivo, sin hacer ninguna petición. Teselarify saca de la dirección el identificador de la publicación y construye otra: nunca descarga la que recibe.
 - Una dirección ya estudiada devuelve lo guardado, aunque esté escrita de otra forma. «Estudiar de nuevo», o `rehacer` en `estudiar_url`, la lee otra vez en un estudio nuevo y conserva el anterior.
 - Da igual cuándo se publicó. Gemini ve el vídeo si dura hasta 3 horas; con `ver_video: false` no se le envía nada.
 - Si falta la transcripción, el estudio dice qué hay y qué puede contar la guía con eso. Sin ningún texto no hay guía, aunque haya notas: la guía solo cita el texto.
@@ -395,7 +416,7 @@ Si se pide un tema que ya se está investigando, o que tiene un informe de los �
 
 Dos temas son el mismo si tienen las mismas palabras en el mismo orden. Solo se perdonan mayúsculas, tildes, artículos, la «s» final y los signos de los extremos. «Las baterías de sodio» y «batería de sodio» son el mismo; «Migrar de Python a Rust» y «Migrar de Rust a Python», no. Es estricto a propósito: repetir cuesta menos que dar por bueno el informe de otro tema.
 
-Solo se mira el tema. Si cambian el objetivo, los canales, el idioma o la antigüedad, también se ofrece el que hay. Con `cuentas` o `enlaces` siempre se investiga.
+Solo se mira el tema. Si cambian el objetivo, los canales, el idioma o la antigüedad, también se ofrece el que hay. Con `cuentas`, `enlaces` o `pegadas` siempre se investiga.
 
 ## Seguridad
 
@@ -454,7 +475,8 @@ El principio de cada archivo de `src/` dice qué hace. El nombre empieza por la 
 | `peticion`, `opciones`, `plan`, `filtros`, `estimacion`, `parecidas` | Qué se pide, cómo se reparte, qué se descarta, cuánto tarda y si ya está hecho |
 | `recogida`, `estados`, `tareas` | La recogida de principio a fin, los estados de una investigación y lo común de las tareas de fondo |
 | `canales`, `elegidas`, `desactivados` | Lista de canales y en qué se diferencian, cuentas y enlaces concretos, y canales que no se usan |
-| `youtube`, `papers`, `tiktok`, `instagram`, `x`, `descarga`, `navegador` | Cada canal, y las páginas que se bajan con `curl` o se abren con Chromium |
+| `pegadas`, `panel_pegadas` | Los hilos de Reddit que pega el usuario |
+| `youtube`, `papers`, `tiktok`, `instagram`, `x`, `you`, `descarga`, `navegador` | Cada canal, y las páginas que se bajan con `curl` o se abren con Chromium |
 | `videos`, `gemini`, `clave` | Elegir y ver vídeos, y la clave de Gemini |
 | `informe*`, `guia`, `citas`, `cifras` | Cuándo se acepta un informe o una guía |
 | `origenes`, `enlaces`, `huella` | Menciones y orígenes independientes |

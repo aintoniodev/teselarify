@@ -317,7 +317,7 @@ priv fn exportar_pedido(i: DetalleInvestigacion, g: PlanGuardado) -> Bloque {
     for c in i.canales {
         if c.estado == "desactivado" { continue }
         let partes: Vec<str> = []
-        partes.push(exportar_entre_comillas(plan_busquedas(p, c.canal, g.tema)))
+        if c.canal == "reddit" { partes.push("${p.pegadas.len()} hilos pegados por el usuario, sin comprobar") } else { partes.push(exportar_entre_comillas(plan_busquedas(p, c.canal, g.tema))) }
         let cuentas: Vec<str> = []
         for x in p.cuentas {
             if x.canal == c.canal { cuentas.push(x.cuenta.clone()) }

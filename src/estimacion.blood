@@ -80,9 +80,10 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
     let total: i64 = 0
     let de_youtube: i64 = 0
     let paginas: i64 = 0
+    let de_x: i64 = 0
     let repartidas: i64 = 0
     for (canal, fuentes) in plan_partes(p) {
-        let desactivado = canal_desactivado(canal) ?? ""
+        let desactivado = canal_cerrado(p, canal) ?? ""
         if !desactivado.is_empty() {
             canales.push(EstimacionDeCanal { canal: canal.clone(), fuentes: 0, busquedas: [], segundos: 0, fuentes_medidas: 0, desactivado })
             continue
@@ -95,6 +96,7 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
         let segundos = (miradas * buscar + fuentes * leer + 999) / 1000
         total += segundos
         if canal == "youtube" { de_youtube = fuentes }
+        if canal == "x" { de_x = miradas }
         if canal == "papers" { paginas = papers_paginas(fuentes, busquedas.len().to_i64()) }
         if estimacion_alcance(p, canal, fuentes, busquedas.len().to_i64()) is .Some(aviso) { avisos.push(aviso) }
         for aviso in filtros_avisos(p, canal) { avisos.push("${canal_titulo(canal)}: $aviso") }
@@ -110,7 +112,7 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
     let minutos = (duracion + 59) / 60
     let cuotas: Vec<CuotaPrevista> = []
     for cuota in estimacion_cuotas()? {
-        let necesita = if cuota.servicio == "Gemini" { minutos } else { paginas }
+        let necesita = match cuota.servicio { "Gemini" => minutos, "You.com" => de_x, _ => paginas }
         let cabe = estimacion_cabe(cuota, necesita)
         if cabe is .Some(false) {
             let tope = match cuota.restante { .Some(n) => "hoy quedan $n", .None => "al día se dan ${cuota.limite}" }
@@ -176,6 +178,17 @@ pub fn estimacion_cuotas() -> Vec<Cuota> needs { Almacen } fails { FalloAlmacen 
         openalex.limite = vista.limite
         openalex.detalle = "Lo dijo OpenAlex el ${estimacion_fecha(vista.vista_en)}. La comparte toda tu red y se renueva el ${estimacion_fecha(vista.hasta)}."
     }
+    let you = Cuota {
+        servicio: "You.com",
+        unidad: "búsquedas",
+        restante: .Some(YOU_AL_DIA),
+        limite: YOU_AL_DIA,
+        detalle: "Solo se usa para encontrar publicaciones de X. Es el tope que se pone Teselarify, muy por debajo de las 100 gratuitas de You.com.",
+    }
+    if Almacen.cuota("you")? is .Some(vista) {
+        you.restante = .Some(vista.restante)
+        you.detalle = "${you.detalle} Se renueva el ${estimacion_fecha(vista.hasta)}."
+    }
     let quedan = Almacen.gemini_restante_s()?
     [
         Cuota {
@@ -186,6 +199,7 @@ pub fn estimacion_cuotas() -> Vec<Cuota> needs { Almacen } fails { FalloAlmacen 
             detalle: "${if quedan == 0 { "Hoy ya se ha agotado." } else { "Como mucho: son las 8 horas gratuitas al día menos lo que ha visto Teselarify." }} Google no dice cuántas peticiones más admite, así que puede acabarse antes. Sin clave de Gemini no se ve ningún vídeo.",
         },
         openalex,
+        you,
     ]
 }
 

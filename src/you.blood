@@ -1,0 +1,117 @@
+/// Encuentra publicaciones con el buscador gratuito y sin cuenta de You.com.
+///
+/// De lo que contesta solo se usan las direcciones: You.com prohíbe guardar partes significativas de su
+/// contenido, así que ni sus títulos ni sus fragmentos salen de aquí, ni siquiera en un aviso de fallo.
+/// Da 100 consultas al día y pide no abusar: se gastan muchas menos y se lleva la cuenta en el
+/// almacén. Lo que se probó y las dudas sobre sus condiciones están en `docs/redes.md`.
+namespace teselarify
+
+const YOU_DIRECCION: str = "https://api.you.com/mcp/free"
+/// Las que Teselarify se permite en 24 horas, contando los reintentos.
+const YOU_AL_DIA: i64 = 20
+const YOU_POR_CONSULTA: i64 = 20
+/// Las pausas que se esperan antes de cada consulta, y antes de repetir una que se limitó.
+const YOU_PAUSAS: i64 = 5
+const YOU_PAUSAS_TRAS_LIMITE: i64 = 10
+const YOU_DIA_S: i64 = 86_400
+
+@derive(std.Json)
+priv struct YouPeticion { jsonrpc: str = "2.0", id: i64 = 1, method: str = "tools/call", params: YouLlamada }
+
+@derive(std.Json)
+priv struct YouLlamada { name: str = "you-search", arguments: YouArgumentos }
+
+@derive(std.Json)
+priv struct YouArgumentos { query: str, count: i64 = YOU_POR_CONSULTA, freshness: str }
+
+@derive(std.Json)
+priv struct YouRespuesta { result: Option<YouResultado> = .None, error: Option<std.json.Value> = .None }
+
+@derive(std.Json)
+priv struct YouResultado { isError: Option<bool> = .None, content: Option<Vec<YouContenido>> = .None }
+
+@derive(std.Json)
+priv struct YouContenido { text: Option<str> = .None }
+
+@derive(std.Json)
+priv struct YouEncontrado { results: Option<YouListas> = .None }
+
+@derive(std.Json)
+priv struct YouListas { web: Option<Vec<YouPagina>> = .None }
+
+/// Lo demás que trae cada página no se lee.
+@derive(std.Json)
+priv struct YouPagina { url: Option<str> = .None }
+
+/// Las direcciones que da una consulta. Si You.com limita, se espera un poco y se repite una sola vez.
+pub fn you_buscar(consulta: str, e: PedidoDeCanal) -> Vec<str> needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    if you_pedir(consulta, YOU_PAUSAS, e)? is .Some(lista) { return lista.clone() }
+    if you_pedir(consulta, YOU_PAUSAS_TRAS_LIMITE, e)? is .Some(lista) { return lista.clone() }
+    fail .Parar { motivo: "You.com está limitando las búsquedas, y eso no se elude. Prueba más tarde." }
+}
+
+/// Nada si You.com limita las peticiones.
+priv fn you_pedir(consulta: str, pausas: i64, e: PedidoDeCanal) -> Option<Vec<str>> needs { Almacen, Programas, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    // La que falta la espera `descargar_con`.
+    for _ in 1..pausas { descarga_pausa(e)? }
+    you_gastar()?
+    // Sin fechas, el campo no puede ir: vacío no vale.
+    let cuerpo = YouPeticion { params: YouLlamada { arguments: YouArgumentos { query: consulta.clone(), freshness: you_fechas(e.desde) } } }
+    let d = descargar_con(YOU_DIRECCION, DescargaExtra { json: std.json.encode(cuerpo).replace(",\"freshness\":\"\"", "") }, e)?
+    if d.estado == 429 { return .None }
+    let pagina = std.text.from_utf8_lossy(d.pagina("You.com")?.view_of())
+    for linea in pagina.lines() {
+        // Contesta con eventos («data: {…}») o con el JSON directamente.
+        let suya = (linea.strip_prefix("data:") ?? linea).trim().clone()
+        if !suya.starts_with("{") { continue }
+        let .Ok(r) = try std.json.decode<YouRespuesta>(suya) else { continue }
+        if r.error.is_some() { fail .Fallo { motivo: "You.com contestó con un error." } }
+        let .Some(resultado) = r.result else { continue }
+        return you_direcciones(resultado)?
+    }
+    fail .Fallo { motivo: "You.com contestó con un formato que no se entiende." }
+}
+
+/// Un límite llega como texto dentro de una respuesta que parece buena.
+priv fn you_direcciones(r: YouResultado) -> Option<Vec<str>> fails { FalloCanal } {
+    let lista: Vec<str> = []
+    let entendido = false
+    for c in r.content ?? [] {
+        let texto = (c.text ?? "").clone()
+        if (r.isError ?? false) || !texto.trim().starts_with("{") {
+            if std.text.ascii_lower_str(texto).contains("rate limit") { return .None }
+            continue
+        }
+        let .Ok(hallado) = try std.json.decode<YouEncontrado>(texto) else { continue }
+        entendido = true
+        let listas = (hallado.results ?? YouListas {}).clone()
+        for p in listas.web ?? [] { if p.url is .Some(url) { lista.push(url.clone()) } }
+    }
+    if !entendido { fail .Fallo { motivo: "You.com rechazó la búsqueda o contestó con un formato que no se entiende." } }
+    .Some(lista)
+}
+
+/// Desde el día más antiguo que interesa hasta hoy. Vacío, cualquier fecha.
+priv fn you_fechas(desde: Option<i64>) -> str needs { std.sys.Clock } {
+    let .Some(inicio) = desde else { return "" }
+    "${you_dia(inicio)}to${you_dia(you_ahora())}"
+}
+
+priv fn you_dia(segundos: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: segundos * 1_000_000_000 })[0..10].clone() }
+
+priv fn you_ahora() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Apunta una consulta antes de hacerla. Si no quedan, o no se puede apuntar, no se hace.
+priv fn you_gastar() needs { Almacen, std.sys.Clock } fails { FalloCanal } {
+    let ahora = you_ahora()
+    let vista = CuotaVista { restante: YOU_AL_DIA, limite: YOU_AL_DIA, vista_en: ahora, hasta: ahora + YOU_DIA_S }
+    match try Almacen.cuota("you") {
+        .Ok(.Some(guardada)) => vista = guardada.clone(),
+        .Ok(.None) => (),
+        .Err(fallo) => fail .Fallo { motivo: "No se pudo mirar cuántas búsquedas quedan: ${fallo.motivo}" },
+    }
+    if vista.restante <= 0 { fail .Parar { motivo: "Ya se han hecho las $YOU_AL_DIA búsquedas en You.com que Teselarify se permite en 24 horas. Habrá más el ${estimacion_fecha(vista.hasta)}." } }
+    vista.restante -= 1
+    vista.vista_en = ahora
+    if (try Almacen.anotar_cuota("you", vista)).is_err() { fail .Fallo { motivo: "No se pudo apuntar la búsqueda, así que no se hizo." } }
+}

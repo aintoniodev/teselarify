@@ -152,8 +152,8 @@ class PorMcp(ConYoutube):
         casos = {
             "https://x.com/alguien": "no es el enlace completo",
             "https://t.co/abc": "enlace corto de X",
-            "https://www.reddit.com/r/baterias/comments/abc/titulo/": "Reddit no se puede estudiar",
-            "https://redd.it/abc": "Reddit no se puede estudiar",
+            "https://www.reddit.com/r/baterias/comments/abc/titulo/": "copia el texto del hilo",
+            "https://redd.it/abc": "enlace corto de Reddit",
             "https://vm.tiktok.com/ZMabc/": "enlace corto de TikTok",
             "https://www.tiktok.com/t/ZMabc/": "enlace corto de TikTok",
             "https://www.tiktok.com/@sodio.lab": "no es el enlace completo",

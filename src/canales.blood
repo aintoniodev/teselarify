@@ -108,20 +108,21 @@ pub fn canal_rasgos(canal: str) -> Rasgos {
         },
         "x" => Rasgos {
             titulo: "X",
-            nota: "Da pocas publicaciones: unas 2 por búsqueda, con $X_BUSQUEDAS búsquedas y $X_PUBLICACIONES publicaciones como mucho, y a veces ninguna, porque el buscador puede pedir un reto. Se buscan en DuckDuckGo y se leen en FxTwitter, dos servicios ajenos a X que reciben lo que se busca y se lee. No es una vía oficial y puede dejar de funcionar.",
+            nota: "Da unas pocas publicaciones por búsqueda, con $X_BUSQUEDAS búsquedas y $X_PUBLICACIONES publicaciones como mucho. Se encuentran con You.com, del que solo se guarda la dirección, y se leen en FxTwitter: dos servicios ajenos a X que reciben lo que se busca y se lee. No es una vía oficial, You.com puede limitar las búsquedas y puede dejar de funcionar.",
             cuenta_maxima: 15,
             dominios: ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"],
             // Casi todo es la espera antes de cada búsqueda.
             buscar_ms: 11_000,
             leer_ms: 4500,
-            por_busqueda: 2,
-            por_cuenta: 2,
+            por_busqueda: 6,
+            por_cuenta: 6,
             busquedas_maximas: X_BUSQUEDAS,
             publicaciones_maximas: X_PUBLICACIONES,
             idioma: .AVeces,
             aviso_orden: "no se puede ordenar por interacción, porque la búsqueda no la dice.",
             aviso_idioma: "el idioma solo se comprueba en las publicaciones que lo dicen; los artículos entran sin saberlo.",
         },
+        // Solo los hilos pegados: no se busca ni se le pide nada.
         "reddit" => Rasgos { titulo: "Reddit" },
         _ => Rasgos { titulo: canal.clone() },
     }
@@ -145,6 +146,7 @@ priv fn canal_buscar_sin_ordenar(canal: str, e: PedidoDeCanal) -> Busqueda needs
     if canal == "tiktok" { return tiktok_buscar(e)? }
     if canal == "instagram" { return instagram_buscar(e)? }
     if canal == "x" { return x_buscar(e)? }
+    if canal == "reddit" { return pegadas_buscar(e)? }
     fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." }
 }
 
@@ -155,6 +157,7 @@ pub fn canal_leer(canal: str, c: Candidata, e: PedidoDeCanal) -> Lectura needs {
         "tiktok" => tiktok_leer(c, e)?,
         "instagram" => instagram_leer(c, e)?,
         "x" => x_leer(c, e)?,
+        "reddit" => pegadas_leer(c, e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
     }
 }

@@ -516,7 +516,7 @@ class LanzarPlan(ConAgentes, Informes):
         self.assertIn("Papers", r[0]["content"][0]["text"])
         self.assertIn("Nadie lo ha estudiado", pagina)
         self.assertIn("Hay talleres que lo enseñan", pagina)
-        self.assertNotIn("El agente dice: Desactivado", pagina)
+        self.assertNotIn("El agente dice: Búsqueda desactivada", pagina)
         self.assertNotIn('name="usar-instagram" value="si" checked', pagina)
         self.assertEqual(self.servidor.usar("estimar_investigacion", id=1)["peticion"]["canales"], ["youtube"])
         # Lo que no se usa se ve antes y después de recoger, con su motivo.
@@ -524,7 +524,7 @@ class LanzarPlan(ConAgentes, Informes):
         self.assertEqual(sorted(motivos), ["instagram", "papers", "reddit", "tiktok", "x"])
         self.assertEqual(motivos["papers"], "El agente que hizo el plan no lo usó: Nadie lo ha estudiado")
         self.assertEqual(motivos["instagram"], "No se eligió. Quien hizo el plan dice: Hay talleres que lo enseñan")
-        self.assertIn("Desactivado", motivos["reddit"])
+        self.assertIn("Búsqueda desactivada", motivos["reddit"])
         # Al guardar el formulario no se pierde el motivo.
         self.enviar("/planes/1", accion="guardar", **self.CAMPOS, **{"sin-usar-papers": "Nadie lo ha estudiado", "sin-usar-youtube": "sobra"})
         self.assertEqual([c["canal"] for c in self.servidor.usar("estimar_investigacion", id=1)["peticion"]["sin_usar"]], ["papers"])
@@ -606,7 +606,7 @@ class DatosAnteriores(ConAgentes, unittest.TestCase):
                 paginas = [self.servidor.ver("/investigaciones/1").texto]
                 paginas += [self.servidor.ver(f"/investigaciones/1/exportar?formato={f}").texto for f in ["html", "markdown"]]
                 for pagina in paginas:
-                    for texto in ["Reddit bloque", "No se eligió al pedir la investigación"]:
+                    for texto in ["Reddit pide un captcha", "No se eligió al pedir la investigación"]:
                         self.assertIn(texto, pagina)
 
 

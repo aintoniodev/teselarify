@@ -133,7 +133,7 @@ priv fn mcp_encargo_listar(id: i64, desde: i64) -> str needs { Almacen } fails {
         }
         let fecha = f.publicada_en ?? "sin fecha"
         let dia = fecha[0..fecha.floor_char_boundary(10)].clone()
-        texto = "$texto${f.numero} | ${f.canal} | ${mcp_encargo_celda(f.titulo, 140)} | ${mcp_encargo_celda(f.autor, 50)} | $dia | ${panel_metricas(f)} | $cuanto\n"
+        texto = "$texto${f.numero} | ${f.canal} | ${mcp_encargo_celda(f.titulo, 140)} | ${mcp_encargo_celda(fuente_autor(f), 50)} | $dia | ${panel_metricas(f)} | $cuanto\n"
         puestas += 1
     }
     "$texto\nNo hay más."
@@ -151,5 +151,5 @@ priv fn mcp_encargo_leer(a: ArgumentosLeerFuente) -> str needs { Almacen } fails
         .Some(n) => "Sigue: pide leer_fuente con desde $n (de ${p.total} tramos).",
         .None => "Es el final de la fuente.",
     }
-    "$AVISO_DE_TERCEROS\n\nFuente ${a.numero}: ${mcp_encargo_celda(p.fuente.titulo, 200)} · ${mcp_encargo_celda(p.fuente.autor, 80)}\n\n--- texto de la fuente ---\n${std.text.join(trozos, " ")}\n--- fin del texto ---\n$sigue"
+    "$AVISO_DE_TERCEROS\n\nFuente ${a.numero}: ${mcp_encargo_celda(p.fuente.titulo, 200)} · ${mcp_encargo_celda(fuente_autor(p.fuente), 80)}${pegada_marca(p.fuente)}\n\n--- texto de la fuente ---\n${std.text.join(trozos, " ")}\n--- fin del texto ---\n$sigue"
 }

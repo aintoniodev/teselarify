@@ -1,22 +1,23 @@
 /// El estudio de una sola fuente en el panel.
 namespace teselarify
 
-/// El campo para pegar una dirección. `url` es lo que ya se había escrito.
-pub fn panel_estudio_campo(url: str) -> html.Html {
+/// El campo para pegar una dirección. `p` es lo que ya se había escrito.
+pub fn panel_estudio_campo(p: Pegada) -> html.Html {
     html"""
         <form class="estudiar" method="post" action="/estudios">
         <label for="url">Estudiar una sola fuente</label>
-        <input id="url" name="url" type="text" inputmode="url" autocomplete="off" required value="$url" placeholder="https://www.youtube.com/watch?v=…" aria-describedby="admitidas">
+        <input id="url" name="url" type="text" inputmode="url" autocomplete="off" required value="${p.url}" placeholder="https://www.youtube.com/watch?v=…" aria-describedby="admitidas">
         <button>Estudiar</button>
         <p id="admitidas" class="estado">$ESTUDIO_ADMITIDAS Deja pedida su guía de lecciones.</p>
+        ${panel_estudio_pegada(p)}
         </form>
         """
 }
 
-pub fn panel_estudio_rechazado(motivo: str, url: str) -> html.Html {
+pub fn panel_estudio_rechazado(motivo: str, p: Pegada) -> html.Html {
     panel_pagina("No se puede estudiar", html"""
         <p class="fallo" role="alert">$motivo</p>
-        ${panel_estudio_campo(url)}
+        ${panel_estudio_campo(p)}
         """)
 }
 
@@ -68,6 +69,10 @@ pub fn panel_estudio(i: DetalleInvestigacion, fuentes: Vec<Fuente>, hay: bool, p
     if en_marcha {
         partes.push(html"""
         <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar</button></form>
+        """)
+    } else if pegada_es_de_reddit(i.estudio) {
+        partes.push(html"""
+        <p class="estado">Si el hilo ha cambiado, cópialo otra vez y pégalo en el inicio con la misma dirección: será otro estudio. Este se conserva.</p>
         """)
     } else {
         partes.push(html"""

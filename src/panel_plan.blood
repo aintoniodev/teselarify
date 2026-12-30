@@ -51,6 +51,9 @@ pub fn formulario_leer(campos: Vec<(str, str)>) -> (str, Peticion) fails { Petic
             busquedas: formulario_lineas(campos, "busquedas-$canal"),
         })
     }
+    let pegadas = formulario_pegadas(campos)
+    // Con un hilo pegado, Reddit se usa aunque no esté marcado.
+    if por_canal.is_empty() && !pegadas.is_empty() { por_canal.push(PlanDeCanal { canal: "reddit" }) }
     if por_canal.is_empty() { fail PeticionNoValida { motivo: "Elige al menos un canal." } }
     for canal in CANALES {
         for cuenta in formulario_lineas(campos, "cuentas-$canal") { cuentas.push(Cuenta { canal: canal.clone(), cuenta: cuenta.clone() }) }
@@ -70,6 +73,7 @@ pub fn formulario_leer(campos: Vec<(str, str)>) -> (str, Peticion) fails { Petic
         por_canal: .Some(por_canal),
         cuentas: .Some(cuentas),
         enlaces: .Some(formulario_lineas(campos, "enlaces")),
+        pegadas: .Some(pegadas),
         idioma: .Some(formulario_valor(campos, "idioma")),
         orden: .Some(formulario_valor(campos, "orden")),
         idioma_fuentes: .Some(formulario_valor(campos, "idioma_fuentes")),
@@ -106,6 +110,7 @@ priv fn formulario_de(tema: str, p: Peticion) -> Vec<(str, str)> {
         campos.push(("busquedas-$canal", std.text.join(suyo.busquedas, "\n")))
         campos.push(("cuentas-$canal", std.text.join(elegidas_cuentas(p, canal), "\n")))
     }
+    formulario_de_pegadas(mut campos, p.pegadas)
     for uno in p.sin_usar { campos.push(("sin-usar-${uno.canal}", uno.motivo.clone())) }
     campos
 }
@@ -227,6 +232,16 @@ priv fn panel_plan_canal(campos: Vec<(str, str)>, canal: str) -> html.Html {
         $suyo<input type="hidden" name="sin-usar-$canal" value="$motivo">
         """
     }
+    // En Reddit no hay nada que buscar ni que repartir: sus fuentes son los hilos pegados.
+    if canal == "reddit" { return html"""
+        <fieldset>
+        <legend><label class="usar">$casilla $titulo</label></legend>
+        $dicho
+        <span class="estado">$nota</span>
+        <label>Motivo <input name="motivo-$canal" value="${formulario_valor(campos, "motivo-$canal")}"></label>
+        ${panel_plan_pegadas(campos)}
+        </fieldset>
+        """ }
     html"""
         <fieldset>
         <legend><label class="usar">$casilla $titulo</label></legend>

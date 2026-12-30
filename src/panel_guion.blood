@@ -109,6 +109,14 @@ const desplegar = () => {
 };
 addEventListener("hashchange", desplegar);
 desplegar();
+// Lo pegado que no cabe se avisa antes de enviarlo, sin cortarlo.
+document.addEventListener("input", ({ target }) => {
+  const maximo = Number(target.dataset?.maximo);
+  if (!maximo) return;
+  const ocupa = new Blob([target.value]).size;
+  target.setCustomValidity(ocupa > maximo ? `Ocupa ${Math.ceil(ocupa / 1000)} KB y caben ${maximo / 1000} KB. Pega solo la parte que interesa.` : "");
+  if (ocupa > maximo) target.reportValidity();
+});
 uno('#abrir-citas')?.addEventListener("click", (suceso) => {
   const boton = suceso.currentTarget, abrir = boton.getAttribute("aria-pressed") !== "true";
   boton.setAttribute("aria-pressed", abrir);

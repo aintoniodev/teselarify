@@ -29,6 +29,8 @@ pub struct DescargaExtra {
     /// ni el formulario pueden llevar comillas, barras invertidas o saltos de línea.
     pub cabeceras: Vec<str> = []
     pub formulario: str = ""
+    /// Un cuerpo JSON en una línea, en vez de un formulario. También va por la entrada.
+    pub json: str = ""
 }
 
 /// Espera la pausa del encargo y pide una dirección, una sola vez.
@@ -58,6 +60,11 @@ pub fn descargar_con(direccion: str, extra: DescargaExtra, e: PedidoDeCanal) -> 
     if !extra.formulario.is_empty() {
         for cabecera in extra.cabeceras { orden.entrada.push("header = \"$cabecera\"\n") }
         orden.entrada.push("data = \"${extra.formulario}\"\n")
+        for argumento in ["--config", "-"] { orden.argumentos.push(argumento.clone()) }
+    }
+    if !extra.json.is_empty() {
+        for cabecera in ["content-type: application/json", "accept: application/json, text/event-stream"] { orden.entrada.push("header = \"$cabecera\"\n") }
+        orden.entrada.push("data-raw = \"${extra.json.replace("\\", "\\\\").replace("\"", "\\\"")}\"\n")
         for argumento in ["--config", "-"] { orden.argumentos.push(argumento.clone()) }
     }
     orden.argumentos.push("--")

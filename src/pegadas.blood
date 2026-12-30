@@ -1,0 +1,166 @@
+/// Los hilos de Reddit que el usuario abre en su navegador, copia y pega con su dirección.
+///
+/// Reddit no deja buscar ni leer sin cuenta, así que Teselarify no le hace ninguna petición: la
+/// dirección solo sirve para enlazar el hilo y no repetirlo. Nadie ha comprobado que el texto sea el de
+/// esa dirección, y se dice siempre que se enseña. Va en la petición, así que se conserva con ella.
+namespace teselarify
+
+@derive(std.Json)
+pub struct Pegada {
+    pub url: str
+    pub texto: str
+    /// Vacío, sale de la dirección o de la primera línea.
+    pub titulo: str = ""
+    /// Quien abrió el hilo.
+    pub autor: str = ""
+    /// AAAA-MM-DD.
+    pub fecha: str = ""
+}
+
+const PEGADAS_MAXIMAS: u64 = 10
+const PEGADA_MAXIMO: u64 = 200_000
+const PEGADAS_TOTAL_MAXIMO: u64 = 600_000
+const PEGADA_TITULO_MAXIMO: u64 = 300
+const PEGADA_AUTOR_MAXIMO: u64 = 100
+
+/// Es el `tipo_texto` de su fuente, y así se reconoce.
+const TEXTO_PEGADO: str = "texto pegado por el usuario, sin comprobar"
+const PEGADA_DIRECCION: str = "Copia la dirección completa del hilo, como https://www.reddit.com/r/COMUNIDAD/comments/ID/titulo/."
+
+/// Un hilo de Reddit, sacado de su dirección.
+priv struct Hilo { clave: str, enlace: str, titulo: str }
+
+pub fn pegadas_validar(p: Peticion) fails { PeticionNoValida } {
+    if p.pegadas.len() > PEGADAS_MAXIMAS { fail PeticionNoValida { motivo: "Caben $PEGADAS_MAXIMAS hilos pegados como mucho, y hay ${p.pegadas.len()}." } }
+    let total: u64 = 0
+    let claves: Vec<str> = []
+    for suya in p.pegadas {
+        let clave = pegada_validar(suya)?
+        if plan_esta(claves, clave) { fail PeticionNoValida { motivo: "El hilo ${texto_recortar(suya.url, 200)} está pegado dos veces. Junta sus textos en uno." } }
+        claves.push(clave)
+        total += suya.texto.len()
+    }
+    if total > PEGADAS_TOTAL_MAXIMO { fail PeticionNoValida { motivo: "Los hilos pegados suman ${pegada_kb(total)} KB y caben ${pegada_kb(PEGADAS_TOTAL_MAXIMO)} KB. Quita alguno o pega solo la parte que interesa." } }
+}
+
+/// Da su identificador, o dice qué falla.
+priv fn pegada_validar(p: Pegada) -> str fails { PeticionNoValida } {
+    if p.url.trim().is_empty() { fail PeticionNoValida { motivo: "Falta la dirección de un hilo pegado. $PEGADA_DIRECCION" } }
+    let hilo = pegada_hilo(p.url)?
+    if texto_palabras(p.texto).is_empty() { fail PeticionNoValida { motivo: "Falta el texto del hilo ${hilo.enlace}: ábrelo en tu navegador, cópialo y pégalo." } }
+    if p.texto.len() > PEGADA_MAXIMO { fail PeticionNoValida { motivo: "El texto de ${hilo.enlace} ocupa ${pegada_kb(p.texto.len())} KB y caben ${pegada_kb(PEGADA_MAXIMO)} KB. No se ha cortado nada: pega solo la parte que interesa." } }
+    if p.titulo.len() > PEGADA_TITULO_MAXIMO { fail PeticionNoValida { motivo: "El título de ${hilo.enlace} es demasiado largo: caben $PEGADA_TITULO_MAXIMO bytes." } }
+    if p.autor.len() > PEGADA_AUTOR_MAXIMO { fail PeticionNoValida { motivo: "El autor de ${hilo.enlace} es demasiado largo: caben $PEGADA_AUTOR_MAXIMO bytes." } }
+    let fecha = p.fecha.trim().clone()
+    if !fecha.is_empty() && (fecha.len() != 10 || (try std.time.parse_rfc3339("${fecha}T00:00:00Z")).is_err()) {
+        fail PeticionNoValida { motivo: "La fecha de ${hilo.enlace} tiene que ser como 2026-03-01, o quedar vacía." }
+    }
+    hilo.clave.clone()
+}
+
+/// Redondea hacia arriba, para no decir que lo que no cabe ocupa justo lo que cabe.
+priv fn pegada_kb(bytes: u64) -> u64 { (bytes + 999) / 1000 }
+
+/// Si la dirección es de Reddit, aunque no lleve a un hilo.
+fn pegada_es_de_reddit(url: str) -> bool {
+    let sitio = descarga_anfitrion(pegada_con_https(url)) ?? ""
+    sitio == "redd.it" || sitio == "reddit.com" || sitio.ends_with(".reddit.com")
+}
+
+priv fn pegada_con_https(url: str) -> str {
+    let limpio = url.trim().clone()
+    let minusculas = std.text.ascii_lower_str(limpio)
+    if minusculas.starts_with("http://") { return "https://${limpio[7..limpio.len()]}" }
+    if minusculas.starts_with("https://") { return "https://${limpio[8..limpio.len()]}" }
+    if limpio.contains("://") { limpio } else { "https://$limpio" }
+}
+
+/// `/r/COMUNIDAD/comments/ID`, con o sin título o comentario detrás. El enlace se construye de nuevo.
+priv fn pegada_hilo(url: str) -> Hilo fails { PeticionNoValida } {
+    let entera = pegada_con_https(url)
+    let corto = texto_recortar(texto_en_una_linea(url), 100)
+    let sitio = descarga_anfitrion(entera) ?? ""
+    let admitidos = ["reddit.com", "www.reddit.com", "old.reddit.com", "new.reddit.com", "np.reddit.com", "m.reddit.com"]
+    if sitio != "redd.it" && !plan_esta(admitidos.to_vec(), sitio) { fail PeticionNoValida { motivo: "«$corto» no es una dirección de Reddit: solo se pueden pegar hilos suyos. $PEGADA_DIRECCION" } }
+    let camino = entera.clone()
+    for i in 0..entera.len() { if entera.byte(i) == 63 || entera.byte(i) == 35 { camino = entera[0..i].clone(); break } }
+    let ruta: Vec<str> = []
+    let saltados: u64 = 0
+    for parte in camino.split("/") {
+        if saltados < 3 { saltados += 1; continue }
+        if !parte.is_empty() { ruta.push(parte.clone()) }
+    }
+    if sitio == "redd.it" || (ruta.len() == 4 && ruta[2] == "s") { fail PeticionNoValida { motivo: estudio_corto(corto, "Reddit") } }
+    if ruta.len() < 4 || ruta[0] != "r" || ruta[2] != "comments" || !pegada_nombre_vale(ruta[1], 30) || !pegada_nombre_vale(ruta[3], 12) || ruta[3].contains("_") {
+        fail PeticionNoValida { motivo: "«$corto» no lleva a un hilo de Reddit. $PEGADA_DIRECCION" }
+    }
+    let clave = std.text.ascii_lower_str(ruta[3])
+    let titulo = ""
+    // Un título que no se puede descifrar no se usa.
+    if ruta.len() > 4 && (try std.enc.push_percent_decode(mut titulo, ruta[4])).is_err() { titulo = "" }
+    Hilo { enlace: "https://www.reddit.com/r/${std.text.ascii_lower_str(ruta[1])}/comments/$clave/", clave, titulo: texto_en_una_linea(titulo.replace("_", " ")) }
+}
+
+priv fn pegada_nombre_vale(nombre: str, maximo: u64) -> bool { !nombre.contains(".") && elegidas_nombre_vale(nombre, maximo) }
+
+/// La petición de estudiar un hilo. Sin texto solo sirve para encontrar el que ya se estudió.
+fn pegada_estudio(p: Pegada, idioma: str) -> Peticion fails { PeticionNoValida } {
+    let hilo = pegada_hilo(p.url)?
+    let pegadas: Vec<Pegada> = []
+    if !p.texto.trim().is_empty() { let _ = pegada_validar(p)?; pegadas.push(p.clone()) }
+    Peticion { max_fuentes: 1, antiguedad: "todo", idioma: idioma.clone(), videos: .Some(0), estudio: hilo.enlace.clone(), canales: ["reddit"], pegadas }
+}
+
+// --- Para la recogida ---
+
+pub fn pegadas_buscar(e: PedidoDeCanal) -> Busqueda fails { FalloCanal } {
+    let lista: Vec<Candidata> = []
+    for p in e.peticion.pegadas {
+        let hilo = pegada_hilo(p.url) catch { PeticionNoValida { motivo } => fail .Fallo { motivo } }
+        lista.push(Candidata { clave: hilo.clave.clone(), titulo: pegada_titulo(p, hilo), enlace: hilo.enlace.clone(), datos: ELEGIDA.clone() })
+    }
+    Busqueda { candidatas: lista }
+}
+
+priv fn pegada_titulo(p: Pegada, hilo: Hilo) -> str {
+    let suyo = texto_en_una_linea(p.titulo)
+    if !suyo.is_empty() { return suyo }
+    if !hilo.titulo.is_empty() { return texto_recortar(hilo.titulo, PEGADA_TITULO_MAXIMO) }
+    pagina_titulo(p.texto, hilo.enlace)
+}
+
+/// Lo que no dijo quien lo pegó se queda sin saber.
+pub fn pegadas_leer(c: Candidata, e: PedidoDeCanal) -> Lectura fails { FalloCanal } {
+    for p in e.peticion.pegadas {
+        let .Ok(hilo) = try pegada_hilo(p.url) else { continue }
+        if hilo.clave != c.clave { continue }
+        let fecha = p.fecha.trim().clone()
+        return .Fuente {
+            fuente: FuenteNueva {
+                titulo: pegada_titulo(p, hilo),
+                autor: texto_en_una_linea(p.autor),
+                publicada_en: if fecha.is_empty() { .None } else { .Some(fecha) },
+                metricas: Metricas {},
+                duracion_s: .None,
+                texto: .Hay { tipo: TEXTO_PEGADO.clone(), idioma: "sin indicar", tramos: pagina_lineas(p.texto) },
+                enlaces: .Some(enlaces_de(p.texto)),
+            },
+            parar: .None,
+        }
+    }
+    fail .Fallo { motivo: "No está el texto pegado de este hilo." }
+}
+
+// --- Para enseñarla ---
+
+/// Lo que se pone junto a cada cita de una fuente pegada. Vacío en las demás.
+fn pegada_marca(f: Fuente) -> str { if f.tipo_texto == TEXTO_PEGADO { " · $TEXTO_PEGADO" } else { "" } }
+
+fn fuente_autor(f: Fuente) -> str { if f.autor.trim().is_empty() { "autor desconocido" } else { f.autor.clone() } }
+
+/// Para enseñar la petición a un agente sin repetirle los textos enteros.
+fn pegadas_resumidas(p: Peticion) -> Peticion {
+    let corta = p.clone()
+    for i in 0..corta.pegadas.len() { corta.pegadas[i].texto = "(${pegada_kb(p.pegadas[i].texto.len())} KB pegados por el usuario; se leen como una fuente al recoger)" }
+    corta
+}

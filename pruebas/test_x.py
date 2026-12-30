@@ -1,9 +1,13 @@
-"""El canal de X: se busca en DuckDuckGo y se lee en FxTwitter, sin cuenta."""
+"""El canal de X: se busca con You.com y se lee en FxTwitter, sin cuenta."""
+
+import json
 
 from arnes import PruebaConServidor, video
 from redes_falsas import (
     X_LECTURA,
-    X_RETO,
+    YOU,
+    YOU_CONTENIDO,
+    YOU_LIMITE,
     direcciones,
     pedidas,
     poner_red,
@@ -13,6 +17,7 @@ from redes_falsas import (
     x_enlace,
     x_falta,
     x_publicacion,
+    you_respuesta,
 )
 
 AYUDA = [
@@ -24,7 +29,8 @@ AYUDA = [
     "https://x.com/i/article/2132338096029011968",
     "https://malo.example/sodio_lab/status/2132338096029011968",
     "https://x.com@malo.example/sodio_lab/status/2132338096029011968",
-    "https://duckduckgo.com/y.js?ad_domain=x.com",
+    "https://x.com/sodio_lab/article/2132338096029011968",
+    "no es una dirección",
 ]
 
 
@@ -44,7 +50,17 @@ class ConX(PruebaConServidor):
         return [d.removeprefix(X_LECTURA) for d in direcciones(self.servidor.programas) if d.startswith(X_LECTURA)]
 
     def buscadas(self):
-        return [d for d in direcciones(self.servidor.programas) if "duckduckgo" in d]
+        """Las consultas a You.com, en orden."""
+        return [p["clave"].removeprefix(YOU + "#") for p in self.consultas()]
+
+    def consultas(self):
+        ruta = self.servidor.programas.carpeta / "redes.jsonl"
+        lineas = map(json.loads, ruta.read_text().splitlines()) if ruta.exists() else []
+        return [p for p in lineas if "clave" in p]
+
+    def cuota(self):
+        [suya] = [c for c in self.servidor.usar("consultar_cuota")["cuotas"] if c["servicio"] == "You.com"]
+        return suya["restante"]
 
 
 def con_busquedas(*busquedas):
@@ -116,16 +132,48 @@ class PorTema(ConX):
                 self.assertIn(motivo, i["motivo"])
         self.assertEqual(self.leidas(), [])
 
-    def test_un_reto_a_mitad_deja_de_buscar_y_lee_lo_encontrado(self):
+    def test_solo_pide_lo_justo_y_no_guarda_nada_de_lo_que_cuenta_you(self):
+        clave = x_clave(1)
+        i = self.investigar({**x_busqueda("site:x.com meta \\ \"ads\"", [*AYUDA, x_enlace("aa", clave)]), **x_publicacion(clave)}, **con_busquedas("meta \\ \"ads\""))
+        [c] = self.consultas()
+        self.assertEqual(c["cabeceras"], {"content-type": "application/json", "accept": "application/json, text/event-stream"})
+        self.assertEqual((c["cuerpo"]["method"], c["cuerpo"]["params"]["name"]), ("tools/call", "you-search"))
+        argumentos = c["cuerpo"]["params"]["arguments"]
+        self.assertRegex(argumentos.pop("freshness"), r"^\d{4}-\d\d-\d\dto\d{4}-\d\d-\d\d$")
+        self.assertEqual(argumentos, {"query": 'site:x.com meta \\ "ads"', "count": 20})
+        # Lo que se busca no se ve en los argumentos del programa.
+        self.assertNotIn("ads", json.dumps(pedidas(self.servidor.programas)[0]["argumentos"]))
+        self.assertEqual((i["fuentes"], self.cuota()), (1, 19))
+        self.servidor.parar()
+        for archivo in self.servidor.temporal.rglob("*"):
+            # Los programas falsos llevan su guion; lo demás es de Teselarify.
+            if archivo.is_file() and self.servidor.programas.carpeta not in archivo.parents:
+                self.assertNotIn(YOU_CONTENIDO.encode(), archivo.read_bytes(), archivo)
+        self.servidor.arrancar()
+
+    def test_sin_antiguedad_no_se_piden_fechas(self):
+        clave = x_clave(900)
+        self.investigar({**x_busqueda("site:x.com meta ads", [x_enlace("aa", clave)]), **x_publicacion(clave)}, antiguedad="todo")
+        self.assertNotIn("freshness", self.consultas()[0]["cuerpo"]["params"]["arguments"])
+
+    def test_ante_un_limite_espera_y_repite_una_sola_vez(self):
+        a, b = x_clave(1), x_clave(2)
+        dos = x_busqueda("site:x.com dos", [x_enlace("aa", b)])[x_consulta("site:x.com dos")]
+        i = self.investigar(
+            {**x_busqueda("site:x.com uno", [x_enlace("aa", a)]), x_consulta("site:x.com dos"): [YOU_LIMITE, dos], **x_publicacion(a), **x_publicacion(b)},
+            **con_busquedas("uno", "dos"),
+        )
+        self.assertEqual((self.buscadas(), i["fuentes"], self.cuota()), (["site:x.com uno", "site:x.com dos", "site:x.com dos"], 2, 17))
+
+    def test_un_bloqueo_a_mitad_deja_de_buscar_y_lee_lo_encontrado(self):
         a = x_clave(1)
         otras = {
-            "reto": X_RETO,
-            "reto con 200": {**X_RETO, "estado": 200},
-            "limite": {"estado": 429},
-            "rechazo": {"estado": 403},
-            "otra cosa": {"cuerpo": "<html>Hola</html>"},
+            "limite": (YOU_LIMITE, 3),
+            "limite marcado como error": (you_respuesta("Rate limited", isError=True), 3),
+            "limite con 429": ({"estado": 429}, 3),
+            "rechazo": ({"estado": 403}, 2),
         }
-        for nombre, bloqueo in otras.items():
+        for nombre, (bloqueo, veces) in otras.items():
             with self.subTest(nombre):
                 self.servidor.programas.youtube([video(f"aaaaaaaaaa{n}") for n in range(10)])
                 antes = len(self.buscadas()), len(self.leidas())
@@ -140,23 +188,59 @@ class PorTema(ConX):
                 )
                 x, youtube = i["canales"]
                 self.assertEqual((x["estado"], x["recogidas"]), ("corto", 1))
-                self.assertIn("Se dejó de buscar por tema: DuckDuckGo", x["motivo"])
+                self.assertIn("Se dejó de buscar por tema: You.com", x["motivo"])
                 # Lo que falta lo cubre el otro canal.
                 self.assertEqual(youtube["recogidas"], 9)
-                self.assertEqual((len(self.buscadas()) - antes[0], len(self.leidas()) - antes[1]), (2, 1))
+                self.assertEqual((len(self.buscadas()) - antes[0], len(self.leidas()) - antes[1]), (veces, 1))
 
-    def test_un_reto_en_la_primera_busqueda_para_el_canal(self):
-        i = self.investigar({x_consulta("site:x.com uno"): X_RETO}, estado="fallida", **con_busquedas("uno", "dos"))
+    def test_un_error_que_no_es_un_limite_no_se_repite_ni_se_guarda(self):
+        a = x_clave(1)
+        for nombre, error in {
+            "herramienta": you_respuesta(YOU_CONTENIDO, isError=True),
+            "protocolo": {"cuerpo": json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": YOU_CONTENIDO}})},
+            "html": {"cuerpo": f"<html>{YOU_CONTENIDO}</html>"},
+        }.items():
+            with self.subTest(nombre):
+                antes = len(self.buscadas())
+                i = self.investigar(
+                    {x_consulta("site:x.com uno"): error, **x_busqueda("site:x.com dos", [x_enlace("aa", a)]), **x_publicacion(a)},
+                    **con_busquedas("uno", "dos"),
+                )
+                self.assertEqual((i["fuentes"], len(self.buscadas()) - antes), (1, 2))
+                self.assertRegex(i["faltan"][0]["motivo"], "You.com (contestó|rechazó)")
+                self.assertIn("You.com", i["faltan"][0]["motivo"])
+                self.assertNotIn(YOU_CONTENIDO, json.dumps(i, ensure_ascii=False))
+
+    def test_un_limite_en_la_primera_busqueda_para_el_canal(self):
+        i = self.investigar({x_consulta("site:x.com uno"): YOU_LIMITE}, estado="fallida", **con_busquedas("uno", "dos"))
         self.assertIn("eso no se elude", i["motivo"])
-        self.assertEqual(len(direcciones(self.servidor.programas)), 1)
+        self.assertEqual(self.buscadas(), ["site:x.com uno"] * 2)
 
-    def test_no_hace_mas_de_10_busquedas(self):
-        busquedas = [f"tema {n}" for n in range(12)]
+    def test_no_hace_mas_de_5_busquedas(self):
+        busquedas = [f"tema {n}" for n in range(7)]
         clave = x_clave(1)
         paginas = {k: v for b in busquedas for k, v in x_busqueda(f"site:x.com {b}", [x_enlace("aa", clave)]).items()}
         i = self.investigar({**paginas, **x_publicacion(clave)}, **con_busquedas(*busquedas))
-        self.assertEqual(self.buscadas(), [x_consulta(f"site:x.com tema {n}") for n in range(10)])
+        self.assertEqual(self.buscadas(), [f"site:x.com tema {n}" for n in range(5)])
         self.assertIn("quedaron 2 sin hacer", i["canales"][0]["motivo"])
+
+    def test_el_tope_del_dia_se_guarda_y_se_respeta_tras_reiniciar(self):
+        clave = x_clave(1)
+        paginas = {**x_publicacion(clave)}
+        for b in ("uno", "dos"):
+            paginas |= x_busqueda(f"site:x.com {b}", [x_enlace("aa", clave)])
+        self.investigar(paginas, **con_busquedas("uno"))
+        with self.servidor.guardado() as base:
+            base.execute("UPDATE cuotas SET restante = 1 WHERE servicio = 'you'")
+        e = self.servidor.usar("planificar_investigacion", tema="Otro", **con_busquedas("uno", "dos"))["estimacion"]
+        self.assertIn("No cabe en la cuota gratuita de You.com", " ".join(e["avisos"]))
+        i = self.investigar(paginas, **con_busquedas("uno", "dos"))
+        self.assertIn("20 búsquedas en You.com que Teselarify se permite", i["canales"][0]["motivo"])
+        self.assertEqual((i["fuentes"], self.buscadas(), self.cuota()), (1, ["site:x.com uno"] * 2, 0))
+        # Pasadas las 24 horas, vuelve a haber.
+        with self.servidor.guardado() as base:
+            base.execute("UPDATE cuotas SET hasta = 1 WHERE servicio = 'you'")
+        self.assertEqual(self.cuota(), 20)
 
     def test_no_lee_mas_de_30_publicaciones_y_el_resto_pasa_a_los_demas(self):
         claves = [x_clave(1, n) for n in range(35)]
@@ -176,7 +260,7 @@ class CuentasYEnlaces(ConX):
         antiguo, suya, ajena, tema = x_clave(900), x_clave(1), x_clave(2), x_clave(3)
         i = self.investigar(
             {
-                **x_busqueda("site:x.com/sodio_lab", [x_enlace("Sodio_Lab", suya), x_enlace("sodio_lab2", ajena)]),
+                **x_busqueda("site:x.com/sodio_lab sodio_lab", [x_enlace("Sodio_Lab", suya), x_enlace("sodio_lab2", ajena)]),
                 **x_busqueda("site:x.com meta ads", [x_enlace("otra", tema)]),
                 **{k: v for n in (antiguo, suya, tema) for k, v in x_publicacion(n).items()},
             },
@@ -188,12 +272,12 @@ class CuentasYEnlaces(ConX):
     def test_si_bloquean_la_busqueda_se_leen_los_enlaces(self):
         clave = x_clave(900)
         i = self.investigar(
-            {x_consulta("site:x.com/aa"): X_RETO, **x_publicacion(clave)},
+            {x_consulta("site:x.com/aa aa"): YOU_LIMITE, **x_publicacion(clave)},
             cuentas=[{"canal": "x", "cuenta": c} for c in ("aa", "bb")],
             enlaces=[x_enlace("zz", clave)],
         )
         self.assertEqual(self.enlaces(i), [x_enlace("zz", clave)])
-        self.assertEqual(len(self.buscadas()), 1)
+        self.assertEqual(self.buscadas(), ["site:x.com/aa aa"] * 2)
         self.assertIn("Se siguió con las cuentas y los enlaces", i["canales"][0]["motivo"])
 
     def test_rechaza_lo_que_no_vale(self):
@@ -202,6 +286,7 @@ class CuentasYEnlaces(ConX):
             ({"cuentas": [{"canal": "x", "cuenta": "a b"}]}, "no es un nombre"),
             ({"cuentas": [{"canal": "x", "cuenta": "x" * 16}]}, "no es un nombre"),
             ({"enlaces": ["https://x.com/aa"]}, "publicación"),
+            ({"enlaces": ["https://x.com/aa/article/2132338096029011968"]}, "publicación"),
             ({"enlaces": ["https://x.com/aa/status/99999999999999999999"]}, "publicación"),
             ({"enlaces": [f"https://x.com/a%2Fa/status/{clave}"]}, "publicación"),
             ({"enlaces": [f"https://x.com.malo.example/aa/status/{clave}"]}, "dominio"),

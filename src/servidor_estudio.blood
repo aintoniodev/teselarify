@@ -6,19 +6,21 @@ const RUTA_ESTUDIAR: u32 = 61
 /// Deja pedidos el estudio y su guía, igual que el botón de la página de una fuente, y lleva a su
 /// página. Si ya se había estudiado, lleva a la que hay.
 priv fn servidor_estudiar(req: http.Request) -> http.Response needs { Almacen } {
-    let campos = http.Form.parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
-    let url = http.Form.get_cloned(campos, "url") ?? ""
-    let rehacer = (http.Form.get_cloned(campos, "rehacer") ?? "") == "si"
+    let .Ok(campos) = try http.parse_query_pairs((std.text.from_utf8_slice(req.body_bytes()) ?? "").clone()) else {
+        return http.Response.html(400, panel_aviso("No se entiende el formulario", "Vuelve atrás y envíalo otra vez."))
+    }
+    let pegada = formulario_pegada(campos, "")
+    let rehacer = formulario_valor(campos, "rehacer") == "si"
     try {
-        let peticion = estudio_peticion(url, "es", true)?
-        let pedido = Almacen.estudiar(peticion, rehacer, true)?
+        let peticion = estudio_peticion(pegada, "es", true)?
+        let pedido = estudio_pedir(peticion, rehacer, true)?
         // Quien vuelve a pegar una dirección que no se pudo leer quiere intentarlo otra vez.
         if pedido.reutilizado && Almacen.investigacion(pedido.id)? is .Some(i) {
-            if i.fuentes == 0 && estado_final(i.estado) { pedido = Almacen.estudiar(peticion, true, true)? }
+            if i.fuentes == 0 && estado_final(i.estado) { pedido = estudio_pedir(peticion, true, true)? }
         }
         http.Response.empty(303).with_header("Location", "/investigaciones/${pedido.id}")
     } catch {
-        PeticionNoValida { motivo } => http.Response.html(400, panel_estudio_rechazado(motivo, url)),
+        PeticionNoValida { motivo } => http.Response.html(400, panel_estudio_rechazado(motivo, pegada)),
         FalloAlmacen { motivo } => http.Response.html(500, panel_aviso("No se pudo guardar", motivo)),
     }
 }

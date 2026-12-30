@@ -1,0 +1,89 @@
+/// Los campos para pegar un hilo de Reddit, en el plan y al estudiar una sola fuente.
+///
+/// Van plegados si están vacíos. Los textos no llevan `maxlength`: el navegador cortaría lo pegado sin
+/// decir nada. El guion avisa si no cabe, y el servidor lo comprueba otra vez.
+namespace teselarify
+
+/// Lo que cabe en un formulario, ya codificado: hasta tres veces lo que ocupan los textos.
+const FORMULARIO_MAXIMO: u64 = 4_194_304
+/// Los huecos vacíos que se ofrecen. Al guardar, salen otros.
+const PEGADAS_LIBRES: u64 = 3
+
+/// Lo escrito en un formulario. Si no hay nada, no es un hilo.
+fn formulario_pegadas(campos: Vec<(str, str)>) -> Vec<Pegada> {
+    let lista: Vec<Pegada> = []
+    for n in 1..PEGADAS_MAXIMAS + 1 {
+        let p = formulario_pegada(campos, "pegada-$n-")
+        if !pegada_vacia(p) { lista.push(p) }
+    }
+    lista
+}
+
+fn formulario_pegada(campos: Vec<(str, str)>, prefijo: str) -> Pegada {
+    Pegada {
+        url: formulario_valor(campos, "${prefijo}url"),
+        texto: formulario_valor(campos, "${prefijo}texto"),
+        titulo: formulario_valor(campos, "${prefijo}titulo"),
+        autor: formulario_valor(campos, "${prefijo}autor"),
+        fecha: formulario_valor(campos, "${prefijo}fecha"),
+    }
+}
+
+priv fn pegada_vacia(p: Pegada) -> bool { p.url.is_empty() && p.texto.is_empty() && p.titulo.is_empty() && p.autor.is_empty() && p.fecha.is_empty() }
+
+fn formulario_de_pegadas(mut campos: Vec<(str, str)>, pegadas: Vec<Pegada>) {
+    for i in 0..pegadas.len() {
+        let p = pegadas[i]
+        campos.push(("pegada-${i + 1}-url", p.url.clone()))
+        campos.push(("pegada-${i + 1}-texto", p.texto.clone()))
+        campos.push(("pegada-${i + 1}-titulo", p.titulo.clone()))
+        campos.push(("pegada-${i + 1}-autor", p.autor.clone()))
+        campos.push(("pegada-${i + 1}-fecha", p.fecha.clone()))
+    }
+}
+
+/// Los hilos del plan: los que hay y unos huecos.
+fn panel_plan_pegadas(campos: Vec<(str, str)>) -> html.Html {
+    let puestas = formulario_pegadas(campos)
+    let huecos: Vec<html.Html> = []
+    for n in 0..std.num.min(puestas.len() + PEGADAS_LIBRES, PEGADAS_MAXIMAS) {
+        let hay = n < puestas.len()
+        let p = if hay { puestas[n].clone() } else { Pegada { url: "", texto: "" } }
+        huecos.push(html"""
+        ${panel_pegada_abre(hay)}<summary>Hilo ${n + 1}${if hay { ": ${texto_recortar(if p.titulo.is_empty() { p.url } else { p.titulo }, 100)}" } else { "" }}</summary>
+        <label>Dirección del hilo <input name="pegada-${n + 1}-url" inputmode="url" autocomplete="off" value="${p.url}" placeholder="https://www.reddit.com/r/…/comments/…"></label>
+        ${panel_pegada_campos("pegada-${n + 1}-", p)}
+        </details>
+        """)
+    }
+    html"""
+        <p class="estado">Abre el hilo en tu navegador, copia su texto y pégalo aquí con su dirección. Teselarify no abre Reddit. Cada hilo es una fuente, y se marca como «$TEXTO_PEGADO». Caben $PEGADAS_MAXIMAS hilos, de ${PEGADA_MAXIMO / 1000} KB cada uno y ${PEGADAS_TOTAL_MAXIMO / 1000} KB en total; si usas los huecos, al guardar salen más. Para quitar un hilo, vacía sus campos.</p>
+        $huecos
+        """
+}
+
+/// Para estudiar un solo hilo. Su dirección va en el campo de siempre.
+fn panel_estudio_pegada(p: Pegada) -> html.Html {
+    let hay = !p.texto.is_empty() || !p.titulo.is_empty() || !p.autor.is_empty() || !p.fecha.is_empty() || pegada_es_de_reddit(p.url)
+    html"""
+        ${panel_pegada_abre(hay)}<summary>Es un hilo de Reddit: pegar su texto</summary>
+        <p class="estado">Abre el hilo en tu navegador, copia su texto y pégalo aquí. Teselarify no abre Reddit.</p>
+        ${panel_pegada_campos("", p)}
+        </details>
+        """
+}
+
+priv fn panel_pegada_abre(abierta: bool) -> html.Html {
+    html.Html.raw_trusted(if abierta { "<details class=\"pegada\" open>" } else { "<details class=\"pegada\">" })
+}
+
+priv fn panel_pegada_campos(prefijo: str, p: Pegada) -> html.Html {
+    html"""
+        <label>Texto del hilo <textarea name="${prefijo}texto" rows="6" data-maximo="$PEGADA_MAXIMO">${p.texto}</textarea></label>
+        <div class="varios">
+        <label>Título, si quieres <input name="${prefijo}titulo" value="${p.titulo}"></label>
+        <label>Autor, si lo sabes <input name="${prefijo}autor" autocomplete="off" value="${p.autor}"></label>
+        <label>Fecha, si la sabes <input name="${prefijo}fecha" autocomplete="off" placeholder="AAAA-MM-DD" value="${p.fecha}"></label>
+        </div>
+        """
+}

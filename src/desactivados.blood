@@ -1,10 +1,10 @@
 /// Los canales que no se usan y por qué.
 ///
-/// Leer Reddit exige una cuenta. Un canal así no hace ninguna petición y se cierra con su motivo. Lo que se
-/// probó está en `docs/redes.md`.
+/// Leer Reddit exige una cuenta. No se le hace ninguna petición: solo entran los hilos que pega el
+/// usuario, y sin ninguno se cierra con su motivo. Lo que se probó está en `docs/redes.md`.
 namespace teselarify
 
-const MOTIVO_REDDIT: str = "Desactivado: sin cuenta, Reddit bloqueó la lectura (403) y no dio RSS (404) el 29-12-2026, así que su parte de fuentes pasa a los demás canales."
+const MOTIVO_REDDIT: str = "Búsqueda desactivada: sin cuenta, Reddit pide un captcha hasta en un navegador normal (probado el 30-12-2026), así que su parte de fuentes pasa a los demás canales. Lo que sí puedes hacer es pegar tú el texto de un hilo."
 
 /// Por qué no se usa el canal, si está desactivado a propósito.
 pub fn canal_desactivado(canal: str) -> Option<str> {
@@ -12,6 +12,12 @@ pub fn canal_desactivado(canal: str) -> Option<str> {
         "reddit" => .Some(MOTIVO_REDDIT.clone()),
         _ => .None,
     }
+}
+
+/// Lo mismo en una petición: Reddit se usa si trae hilos pegados.
+pub fn canal_cerrado(p: Peticion, canal: str) -> Option<str> {
+    if canal == "reddit" && !p.pegadas.is_empty() { return .None }
+    canal_desactivado(canal)
 }
 
 /// Un canal que no se pidió en una investigación.

@@ -16,14 +16,14 @@ pub fn exportar_markdown(e: Exportacion) -> str {
     })
     for x in e.secciones {
         s.push("## ${x.titulo}\n\n")
-        exportar_md_seccion(mut s, x, "###")
+        exportar_md_seccion(mut s, e, x, "###")
     }
     s.push("## Fuentes\n\n")
-    for f in e.fuentes { exportar_md_fuente(mut s, f) }
+    for f in e.fuentes { exportar_md_fuente(mut s, e, f) }
     s
 }
 
-priv fn exportar_md_seccion(mut s: str, x: Seccion, almohadillas: str) {
+priv fn exportar_md_seccion(mut s: str, e: Exportacion, x: Seccion, almohadillas: str) {
     if !x.nota.is_empty() { s.push("${exportar_md(x.nota)}\n\n") }
     if x.bloques.is_empty() { s.push("${exportar_md(x.vacia)}\n\n") }
     for b in x.bloques {
@@ -35,7 +35,7 @@ priv fn exportar_md_seccion(mut s: str, x: Seccion, almohadillas: str) {
             let p = b.parrafos[n]
             if !p.etiqueta.is_empty() { s.push("**${exportar_md(p.etiqueta)}:** ") }
             s.push(exportar_md(p.texto))
-            if n + 1 == b.parrafos.len() { s.push(exportar_md_citas(b.citas)) }
+            if n + 1 == b.parrafos.len() { s.push(exportar_md_citas(e, b.citas)) }
             s.push("\n\n")
         }
         for x in b.elementos {
@@ -44,19 +44,23 @@ priv fn exportar_md_seccion(mut s: str, x: Seccion, almohadillas: str) {
             s.push("\n")
         }
         if !b.elementos.is_empty() { s.push("\n") }
-        for p in b.puntos { s.push("- ${exportar_md(p.texto)}${exportar_md_citas(p.citas)}\n") }
+        for p in b.puntos { s.push("- ${exportar_md(p.texto)}${exportar_md_citas(e, p.citas)}\n") }
         if !b.puntos.is_empty() { s.push("\n") }
     }
 }
 
 /// ` \[1, fuente 3\]`: el número de la cita y dónde buscarla.
-priv fn exportar_md_citas(citas: Vec<Cita>) -> str {
+priv fn exportar_md_citas(e: Exportacion, citas: Vec<Cita>) -> str {
     let todas = ""
-    for c in citas { todas.push(" \\[${c.numero}, fuente ${c.fuente}\\]") }
+    for c in citas {
+        let marca = ""
+        if exportar_fuente(e, c.fuente) is .Some(n) && !pegada_marca(e.fuentes[n].ficha).is_empty() { marca = ", $TEXTO_PEGADO" }
+        todas.push(" \\[${c.numero}, fuente ${c.fuente}$marca\\]")
+    }
     todas
 }
 
-priv fn exportar_md_fuente(mut s: str, f: FuenteExportada) {
+priv fn exportar_md_fuente(mut s: str, e: Exportacion, f: FuenteExportada) {
     let x = f.ficha
     s.push("### ${x.numero}\\. ${exportar_md(x.titulo)}\n\n${exportar_md(exportar_ficha(x))}\n\n")
     if exportar_direccion(x.enlace) is .Some(d) { s.push("${exportar_md_enlace(d, d)}\n\n") }
@@ -80,7 +84,7 @@ priv fn exportar_md_fuente(mut s: str, f: FuenteExportada) {
         s.push("#### Guía de lecciones de la fuente ${x.numero}\n\n")
         for g in f.guia {
             s.push("##### ${g.titulo}\n\n")
-            exportar_md_seccion(mut s, g, "######")
+            exportar_md_seccion(mut s, e, g, "######")
         }
     }
     if !f.notas.notas.is_empty() {

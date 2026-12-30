@@ -239,8 +239,17 @@ def navegaciones(programas):
 # --- X ---
 
 X_LECTURA = "https://api.fxtwitter.com/2/status/"
-# El reto de DuckDuckGo, recortado, como llegó el 2026-12-30: con un 202.
-X_RETO = {"estado": 202, "cuerpo": '<form id="challenge-form"><div class="anomaly-modal__title">Unfortunately, bots use DuckDuckGo too.</div></form>'}
+YOU = "https://api.you.com/mcp/free"
+
+
+def you_respuesta(texto, con_eventos=True, **resto):
+    """Lo que contesta el MCP de You.com: a veces como eventos y a veces en JSON."""
+    mensaje = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": texto}], **resto}})
+    return {"cuerpo": f"event: message\ndata: {mensaje}\n\n" if con_eventos else mensaje}
+
+
+# Tal como llegó el 2026-12-30: con un 200.
+YOU_LIMITE = you_respuesta("Error: Rate limited by You.com API. Please try again later.", con_eventos=False)
 
 
 def x_clave(hace_dias=2, n=0):
@@ -253,16 +262,20 @@ def x_enlace(cuenta, clave):
 
 
 def x_consulta(consulta):
-    return "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(consulta, safe="")
+    return f"{YOU}#{consulta}"
+
+
+# Lo que You.com cuenta de cada página. Nada de esto se puede guardar.
+YOU_CONTENIDO = "Contenido de You.com que no se guarda"
 
 
 def x_busqueda(consulta, enlaces):
-    """La página de resultados de DuckDuckGo. Cada resultado repite su enlace, y codifica también los guiones."""
-    resultados = ""
-    for enlace in enlaces:
-        destino = "//duckduckgo.com/l/?uddg=" + urllib.parse.quote(enlace, safe="").replace("-", "%2D") + "&amp;rut=abc"
-        resultados += f'<a rel="nofollow" class="result__a" href="{destino}">x</a><a class="result__url" href="{destino}">x</a>'
-    return {x_consulta(consulta): {"cuerpo": f'<div id="links">{resultados or "<div class=no-results>No results.</div>"}</div>'}}
+    """Lo que encuentra You.com."""
+    web = [
+        {"url": enlace, "title": f"{YOU_CONTENIDO} (título)", "description": YOU_CONTENIDO, "snippets": [YOU_CONTENIDO], "page_age": "2026-12-20T00:00:00"}
+        for enlace in enlaces
+    ]
+    return {x_consulta(consulta): you_respuesta(json.dumps({"results": {"web": web}, "metadata": {"query": consulta}}))}
 
 
 def x_publicacion(clave, texto="Una idea", cuenta="Sodio_Lab", **cambios):

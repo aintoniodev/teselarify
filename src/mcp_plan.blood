@@ -9,11 +9,11 @@ Cómo hacer un buen plan:
 - Papers: términos cortos y en inglés, de 2 a 4 palabras. Se exigen todas.
 - Instagram: temas cortos; cada búsqueda da hasta 48 reels de cualquier fecha, así que con una antigüedad corta quedan menos. Algunos temas no dan ninguno: pon varias.
 - TikTok busca cuentas, no vídeos: encuentra unas 10 cuyo nombre se parece a la búsqueda y toma sus vídeos recientes cuya descripción lleva todas las palabras buscadas. Pon varias búsquedas de una a tres palabras, como se llamaría una cuenta del tema, y no cuentes con muchas fuentes. Si conoces cuentas buenas, ponlas en «cuentas».
-- X (canal «x») da pocas publicaciones, unas 2 por búsqueda: se buscan en DuckDuckGo y se leen en FxTwitter, sin cuenta. DuckDuckGo puede bloquear la búsqueda, a veces desde la primera: no dependas de este canal. Hace 10 búsquedas como mucho, contando las cuentas, y lee 30 publicaciones como mucho. Pon entre 3 y 8 búsquedas de dos a cuatro palabras, en español y en inglés, y pídele pocas fuentes. Si conoces publicaciones buenas, ponlas en «enlaces».
-- Reddit (canal «reddit») está desactivado porque pide cuenta: no cuentes con él.
+- X (canal «x») da unas 6 publicaciones por búsqueda: se encuentran con You.com y se leen en FxTwitter, sin cuenta. You.com puede limitar las búsquedas: no dependas de este canal. Hace 5 búsquedas como mucho, contando las cuentas, y lee 30 publicaciones como mucho; en 24 horas, 20 búsquedas entre todas las investigaciones (consultar_cuota dice cuántas quedan). Pon entre 2 y 5 búsquedas de dos a cuatro palabras, en español y en inglés, y pídele pocas fuentes. Si conoces publicaciones buenas, ponlas en «enlaces».
+- Reddit (canal «reddit») no se puede buscar ni leer, porque pide cuenta. Solo entran los hilos que el usuario abra en su navegador, copie y te dé con su dirección: ponlos en «pegadas», con su texto tal cual. No los escribas ni los resumas tú. Si un hilo importa, pídeselo.
 - Un vídeo de YouTube tarda unos 7 segundos en leerse, y sin cuenta YouTube deja leer unos 300 por hora."#
 
-const MCP_INICIAR_DESCRIPCION: str = "Inicia una investigación y devuelve su número sin esperar a que termine. Si ya hay una investigación reciente del mismo tema, con informe o en marcha, tampoco inicia un plan guardado: devuelve esa con «iniciada» a false, su estado y la fecha de su informe si lo tiene. Ofrécesela al usuario y, si quiere otra nueva, repite con «forzar». Con «id», inicia un plan guardado con planificar_investigacion, tal cual o con lo que corrijas aquí. Sin él, empieza directamente con el tema y lo que indiques. Recoge vídeos recientes de YouTube con sus métricas y su transcripción, papers de OpenAlex y arXiv con su resumen (canal «papers»), reels de Instagram sobre el tema, vídeos de TikTok de cuentas relacionadas con él, unas pocas publicaciones de X, y publicaciones de las cuentas y los enlaces de YouTube, TikTok, Instagram y X que se indiquen. Casi todos los papers están en inglés: para ellos conviene una búsqueda corta y en inglés. TikTok solo deja buscar cuentas: da vídeos recientes de las que se parecen a la búsqueda, no todos los del tema. X (canal «x») da unas 2 publicaciones por búsqueda y 30 como mucho: lo que falte lo cubren los demás canales. Reddit (canal «reddit») está desactivado porque pide cuenta: su parte de fuentes pasa a los demás canales."
+const MCP_INICIAR_DESCRIPCION: str = "Inicia una investigación y devuelve su número sin esperar a que termine. Si ya hay una investigación reciente del mismo tema, con informe o en marcha, tampoco inicia un plan guardado: devuelve esa con «iniciada» a false, su estado y la fecha de su informe si lo tiene. Ofrécesela al usuario y, si quiere otra nueva, repite con «forzar». Con «id», inicia un plan guardado con planificar_investigacion, tal cual o con lo que corrijas aquí. Sin él, empieza directamente con el tema y lo que indiques. Recoge vídeos recientes de YouTube con sus métricas y su transcripción, papers de OpenAlex y arXiv con su resumen (canal «papers»), reels de Instagram sobre el tema, vídeos de TikTok de cuentas relacionadas con él, unas pocas publicaciones de X, y publicaciones de las cuentas y los enlaces de YouTube, TikTok, Instagram y X que se indiquen. Casi todos los papers están en inglés: para ellos conviene una búsqueda corta y en inglés. TikTok solo deja buscar cuentas: da vídeos recientes de las que se parecen a la búsqueda, no todos los del tema. X (canal «x») da unas 6 publicaciones por búsqueda y 30 como mucho: lo que falte lo cubren los demás canales. Reddit (canal «reddit») tiene la búsqueda desactivada porque pide cuenta: solo entran los hilos que el usuario copie y pegue, en «pegadas», y su parte de fuentes pasa a los demás canales."
 
 const MCP_PLAN: str = r#"{"type":"object","properties":{
 "id":{"type":"integer","description":"Número de un plan guardado y sin iniciar. Sin él, se crea una investigación y hace falta «tema»."},
@@ -29,6 +29,7 @@ MCP_SIN_USAR,
 "idioma_fuentes":{"type":"string","description":"Admite solo fuentes en este idioma, como código: es, en. Vacío, cualquiera."},
 "cuentas":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"canal":{"type":"string","enum":CON_CUENTAS,"description":"La red de la cuenta."},"cuenta":{"type":"string","description":"Su nombre, con o sin @."}},"required":["canal","cuenta"],"additionalProperties":false},"description":"Cuentas de las que recoger sus publicaciones recientes, además de lo que se busque."},
 "enlaces":{"type":"array","maxItems":200,"items":{"type":"string"},"description":"Enlaces completos a vídeos o publicaciones de YouTube, TikTok, Instagram o X. Se recogen primero y sin pasar por los filtros, aunque sean antiguos."},
+"pegadas":{"type":"array","maxItems":10,"description":"Hilos de Reddit que el usuario ha abierto y copiado a mano. Cada uno es una fuente, entra aunque sea antiguo y no pasa por los filtros. Se marcan como «texto pegado por el usuario, sin comprobar». Teselarify no abre su dirección. Si se indica, sustituye a los que hubiera. Entre todos caben 600 KB.","items":MCP_PEGADA},
 "excluidos":{"type":"array","maxItems":50,"items":{"type":"string"},"description":"Palabras o frases que descartan una fuente si salen enteras en su título, autor, descripción o resumen."},
 "interaccion_minima":{"type":"integer","minimum":0,"default":0,"description":"Suma mínima de «me gusta» y comentarios. No se aplica a papers."},
 "videos":{"type":"integer","minimum":0,"maximum":25,"description":"Cuántos vídeos de YouTube ve Gemini. Si no se indica, se decide solo."},
@@ -38,6 +39,9 @@ MCP_SIN_USAR,
 
 const MCP_SIN_USAR: str = r#""sin_usar":{"type":"array","description":"Canales que no se usan y por qué. El motivo se enseña en el plan y en el informe.","items":{"type":"object","properties":{"canal":{"type":"string"},"motivo":{"type":"string","description":"En una frase."}},"required":["canal","motivo"],"additionalProperties":false}}"#
 
+/// Los campos de un hilo pegado. En `estudiar_url` la dirección va aparte.
+const MCP_PEGADA_CAMPOS: str = r#""texto":{"type":"string","description":"El texto copiado del hilo, tal cual: hasta 200 KB. No se corta: si no cabe, se rechaza."},"titulo":{"type":"string","description":"Si falta, sale de la dirección o de la primera línea."},"autor":{"type":"string","description":"Quien abrió el hilo. Si no se sabe, no lo pongas."},"fecha":{"type":"string","description":"Cuándo se publicó, como 2026-03-01. Si no se sabe, no la pongas."}"#
+
 /// Solo al iniciar. No forman parte del plan.
 const MCP_REPETIR: str = r#"
 "reciente_dias":{"type":"integer","minimum":0,"maximum":3650,"default":7,"description":"Días que vale una investigación anterior del mismo tema. Con 0, ninguna."},
@@ -46,7 +50,7 @@ const MCP_REPETIR: str = r#"
 @derive(std.Json)
 priv struct ArgumentosRepetir { reciente_dias: i64 = RECIENTE_DIAS, forzar: bool = false }
 
-const MCP_PLAN_CLAVES: [str; 18] = ["id", "tema", "objetivo", "profundidad", "max_fuentes", "canales", "por_canal", "sin_usar", "antiguedad", "orden", "idioma_fuentes", "cuentas", "enlaces", "excluidos", "interaccion_minima", "videos", "cuota_agotada", "idioma"]
+const MCP_PLAN_CLAVES: [str; 19] = ["id", "tema", "objetivo", "profundidad", "max_fuentes", "canales", "por_canal", "sin_usar", "antiguedad", "orden", "idioma_fuentes", "cuentas", "enlaces", "pegadas", "excluidos", "interaccion_minima", "videos", "cuota_agotada", "idioma"]
 const MCP_PLAN_CLAVES_DE_CANAL: [str; 4] = ["canal", "motivo", "fuentes", "busquedas"]
 
 /// Los valores que admite cada campo salen de donde se comprueban.
@@ -54,6 +58,7 @@ priv fn mcp_plan_esquema() -> str {
     let con_cuentas: Vec<str> = []
     for canal in CANALES { if canal_rasgos(canal).cuenta_maxima > 0 { con_cuentas.push(canal.clone()) } }
     MCP_PLAN.replace("MCP_SIN_USAR", MCP_SIN_USAR)
+        .replace("MCP_PEGADA", r#"{"type":"object","properties":{"url":{"type":"string","description":"La dirección completa del hilo: https://www.reddit.com/r/COMUNIDAD/comments/ID/…"},CAMPOS},"required":["url","texto"],"additionalProperties":false}"#.replace("CAMPOS", MCP_PEGADA_CAMPOS))
         .replace("\"enum\":PROFUNDIDADES", "\"enum\":${opcion_enum(PROFUNDIDADES[..])}")
         .replace("\"enum\":ANTIGUEDADES", "\"enum\":${opcion_enum(ANTIGUEDADES[..])}")
         .replace("\"enum\":ORDENES", "\"enum\":${opcion_enum(ORDENES[..])}")
@@ -74,6 +79,8 @@ fn mcp_herramienta_iniciar() -> mcp.Tool fails { mcp.Error } {
 
 @derive(std.Json)
 priv struct PlanLeido {
+    /// Solo si hay hilos pegados: sus títulos y autores son de terceros.
+    aviso: str
     id: i64
     estado: str
     tema: str
@@ -90,7 +97,7 @@ priv fn mcp_cambios(llamada: mcp.Tool.Call, ademas: Vec<str>) -> CambiosDePlan f
     let conocidas = MCP_PLAN_CLAVES.to_vec()
     for clave in ademas { conocidas.push(clave.clone()) }
     mcp_claves(todo, conocidas, "")?
-    for (clave, suyas) in [("por_canal", MCP_PLAN_CLAVES_DE_CANAL.to_vec()), ("sin_usar", ["canal", "motivo"].to_vec())] {
+    for (clave, suyas) in [("por_canal", MCP_PLAN_CLAVES_DE_CANAL.to_vec()), ("sin_usar", ["canal", "motivo"].to_vec()), ("pegadas", ["url", "texto", "titulo", "autor", "fecha"].to_vec())] {
         let .Ok(lista) = try todo.get(clave) else { continue }
         if lista is .List { items } {
             for i in 0..items.len() { mcp_claves(items.get(i), suyas, " en $clave")? }
@@ -144,5 +151,5 @@ fn mcp_completar_plan(llamada: mcp.Tool.Call, id: i64) -> PlanLeido needs { Alma
 
 fn mcp_leer_plan(id: i64) -> PlanLeido needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
     let .Some(g) = Almacen.plan(id)? else { fail ErrorDeUso { motivo: "No existe la investigación $id." } }
-    PlanLeido { id, estado: g.estado.clone(), tema: g.tema.clone(), peticion: g.peticion.clone(), estimacion: estimacion_de(g.tema, g.peticion)? }
+    PlanLeido { aviso: if g.peticion.pegadas.is_empty() { "" } else { AVISO_DE_TERCEROS.clone() }, id, estado: g.estado.clone(), tema: g.tema.clone(), peticion: pegadas_resumidas(g.peticion), estimacion: estimacion_de(g.tema, g.peticion)? }
 }

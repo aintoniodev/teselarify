@@ -31,7 +31,7 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Get, "/investigaciones", RUTA_LISTA, .Worker {})?
         b.add_with_plan(.Get, "/panel.js", RUTA_GUION, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}", RUTA_INVESTIGACION, .Worker {})?
-        b.add_with_plan(.Post, "/estudios", RUTA_ESTUDIAR, .Worker {})?
+        b.add(.Post, "/estudios", RUTA_ESTUDIAR, http.RoutePolicy { body_plan: .Worker {}, max_body: .Some(FORMULARIO_MAXIMO) })?
         b.add_with_plan(.Post, "/investigaciones/{id}/cancelar", RUTA_CANCELAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/terminar", RUTA_TERMINAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/videos", RUTA_REPETIR_VIDEOS, .Worker {})?
@@ -42,9 +42,10 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Post, "/investigaciones/{id}/fuentes/{numero}/guia", RUTA_PEDIR_GUIA, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/fuentes/{numero}/guia/rehacer", RUTA_REHACER_GUIA, .Worker {})?
         b.add_with_plan(.Get, "/planes/nuevo", RUTA_PLAN_NUEVO, .Worker {})?
-        b.add_with_plan(.Post, "/planes", RUTA_CREAR_PLAN, .Worker {})?
+        // Un formulario con hilos pegados pasa del tope general, de 1 MiB.
+        b.add(.Post, "/planes", RUTA_CREAR_PLAN, http.RoutePolicy { body_plan: .Worker {}, max_body: .Some(FORMULARIO_MAXIMO) })?
         b.add_with_plan(.Get, "/planes/{id}", RUTA_PLAN, .Worker {})?
-        b.add_with_plan(.Post, "/planes/{id}", RUTA_CAMBIAR_PLAN, .Worker {})?
+        b.add(.Post, "/planes/{id}", RUTA_CAMBIAR_PLAN, http.RoutePolicy { body_plan: .Worker {}, max_body: .Some(FORMULARIO_MAXIMO) })?
         b.add_with_plan(.Get, "/investigaciones/{id}/exportar", RUTA_EXPORTAR, .Worker {})?
         b.add_with_plan(.Get, "/api/investigaciones", RUTA_API_INVESTIGACIONES, .Worker {})?
         b.add_with_plan(.Get, "/programas", RUTA_PROGRAMAS, .Worker {})?

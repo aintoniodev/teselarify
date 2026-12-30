@@ -137,13 +137,15 @@ priv fn exportar_html_citas(e: Exportacion, citas: Vec<Cita>) -> html.Html {
     for c in citas {
         let titulo = ""
         let idioma = ""
+        let marca = ""
         if exportar_fuente(e, c.fuente) is .Some(n) {
             titulo = texto_recortar(e.fuentes[n].ficha.titulo, 120)
             idioma = e.fuentes[n].ficha.idioma_texto.clone()
+            marca = pegada_marca(e.fuentes[n].ficha)
         }
         let minuto = if c.inicio_ms.is_some() { " · ${panel_minuto(c.inicio_ms)}" } else { "" }
         filas.push(html"""
-<li id="cita-${c.numero}"><a href="#fragmento-${c.numero}">[${c.numero}]</a> <q dir="auto" lang="$idioma">${c.texto}</q> <span class="ficha">Fuente ${c.fuente}: <bdi>$titulo</bdi>$minuto</span></li>
+<li id="cita-${c.numero}"><a href="#fragmento-${c.numero}">[${c.numero}]</a> <q dir="auto" lang="$idioma">${c.texto}</q> <span class="ficha">Fuente ${c.fuente}: <bdi>$titulo</bdi>$minuto$marca</span></li>
 """)
     }
     html"<ul class='citas'>$filas</ul>"
@@ -177,7 +179,7 @@ priv fn exportar_html_fuente(e: Exportacion, f: FuenteExportada, abierto: bool) 
                 .None => html.Html.empty(),
             }
             filas.push(html"""
-<li><p class="ficha">$origen en$vueltas$minuto</p>
+<li><p class="ficha">$origen en$vueltas$minuto${pegada_marca(x)}</p>
 <p dir="auto" lang="${x.idioma_texto}">${g.antes}<mark>${g.texto}</mark>${g.despues}</p></li>
 """)
         }
@@ -219,7 +221,7 @@ $partes
 pub fn exportar_ficha(f: Fuente) -> str {
     let fecha = f.publicada_en ?? "fecha desconocida"
     let texto = if f.tipo_texto.is_empty() { f.sin_texto.clone() } else { "${f.tipo_texto} (${f.idioma_texto})" }
-    "${canal_titulo(f.canal)} · ${f.autor} · $fecha · ${panel_metricas(f)} · $texto"
+    "${canal_titulo(f.canal)} · ${fuente_autor(f)} · $fecha · ${panel_metricas(f)} · $texto"
 }
 
 /// La dirección va también escrita, para leerla en papel.
