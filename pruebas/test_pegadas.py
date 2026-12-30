@@ -59,7 +59,7 @@ class PorMcp(ConPegadas):
             uno,
             {
                 "numero": 1, "canal": "reddit", "titulo": "merece la pena el sodio", "autor": "pepe", "enlace": ENLACE, "publicada_en": "2020-03-01",
-                "metricas": nada, "duracion_s": None, "tipo_texto": MARCA, "idioma_texto": "sin indicar", "sin_texto": "",
+                "metricas": nada, "duracion_s": None, "tipo_texto": MARCA, "idioma_texto": "sin indicar", "sin_texto": "", "ronda": 1,
             },
         )
         self.assertEqual((dos["titulo"], dos["autor"], dos["publicada_en"], dos["metricas"]), ("Primera línea 2", "", None, nada))

@@ -1,0 +1,42 @@
+/// Las rutas de las rondas y de los informes anteriores.
+namespace teselarify
+
+const RUTA_RONDA_NUEVA: u32 = 51
+const RUTA_ABRIR_RONDA: u32 = 52
+const RUTA_VERSION: u32 = 53
+
+/// El formulario. `motivo` y `busqueda` pueden venir en la dirección: lo rellenan y nada más.
+priv fn servidor_ronda_nueva(id: i64, req: http.Request) -> http.Response needs { Almacen } {
+    try {
+        let .Some(i) = Almacen.investigacion(id)? else { return servidor_pagina(.Ok(.None)) }
+        if rondas_no_se_abre(i) is .Some(motivo) { return http.Response.html(422, panel_aviso("No se puede abrir otra ronda", "Esta investigación $motivo.")) }
+        let motivo = texto_recortar(servidor_consulta(req, "motivo"), MOTIVO_MAXIMO)
+        http.Response.html(200, panel_ronda_nueva(i, panel_ronda_campos(i, motivo, texto_recortar(servidor_consulta(req, "busqueda"), PLAN_BUSQUEDA_MAXIMA)), ""))
+    } catch {
+        FalloAlmacen { motivo } => http.Response.html(500, panel_aviso("No se pudo leer lo guardado", motivo)),
+    }
+}
+
+/// La abre. Si algo no vale, devuelve el formulario con el motivo y tal como estaba escrito.
+priv fn servidor_abrir_ronda(id: i64, cuerpo: [u8]) -> http.Response needs { Almacen } {
+    let texto = (std.text.from_utf8_slice(cuerpo) ?? "").clone()
+    let .Ok(campos) = try http.parse_query_pairs(texto) else {
+        return http.Response.html(400, panel_aviso("No se entiende el formulario", "Vuelve atrás y envíalo otra vez."))
+    }
+    try {
+        let .Some(i) = Almacen.investigacion(id)? else { return servidor_pagina(.Ok(.None)) }
+        try { rondas_abrir(i, panel_ronda_leer(campos)?)? } catch {
+            PeticionNoValida { motivo } => return http.Response.html(422, panel_ronda_nueva(i, campos, motivo)),
+            _ => ?,
+        }
+        http.Response.empty(303).with_header("Location", "/investigaciones/$id")
+    } catch {
+        FalloAlmacen { motivo } => http.Response.html(500, panel_aviso("No se pudo abrir la ronda", motivo)),
+    }
+}
+
+priv fn servidor_version(id: i64, version: i64) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+    let .Some(i) = Almacen.investigacion(id)? else { return .None }
+    let .Some(g) = Almacen.informe_anterior(id, version)? else { return .None }
+    .Some(panel_version(i, version, g, Almacen.fuentes(id, 1, 1000)?.fuentes))
+}

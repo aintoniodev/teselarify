@@ -68,6 +68,7 @@ class Recoger(PruebaConServidor):
                 "tipo_texto": "subtítulos",
                 "idioma_texto": "es",
                 "sin_texto": "",
+                "ronda": 1,
             },
         )
         self.assertRegex(fuentes[1]["publicada_en"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")

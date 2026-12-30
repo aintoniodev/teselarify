@@ -1,0 +1,93 @@
+/// Las preguntas del informe: qué se quería saber, qué ha quedado contestado y qué no.
+///
+/// Es una sección opcional. De lo que falta en ella sale el motivo de la ronda siguiente.
+namespace teselarify
+
+const PREGUNTA_CONTESTADA: str = "contestada"
+const PREGUNTA_A_MEDIAS: str = "a medias"
+const PREGUNTA_ABIERTA: str = "abierta"
+
+@derive(std.Json)
+pub struct Pregunta {
+    pub pregunta: str = ""
+    /// contestada, a medias o abierta.
+    pub estado: str = ""
+    /// Lo que se sabe. Puede ir vacía si está abierta.
+    pub respuesta: str = ""
+    /// Lo que queda por saber. Vacía si está contestada.
+    pub falta: str = ""
+    pub citas: Vec<Cita> = []
+}
+
+pub fn Pregunta.cerrada(p: Pregunta) -> bool { p.estado == PREGUNTA_CONTESTADA }
+
+/// Una abierta puede no tener nada que citar.
+pub fn Pregunta.pide_citas(p: Pregunta) -> bool { p.estado != PREGUNTA_ABIERTA || !p.citas.is_empty() }
+
+/// Cuántas quedan sin contestar del todo.
+pub fn preguntas_sin_cerrar(i: Informe) -> u64 {
+    let quedan: u64 = 0
+    for p in i.preguntas { if !p.cerrada() { quedan += 1 } }
+    quedan
+}
+
+fn preguntas_quedan(cuantas: u64) -> str { if cuantas == 1 { "Queda 1 pregunta sin cerrar" } else { "Quedan $cuantas preguntas sin cerrar" } }
+
+/// El motivo de la ronda que la contestaría.
+fn pregunta_motivo(p: Pregunta) -> str { if p.falta.is_empty() { p.pregunta.clone() } else { "${p.pregunta} Falta: ${p.falta}" } }
+
+priv fn preguntas_revisar(mut errores: Vec<ErrorDeInforme>, preguntas: Vec<Pregunta>) {
+    for n in 0..preguntas.len() {
+        let p = preguntas[n]
+        let parte = informe_parte("preguntas", n)
+        if !(p.cerrada() || p.estado == PREGUNTA_A_MEDIAS || p.estado == PREGUNTA_ABIERTA) {
+            errores.push(informe_error(parte, "«estado» tiene que ser contestada, a medias o abierta."))
+        }
+        informe_exigir(mut errores, parte, [("pregunta", p.pregunta.clone())])
+        if p.estado != PREGUNTA_ABIERTA { informe_exigir(mut errores, parte, [("respuesta", p.respuesta.clone())]) }
+        if !p.cerrada() { informe_exigir(mut errores, parte, [("falta", p.falta.clone())]) }
+    }
+}
+
+/// La sección en el panel, o nada si el informe no la lleva. Con `ofrecer`, cada una sin cerrar enlaza
+/// al formulario de otra ronda.
+fn panel_preguntas(i: DetalleInvestigacion, version: i64, preguntas: Vec<Pregunta>, fuentes: Vec<Fuente>, s: Option<Senalado>, ofrecer: bool) -> html.Html {
+    if preguntas.is_empty() { return html.Html.empty() }
+    let quedan = preguntas_sin_cerrar(Informe { preguntas: preguntas.clone() })
+    let partes: Vec<html.Html> = []
+    for n in 0..preguntas.len() {
+        let p = preguntas[n]
+        let parte = "preguntas-${n + 1}"
+        let respuesta = if p.respuesta.is_empty() { html.Html.empty() } else { html"<p>${panel_senalado(s, parte, 1, p.respuesta)}</p>" }
+        let falta = if p.falta.is_empty() { html.Html.empty() } else { html"<p><span class='estado'>Falta:</span> ${panel_senalado(s, parte, 2, p.falta)}</p>" }
+        let ronda = if p.cerrada() || !ofrecer { html.Html.empty() } else { html"<p><a class='boton' href='${panel_ronda_ruta(i.id, pregunta_motivo(p), p.pregunta)}'>Abrir otra ronda</a></p>" }
+        partes.push(html"""
+        <h3>${panel_senalado(s, parte, 0, p.pregunta)} <span class="prioridad">${p.estado}</span></h3>
+        $respuesta
+        $falta
+        ${panel_citas(i.id, version, p.citas, fuentes)}
+        $ronda
+        """)
+    }
+    html"""
+        <section id="preguntas">
+        <h2>Preguntas</h2>
+        <p>${if quedan == 0 { "Todas contestadas." } else { "${preguntas_quedan(quedan)} de ${preguntas.len()}." }}</p>
+        $partes
+        </section>
+        """
+}
+
+/// Lo mismo, para exportar.
+fn exportar_preguntas(preguntas: Vec<Pregunta>) -> Seccion {
+    let bloques: Vec<Bloque> = []
+    for p in preguntas {
+        // Las citas van tras el último párrafo.
+        let parrafos: Vec<Parrafo> = []
+        if !p.falta.is_empty() { parrafos.push(Parrafo { etiqueta: "Falta", texto: p.falta.clone() }) }
+        if !p.respuesta.is_empty() { parrafos.push(Parrafo { etiqueta: if parrafos.is_empty() { "" } else { "Lo que se sabe" }, texto: p.respuesta.clone() }) }
+        bloques.push(Bloque { titulo: p.pregunta.clone(), detalle: p.estado.clone(), parrafos, citas: p.citas.clone() })
+    }
+    let quedan = preguntas_sin_cerrar(Informe { preguntas: preguntas.clone() })
+    Seccion { clave: "preguntas", titulo: "Preguntas", nota: if quedan == 0 { "Todas contestadas." } else { "${preguntas_quedan(quedan)} de ${preguntas.len()}." }, bloques }
+}

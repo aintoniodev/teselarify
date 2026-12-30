@@ -29,6 +29,7 @@ ${exportar_html_seccion(e, s, 3)}
     for c in canales { opciones.push(html"<option>$c</option>") }
     let objetivo = if e.objetivo.is_empty() { html.Html.empty() } else { html"<p>${e.objetivo}</p>" }
     let incompleta = if e.incompleta { html"<p class='aviso'>La investigación terminó incompleta. <a href='#huecos'>Qué falta</a></p>" } else { html.Html.empty() }
+    let aviso = if e.aviso.is_empty() { html.Html.empty() } else { html"<p class='aviso'>${e.aviso}</p>" }
     let textos = if e.con_textos {
         "Incluye los textos completos de las fuentes, que son de sus autores: compartirlos puede no estar permitido."
     } else {
@@ -51,6 +52,7 @@ ${html.Html.raw_trusted("<style>$EXPORTAR_ESTILO</style>")}
 <h1>${e.tema}</h1>
 $objetivo
 $incompleta
+$aviso
 <p class="ficha">$textos</p>
 <p class="botones" data-con-guion hidden><button type="button" id="tema">Cambiar el tema</button> <button type="button" id="imprimir">Imprimir o guardar como PDF</button></p>
 </header>

@@ -3,7 +3,8 @@
 ///     planificada → en cola → recogiendo → viendo vídeos → redactando → completa
 ///
 /// Puede acabar también «incompleta» (se acabó la cuota de Gemini, y admite informe), «fallida» o
-/// «cancelada». Se guardan y se enseñan con estas palabras.
+/// «cancelada». Otra ronda la lleva de «redactando», «completa» o «incompleta» a «en cola», y si no
+/// trae nada vuelve de donde salió. Se guardan y se enseñan con estas palabras.
 namespace teselarify
 
 const PLANIFICADA: str = "planificada"
@@ -11,10 +12,10 @@ const PLANIFICADA: str = "planificada"
 /// Todavía se están reuniendo sus fuentes: cambia sola y no admite informe.
 pub fn estado_reuniendo(estado: str) -> bool { estado == "en cola" || estado == "recogiendo" || estado == "viendo vídeos" }
 
-/// Ya tiene lo que va a tener y se puede entregar su informe, si no lo tiene.
+/// Ha terminado de reunir y se puede entregar su informe, si no lo tiene.
 pub fn estado_admite_informe(estado: str) -> bool { estado == "redactando" || estado == "incompleta" }
 
-/// Ya no cambia, salvo por el informe de una incompleta.
+/// Ya no cambia sola: solo con el informe de una incompleta o con otra ronda.
 pub fn estado_final(estado: str) -> bool { estado == "completa" || estado == "incompleta" || estado == "fallida" || estado == "cancelada" }
 
 /// Lo mismo que `estado_final`, para una consulta.

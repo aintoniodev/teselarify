@@ -73,6 +73,7 @@ Con [Claude Code](https://code.claude.com/docs/en/setup) o [Codex](https://learn
 | Recoger con el plan que has escrito y redactar el informe | «Usar este plan y redactar el informe» |
 | Redactar el informe de algo ya recogido, o de lo que se está recogiendo | La página de la investigación |
 | Cambiar un informe por otro, con las mismas fuentes | «Redactar de nuevo», debajo del informe |
+| Poner al día el informe después de [otra ronda](#abrir-otra-ronda) | La página de la investigación |
 | Escribir una guía | La página de la guía o la del estudio |
 
 - Usa tu suscripción. No reciben ninguna clave de API, para que no se cobre aparte, y si han iniciado sesión con una se rechazan.
@@ -82,6 +83,7 @@ Con [Claude Code](https://code.claude.com/docs/en/setup) o [Codex](https://learn
 - Solo cuenta lo que entrega y pasa la comprobación. Si termina sin entregar, se intenta una vez más; si vuelve a fallar, el panel dice por qué y deja repetirlo. Sin sesión, sin cuota, sin programa o con un modelo que no existe, da el comando o el enlace para arreglarlo. Si usas `CLAUDE_CONFIG_DIR` o `CODEX_HOME`, Teselarify tiene que arrancar con esa misma variable; sin ella no encuentra tu sesión.
 - Al proponer un plan, el agente solo rellena lo que has dejado abierto: el reparto, las búsquedas y los motivos de los canales que marcaste. No cambia tus canales, filtros ni límites. Puede dejar un canal sin usar o sugerir otro, siempre con su motivo, y tú decides.
 - Si pides el informe o inicias la recogida mientras un agente prepara el plan, ese agente se detiene. También se detiene si otro agente entrega antes el informe o la guía que se le había encargado.
+- Un agente iniciado desde el panel no abre rondas por su cuenta: dice en el informe qué falta y tú decides.
 - «Detener al agente» acaba con él y con todos sus procesos; lo recogido se conserva. Cancelar la investigación también lo detiene. Si Teselarify se cierra, al volver acaba con el que quedara y repite el encargo.
 
 Qué puede hacer cada uno está en [Seguridad](#seguridad).
@@ -107,15 +109,16 @@ mkdir -p ~/.claude/skills && ln -s "$PWD/skills/investigar" ~/.claude/skills/inv
 | `estimar_investigacion` | Vuelve a estimar un plan guardado |
 | `iniciar_investigacion` | Inicia un plan guardado, con `id`, o empieza directamente con un `tema`. Admite los mismos campos que el plan. Si ya hay [otra reciente o en marcha del mismo tema](#repetir-un-tema), la devuelve en vez de empezar |
 | `consultar_cuota` | Cuota gratuita que queda hoy de Gemini, OpenAlex y You.com, si se conoce |
-| `consultar_investigacion` | Estado, avance de cada canal, qué vídeos se ven y por qué, y qué no se pudo recoger |
-| `cancelar_investigacion` | La detiene y conserva lo recogido |
+| `consultar_investigacion` | Estado, avance de cada canal, [rondas](#abrir-otra-ronda), qué vídeos se ven y por qué, y qué no se pudo recoger |
+| `cancelar_investigacion` | La detiene y conserva lo recogido. Con [otra ronda](#abrir-otra-ronda) en marcha, solo cancela la ronda |
 | `volver_a_ver_videos` | Pide otra vez a Gemini los [vídeos que faltaron](#ver-los-vídeos), sin recoger nada |
+| `ampliar_investigacion` | Abre [otra ronda](#abrir-otra-ronda) para lo que quedó sin contestar, también después del informe |
 | `terminar_con_lo_que_haya` | Deja de esperar a [Gemini](#ver-los-vídeos). La investigación queda «incompleta» y admite el informe con lo que haya |
-| `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
+| `listar_fuentes` | Fuentes con su ronda, autor, fecha, métricas y enlace, de 50 en 50 |
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
 | `leer_paper_entero` | Descarga el [texto completo](#leer-un-paper-entero) de un paper de arXiv que ya es fuente, y dice cuántos tramos y apartados tiene |
 | `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
-| `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores. Con `rehacer` sustituye el que ya haya |
+| `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores. Después de una ronda admite otro; sin nada nuevo, hace falta `rehacer` |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
 | `exportar_informe` | Da dónde descargar el informe en HTML, PDF o Markdown, o el Markdown por partes |
 | `buscar` | Busca en informes, guías, texto de las fuentes y notas de los vídeos vistos, con enlace al fragmento |
@@ -267,6 +270,24 @@ Con `leer_paper_entero`, un agente pide el texto completo de un paper que ya es 
 - Respeta las [normas de arXiv](https://arxiv.org/robots.txt): 15 segundos entre dos descargas, también tras un reinicio, y una sola conexión a la vez, contando las búsquedas. Si hay que esperar más de 25 segundos, contesta cuándo volver a llamar. Caben 5 papers en la cola.
 - Caben 20 MB por paper y 3 MB de texto. Si se pasa, no se guarda nada y lo dice.
 
+## Abrir otra ronda
+
+Una investigación no se cierra con el informe. Mientras quede algo por contestar puedes abrir otra **ronda**: una búsqueda más, pequeña y con un motivo, que añade sus fuentes a las que ya hay. La recogida original es la ronda 1.
+
+Se abre con «Abrir otra ronda», en la página de la investigación o en cada [pregunta](#preguntas) sin cerrar, que rellena el motivo por ti. Nada empieza hasta que pulsas «Abrir la ronda». Un agente usa `ampliar_investigacion`. Teselarify no abre ninguna por su cuenta.
+
+- Se puede en «redactando», «completa» e «incompleta», no en un estudio ni con otra ronda en marcha.
+- **Solo busca lo de esa ronda.** No repite las búsquedas anteriores ni vuelve a recoger lo que ya se recogió o se descartó, tampoco si das su enlace. Lo que falló sí se puede volver a intentar.
+- **Las fuentes nuevas se numeran a continuación**, así que las citas del informe no se mueven.
+- Vale cualquier canal, también uno que no se usó antes; no Reddit, donde solo entran [hilos pegados](#pegar-un-hilo-de-reddit) al planificar. Se admite desde 1 fuente. En el formulario del panel las búsquedas son las mismas para todos los canales que marques y las fuentes se reparten entre ellos; un agente puede dar a cada canal las suyas.
+- Entre todas las rondas caben 1.000 fuentes. En X, 5 búsquedas y 30 publicaciones.
+- Al acabar ve solo los vídeos nuevos y queda en «redactando», a la espera de otro informe. Si prefieres el que había, «Dejar el informe como está».
+- **Mientras dura, el informe anterior se lee y se descarga**, con un aviso de que hay una ronda nueva. Después se admite otro sin pedir `rehacer`.
+- **Si no trae nada, falla o la cancelas, no se pierde nada**: la investigación vuelve a como estaba, con su informe, y la página dice qué pasó. Si ya había traído alguna fuente, se queda.
+- Si se cierra Teselarify a mitad, al arrancar la ronda continúa.
+
+La página enseña cada ronda con su motivo, su fecha, lo que buscó y las fuentes que trajo, y «Versiones del informe» guarda los anteriores, con su fecha y la ronda hasta la que llegaban.
+
 ## Ver los vídeos
 
 La transcripción no recoge lo que solo sale en pantalla: una gráfica, un menú, una demostración. Para eso, Gemini ve algunos vídeos de YouTube y anota qué aparece y en qué momento.
@@ -311,6 +332,12 @@ Lo redacta el agente y lo comprueba Teselarify. Tiene veredicto, acciones, playb
 - Caben 2.000 citas y 4 MiB.
 
 Que una cita exista prueba de dónde sale la afirmación, no que la fuente tenga razón ni que el agente la haya entendido bien.
+
+### Preguntas
+
+El informe puede llevar una lista de preguntas, cada una «contestada», «a medias» o «abierta», con su respuesta y lo que falta para cerrarla. Las contestadas y las a medias llevan citas; las que no están contestadas dicen qué falta. Van justo detrás del veredicto, en el panel y en las descargas, con cuántas quedan sin cerrar. La página también lo dice junto a «Completa»: hay informe, pero no está todo contestado.
+
+La sección es opcional. Los informes guardados antes de que existiera siguen igual.
 
 ### Menciones y orígenes
 
@@ -420,9 +447,11 @@ Cuando ya hay informe se ocultan las que parecen ruido, y se dice cuántas son y
 3. Tiene menos de 50 vistas. Si no se conocen, esta regla no cuenta.
 4. Repite palabra por palabra el texto de otra que sí se enseña.
 
-Una fuente citada en el informe no se oculta nunca. «Enseñar lo que parece ruido» las muestra todas, cada una con su motivo. La búsqueda en su texto no oculta nada.
+Una fuente citada en el informe no se oculta nunca, ni una que llegó en una ronda posterior a él. «Enseñar lo que parece ruido» las muestra todas, cada una con su motivo. La búsqueda en su texto no oculta nada.
 
 ## Repetir un tema
+
+Para seguir con lo que quedó sin contestar no hace falta repetirlo: [abre otra ronda](#abrir-otra-ronda).
 
 Si se pide un tema que ya se está investigando, o que tiene un informe de los últimos 7 días, no se inicia nada: se devuelve esa investigación, con su estado y la fecha del informe. También vale una incompleta; no, una cancelada, una fallida ni un estudio. Tampoco si es un plan guardado: su estimación lo avisa y el panel pide confirmarlo. Con `forzar` se investiga de nuevo, y con `reciente_dias` se cambian los días.
 
@@ -486,6 +515,7 @@ El principio de cada archivo de `src/` dice qué hace. El nombre empieza por la 
 | `mcp*`, `credencial` | Las herramientas para agentes. `mcp_encargo` y `credencial` limitan lo que puede hacer uno iniciado desde el panel |
 | `peticion`, `opciones`, `plan`, `filtros`, `estimacion`, `parecidas` | Qué se pide, cómo se reparte, qué se descarta, cuánto tarda y si ya está hecho |
 | `recogida`, `estados`, `tareas` | La recogida de principio a fin, los estados de una investigación y lo común de las tareas de fondo |
+| `rondas`, `preguntas` | Abrir otra ronda en una investigación, y las preguntas del informe que dicen qué falta |
 | `canales`, `elegidas`, `desactivados` | Lista de canales y en qué se diferencian, cuentas y enlaces concretos, y canales que no se usan |
 | `pegadas`, `panel_pegadas` | Los hilos de Reddit que pega el usuario |
 | `youtube`, `papers`, `tiktok`, `instagram`, `x`, `you`, `descarga`, `navegador` | Cada canal, y las páginas que se bajan con `curl` o se abren con Chromium |

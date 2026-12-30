@@ -1,0 +1,191 @@
+/// Las rondas de una investigación: la primera es la que se pidió, y se puede abrir otra cuando
+/// queda algo por contestar, también después del informe.
+///
+/// Teselarify no abre ninguna por su cuenta: lo decide el agente o el usuario. Una ronda pasa por los
+/// mismos estados que la primera, pero solo busca lo suyo y numera sus fuentes a continuación.
+namespace teselarify
+
+const RONDA_EN_MARCHA: str = "en marcha"
+const RONDA_TERMINADA: str = "terminada"
+const RONDA_SIN_RESULTADOS: str = "sin resultados"
+const RONDA_CANCELADA: str = "cancelada"
+
+@derive(std.Json)
+pub struct Ronda {
+    pub numero: i64
+    /// en marcha, terminada, sin resultados, fallida o cancelada.
+    pub estado: str
+    /// Qué se quería contestar. En la primera, el objetivo.
+    pub motivo: str
+    pub creada_en: str
+    /// Por qué acabó así, si hace falta explicarlo.
+    pub resultado: str
+    /// Las fuentes que se pidieron y las que trajo, con el número de la primera y de la última.
+    pub pedidas: i64
+    pub fuentes: i64
+    pub primera_fuente: Option<i64>
+    pub ultima_fuente: Option<i64>
+    pub canales: Vec<str>
+    pub por_canal: Vec<PlanDeCanal>
+    pub cuentas: Vec<Cuenta>
+    pub enlaces: Vec<str>
+    pub antiguedad: str
+    pub videos: Option<i64>
+}
+
+/// Si acabó sin terminar bien: la investigación volvió a como estaba.
+pub fn Ronda.fallo(r: Ronda) -> bool { r.estado != RONDA_EN_MARCHA && r.estado != RONDA_TERMINADA }
+
+/// Lo que lleva la ronda en marcha, para quien recoge.
+pub struct AvanceDeRonda {
+    pub peticion: Peticion
+    pub fuentes: i64
+    pub canales: Vec<CanalDeInvestigacion>
+}
+
+/// Un informe que se sustituyó por otro.
+@derive(std.Json)
+pub struct VersionDeInforme {
+    pub version: i64
+    /// Hasta qué ronda llegaban las fuentes que tenía.
+    pub ronda: i64
+    pub creado_en: str
+}
+
+/// Lo que se pide para abrir una ronda.
+@derive(std.Json)
+pub struct CambiosDeRonda {
+    pub motivo: str = ""
+    pub por_canal: Vec<PlanDeCanal> = []
+    pub cuentas: Vec<Cuenta> = []
+    pub enlaces: Vec<str> = []
+    pub antiguedad: Option<str> = .None
+    pub videos: Option<i64> = .None
+}
+
+priv fn rondas_de(p: Peticion, estado: str, resultado: str, creada_en: str) -> Ronda {
+    Ronda {
+        numero: p.ronda, estado: estado.clone(), motivo: p.objetivo.clone(), creada_en: creada_en.clone(), resultado: resultado.clone(),
+        pedidas: p.max_fuentes, fuentes: 0, primera_fuente: .None, ultima_fuente: .None,
+        canales: p.canales.clone(), por_canal: p.por_canal.clone(), cuentas: p.cuentas.clone(), enlaces: p.enlaces.clone(),
+        antiguedad: p.antiguedad.clone(), videos: p.videos,
+    }
+}
+
+priv fn rondas_juntar_canal(a: CanalDeInvestigacion, b: CanalDeInvestigacion) -> CanalDeInvestigacion {
+    let c = a.clone()
+    c.terminado = a.terminado && b.terminado
+    c.pedidas += b.pedidas
+    c.recogidas += b.recogidas
+    c.descartadas += b.descartadas
+    c.fallidas += b.fallidas
+    c.motivo = "${a.motivo} ${b.motivo}".trim().clone()
+    for d in b.descartes {
+        let ya = false
+        for n in 0..c.descartes.len() {
+            if c.descartes[n].motivo == d.motivo { c.descartes[n].cuantas += d.cuantas; ya = true }
+        }
+        if !ya { c.descartes.push(d.clone()) }
+    }
+    if a.estado != b.estado { c.estado = if c.terminado && c.recogidas < c.pedidas { "corto" } else { "activo" } }
+    c
+}
+
+// --- Cómo está ---
+
+/// Si se está recogiendo una ronda posterior a la primera.
+pub fn ronda_en_marcha(i: DetalleInvestigacion) -> bool { i.ronda > 1 && estado_reuniendo(i.estado) }
+
+/// Si hay fuentes que llegaron después del informe. Sin informe, no.
+pub fn rondas_sin_contar(i: DetalleInvestigacion) -> bool {
+    if i.informe_ronda == 0 { return false }
+    for r in i.rondas { if r.numero > i.informe_ronda && r.fuentes > 0 && r.estado != RONDA_EN_MARCHA { return true } }
+    false
+}
+
+/// La última ronda, si no terminó bien: hay que decir por qué.
+pub fn rondas_ultimo_fallo(i: DetalleInvestigacion) -> Option<Ronda> {
+    if i.rondas.len() < 2 { return .None }
+    let ultima = i.rondas[i.rondas.len() - 1]
+    if ultima.fallo() { .Some(ultima.clone()) } else { .None }
+}
+
+/// Lo que hay que saber al leer el informe guardado. Vacío si está al día.
+pub fn rondas_aviso(i: DetalleInvestigacion) -> str {
+    if i.informe_ronda == 0 { return "" }
+    if ronda_en_marcha(i) { return "Hay una ronda nueva en marcha, la ${i.ronda}. Este informe es anterior y no cuenta lo que traiga." }
+    if rondas_sin_contar(i) { return "Hay fuentes de una ronda posterior a este informe: todavía no las cuenta." }
+    ""
+}
+
+/// Por qué no se puede abrir otra ronda, o nada si se puede.
+pub fn rondas_no_se_abre(i: DetalleInvestigacion) -> Option<str> {
+    if !i.estudio.is_empty() { return .Some("es el estudio de una sola fuente") }
+    if ronda_en_marcha(i) { return .Some("ya tiene una ronda en marcha: espera a que termine") }
+    if estado_reuniendo(i.estado) { return .Some("todavía está reuniendo sus fuentes: espera a que termine") }
+    if i.estado != "completa" && !estado_admite_informe(i.estado) { return .Some("está ${i.estado}") }
+    if i.videos.repitiendo { return .Some("está volviendo a ver vídeos: espera a que termine") }
+    if i.fuentes >= FUENTES_MAXIMAS { return .Some("ya tiene $FUENTES_MAXIMAS fuentes, que son las que caben") }
+    .None
+}
+
+// --- Abrir otra ---
+
+/// La pone en cola y vuelve enseguida.
+pub fn rondas_abrir(i: DetalleInvestigacion, c: CambiosDeRonda) needs { Almacen } fails { PeticionNoValida, FalloAlmacen } {
+    if rondas_no_se_abre(i) is .Some(motivo) { fail PeticionNoValida { motivo: "No se puede abrir otra ronda: la investigación ${i.id} $motivo." } }
+    let .Some(g) = Almacen.plan(i.id)? else { fail PeticionNoValida { motivo: "No existe la investigación ${i.id}." } }
+    let p = rondas_peticion(g.peticion, i, c)?
+    let _ = peticion_validar(g.tema, p)?
+    if !Almacen.ampliar(i.id, p)? { fail PeticionNoValida { motivo: "No se puede abrir otra ronda: un agente está con el informe de la investigación ${i.id} o ha cambiado mientras tanto. Vuelve a consultarla." } }
+}
+
+/// La petición de la ronda: lo suyo y, en lo demás, los ajustes de la investigación.
+priv fn rondas_peticion(base: Peticion, i: DetalleInvestigacion, c: CambiosDeRonda) -> Peticion fails { PeticionNoValida } {
+    let motivo = c.motivo.trim()
+    if motivo.is_empty() { fail PeticionNoValida { motivo: "Falta el motivo: qué pregunta abierta quiere contestar esta ronda." } }
+    if motivo.len() > MOTIVO_MAXIMO { fail PeticionNoValida { motivo: "El motivo es demasiado largo: caben $MOTIVO_MAXIMO bytes." } }
+    if c.por_canal.is_empty() { fail PeticionNoValida { motivo: "Falta al menos un canal en el que buscar." } }
+    let p = base.clone()
+    p.ronda = i.ronda + 1
+    p.pegadas = []
+    p.sin_usar = []
+    p = plan_aplicar(p, CambiosDePlan { objetivo: .Some(motivo.clone()), antiguedad: c.antiguedad.clone(), por_canal: .Some(c.por_canal.clone()), cuentas: .Some(c.cuentas.clone()), enlaces: .Some(c.enlaces.clone()) })
+    // Quien no quiso vídeos sigue sin quererlos mientras no diga otra cosa.
+    p.videos = if c.videos.is_some() || base.videos is .Some(0) { .Some(c.videos ?? 0) } else { .None }
+    for suyo in p.por_canal {
+        let titulo = canal_titulo(texto_recortar(suyo.canal, 40))
+        if !canal_existe(suyo.canal) { fail PeticionNoValida { motivo: "No existe el canal «$titulo»." } }
+        if canal_cerrado(p, suyo.canal) is .Some(cerrado) { fail PeticionNoValida { motivo: "$titulo no se puede usar en una ronda. $cerrado" } }
+        if suyo.fuentes is .None { fail PeticionNoValida { motivo: "Falta cuántas fuentes se quieren de $titulo." } }
+        if suyo.busquedas.is_empty() && elegidas_cuentas(p, suyo.canal).is_empty() && elegidas_enlaces(p, suyo.canal).is_empty() {
+            fail PeticionNoValida { motivo: "Falta qué buscar en $titulo: escribe al menos una búsqueda para lo que queda por contestar." }
+        }
+    }
+    p.max_fuentes = plan_fijas(p)
+    if i.fuentes + p.max_fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "Caben $FUENTES_MAXIMAS fuentes por investigación, contando todas sus rondas: ya hay ${i.fuentes} y esta pide ${p.max_fuentes}." } }
+    rondas_validar_x(p, i)?
+    p
+}
+
+/// Los límites de X son de la investigación entera, no de cada ronda.
+priv fn rondas_validar_x(p: Peticion, i: DetalleInvestigacion) fails { PeticionNoValida } {
+    if !plan_esta(p.canales, "x") { return }
+    let hechas: i64 = 0
+    for r in i.rondas {
+        if !plan_esta(r.canales, "x") { continue }
+        let suyas: i64 = 0
+        for c in r.cuentas { if c.canal == "x" { suyas += 1 } }
+        let temas: i64 = 0
+        for c in r.por_canal { if c.canal == "x" { temas = c.busquedas.len().to_i64() } }
+        // En la primera, sin búsquedas propias se busca el tema.
+        if r.numero == 1 { temas = std.num.max(temas, 1) }
+        hechas += std.num.min(suyas + temas, X_BUSQUEDAS)
+    }
+    let quiere = (elegidas_cuentas(p, "x").len() + plan_de(p, "x").busquedas.len()).to_i64()
+    if quiere > 0 && hechas + quiere > X_BUSQUEDAS { fail PeticionNoValida { motivo: "En X se hacen $X_BUSQUEDAS búsquedas como mucho por investigación, contando las cuentas y todas las rondas: ya se han gastado $hechas y esta pide $quiere. Los enlaces a publicaciones no cuentan." } }
+    let leidas: i64 = 0
+    for c in i.canales { if c.canal == "x" { leidas = c.recogidas + c.descartadas + c.fallidas } }
+    let pide = plan_de(p, "x").fuentes ?? 0
+    if leidas + pide > X_PUBLICACIONES { fail PeticionNoValida { motivo: "De X se leen $X_PUBLICACIONES publicaciones como mucho por investigación, contando todas las rondas: ya se han leído $leidas y esta pide $pide." } }
+}

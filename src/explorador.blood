@@ -75,10 +75,10 @@ pub fn explorador_explorar(id: i64, f: Filtro) -> Exploracion needs { Almacen } 
     let medidas = Almacen.medidas_de_fuentes(id)?
     let citadas: std.Map<i64, Vec<Conclusion>> = std.Map.new()
     let conclusiones: std.Map<i64, str> = std.Map.new()
-    // Sin informe no se sabe cuáles se van a citar: no se oculta ninguna.
-    let hay_informe = false
+    // De las que llegaron después del informe no se sabe si se van a citar: no se oculta ninguna.
+    let ronda_del_informe: i64 = 0
     if Almacen.informe(id)? is .Some(g) {
-        hay_informe = true
+        ronda_del_informe = g.ronda
         for p in informe_partes(g.informe) {
             let texto = "${p.titulo} ${std.text.join(p.textos, " ")}"
             for c in p.citas {
@@ -105,7 +105,7 @@ pub fn explorador_explorar(id: i64, f: Filtro) -> Exploracion needs { Almacen } 
         let citada_en = citadas.get_cloned(fuente.numero) ?? []
         let medida = medidas.get_cloned(fuente.numero)
         let igual: Option<i64> = if medida is .Some(m) { textos.get_cloned(m.huella) } else { .None }
-        let regla: Option<u64> = if hay_informe && citada_en.is_empty() { explorador_ruido(fuente, medida, igual) } else { .None }
+        let regla: Option<u64> = if fuente.ronda <= ronda_del_informe && citada_en.is_empty() { explorador_ruido(fuente, medida, igual) } else { .None }
         if regla.is_none() && igual.is_none() && medida is .Some(m) { textos.insert(m.huella, fuente.numero) }
 
         if !f.canal.is_empty() && fuente.canal != f.canal { continue }

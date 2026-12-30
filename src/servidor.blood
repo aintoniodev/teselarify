@@ -35,6 +35,9 @@ pub layer Servidor.Entrada(puerto: u16): http.Exchange {
         b.add_with_plan(.Post, "/investigaciones/{id}/cancelar", RUTA_CANCELAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/terminar", RUTA_TERMINAR, .Worker {})?
         b.add_with_plan(.Post, "/investigaciones/{id}/videos", RUTA_REPETIR_VIDEOS, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones/{id}/rondas/nueva", RUTA_RONDA_NUEVA, .Worker {})?
+        b.add_with_plan(.Post, "/investigaciones/{id}/rondas", RUTA_ABRIR_RONDA, .Worker {})?
+        b.add_with_plan(.Get, "/investigaciones/{id}/informes/{version}", RUTA_VERSION, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes", RUTA_FUENTES, .Worker {})?
         b.add_with_plan(.Get, "/investigaciones/{id}/fuentes/{numero}", RUTA_FUENTE, .Worker {})?
         b.add_with_plan(.Get, "/buscar", RUTA_BUSCAR, .Worker {})?
@@ -97,7 +100,10 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Pr
             RUTA_CANCELAR => servidor_cancelar(servidor_numero(req, 0)),
             RUTA_TERMINAR => servidor_terminar(servidor_numero(req, 0)),
             RUTA_REPETIR_VIDEOS => servidor_repetir_videos(servidor_numero(req, 0)),
-            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")), buscador_leer_trozo(servidor_consulta(req, "notas")))),
+            RUTA_RONDA_NUEVA => servidor_ronda_nueva(servidor_numero(req, 0), req),
+            RUTA_ABRIR_RONDA => servidor_abrir_ronda(servidor_numero(req, 0), req.body_bytes()),
+            RUTA_VERSION => servidor_pagina(try servidor_version(servidor_numero(req, 0), servidor_numero(req, 1))),
+            RUTA_FUENTE => servidor_pagina(try servidor_fuente(servidor_numero(req, 0), servidor_numero(req, 1), servidor_cita(req, "cita"), servidor_cita(req, "version"), servidor_cita(req, "guia"), buscador_leer_trozo(servidor_consulta(req, "trozo")), buscador_leer_trozo(servidor_consulta(req, "notas")))),
             RUTA_FUENTES => servidor_pagina(try servidor_explorar(servidor_numero(req, 0), req)),
             RUTA_BUSCAR => servidor_pagina(try servidor_buscar(req)),
             RUTA_GUIA => servidor_pagina(try servidor_guia(servidor_numero(req, 0), servidor_numero(req, 1), req.header("Host") ?? "", servidor_senalado(req))),
@@ -138,25 +144,29 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
     let .Some(i) = Almacen.investigacion(id)? else { return .None }
     if !i.estudio.is_empty() { return .Some(servidor_estudio(i)?) }
     let guardado = Almacen.informe(id)?
-    let (agente, rehacer, con_agente) = servidor_agente_de_informe(i, guardado.is_some())?
+    let (agente, rehacer, con_agente) = servidor_agente_de_informe(i)?
+    let abiertas: u64 = 0
     let informe = match guardado {
         .Some(g) => {
             let fuentes = Almacen.fuentes(id, 1, 1000)?.fuentes
-            html.Html.concat([panel_resumen(i, g, fuentes, Almacen.gasto(id)?), panel_informe(i, g, fuentes, senalado), panel_exportar(id)])
+            abiertas = preguntas_sin_cerrar(g.informe)
+            html.Html.concat([panel_resumen(i, g, fuentes, Almacen.gasto(id)?), panel_informe(i, g, fuentes, senalado, 0), panel_exportar(id), panel_versiones(i, g.creado_en, Almacen.informes_anteriores(id)?)])
         }
         .None => html.Html.empty(),
     }
-    .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe, agente, rehacer, con_agente))
+    .Some(panel_investigacion(i, explorador_explorar(id, Filtro {})?, informe, abiertas, agente, rehacer, con_agente))
 }
 
-/// Con `cita`, señala en el texto lo que cita el informe con ese número. Con `de_guia`, lo que
+/// Con `cita`, señala en el texto lo que cita el informe con ese número: el de ahora o, con `version`, uno
+/// anterior. Con `de_guia`, lo que
 /// cita la guía. Si no, `trozo` o, si está en lo que vio Gemini, `en_notas`: vienen del buscador y
 /// son citas sin número.
-priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Option<Cita>, en_notas: Option<Cita>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
+priv fn servidor_fuente(id: i64, numero: i64, cita: i64, version: i64, de_guia: i64, trozo: Option<Cita>, en_notas: Option<Cita>) -> Option<html.Html> needs { Almacen } fails { FalloAlmacen } {
     let .Some(f) = Almacen.fuente(id, numero)? else { return .None }
     let citada = if en_notas.is_some() { en_notas.clone() } else { trozo.clone() }
     let visual = en_notas.is_some()
-    if cita > 0 && Almacen.informe(id)? is .Some(g) {
+    let citado: Option<InformeGuardado> = if cita <= 0 { .None } else if version > 0 { Almacen.informe_anterior(id, version)? } else { Almacen.informe(id)? }
+    if citado is .Some(g) {
         let informe = g.informe.clone()
         informe_recorrer(mut informe, { parte, mut citas =>
             for c in citas {
@@ -164,7 +174,8 @@ priv fn servidor_fuente(id: i64, numero: i64, cita: i64, de_guia: i64, trozo: Op
             }
         })
     }
-    let vuelta = if citada is .Some(c) && c.numero > 0 { "/investigaciones/$id#cita-${c.numero}" } else { "/investigaciones/$id" }
+    let informe_en = if version > 0 { "/investigaciones/$id/informes/$version" } else { "/investigaciones/$id" }
+    let vuelta = if citada is .Some(c) && c.numero > 0 { "$informe_en#cita-${c.numero}" } else { informe_en }
     if servidor_cita_de_guia(id, numero, de_guia)? is .Some(c) {
         vuelta = "/investigaciones/$id/fuentes/$numero/guia#cita-${c.numero}"
         citada = .Some(c.clone())

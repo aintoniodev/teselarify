@@ -128,6 +128,7 @@ class Recoger(ConPapers):
                 "tipo_texto": "resumen",
                 "idioma_texto": "en",
                 "sin_texto": "",
+                "ronda": 1,
             },
         )
         self.assertEqual(fuentes[1]["titulo"], "Na$_3$ & more cells")

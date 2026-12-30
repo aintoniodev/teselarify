@@ -8,6 +8,8 @@ namespace teselarify
 @derive(std.Json)
 pub struct Informe {
     pub veredicto: Afirmacion = Afirmacion {}
+    /// Vacía en los informes que no la llevan. Ver `preguntas.blood`.
+    pub preguntas: Vec<Pregunta> = []
     pub acciones: Vec<Accion> = []
     pub playbook: Vec<PasoDePlaybook> = []
     pub consenso: Vec<Consenso> = []
@@ -93,6 +95,8 @@ pub struct Cita {
 
 pub struct InformeGuardado {
     pub creado_en: str
+    /// Hasta qué ronda llegaban las fuentes que tenía.
+    pub ronda: i64
     pub informe: Informe
 }
 
@@ -106,6 +110,7 @@ pub struct Parte {
 /// Pasa por todas las listas de citas, en el orden en que se leen.
 pub fn informe_recorrer(mut i: Informe, visitar: (Parte, mut Vec<Cita>) -> ()) {
     visitar(Parte { seccion: "veredicto" }, mut i.veredicto.citas)
+    for n in 0..i.preguntas.len() { if i.preguntas[n].pide_citas() { visitar(informe_parte("preguntas", n), mut i.preguntas[n].citas) } }
     for n in 0..i.acciones.len() { visitar(informe_parte("acciones", n), mut i.acciones[n].citas) }
     for n in 0..i.playbook.len() { visitar(informe_parte("playbook", n), mut i.playbook[n].citas) }
     for n in 0..i.consenso.len() { visitar(informe_parte("consenso", n), mut i.consenso[n].citas) }
@@ -141,7 +146,7 @@ pub struct ErrorDeInforme {
     pub motivo: str
 }
 
-const SECCIONES: [str; 9] = ["veredicto", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes", "origenes_comunes"]
+const SECCIONES: [str; 10] = ["veredicto", "preguntas", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes", "origenes_comunes"]
 
 /// Más citas no se comprueban: tener que buscarlas todas pararía a los demás.
 const CITAS_MAXIMAS: u64 = 2000
@@ -281,6 +286,7 @@ priv fn informe_error(p: Parte, motivo: str) -> ErrorDeInforme {
 priv fn informe_revisar_textos(i: Informe) -> Vec<ErrorDeInforme> {
     let errores: Vec<ErrorDeInforme> = []
     informe_exigir(mut errores, Parte { seccion: "veredicto" }, [("texto", i.veredicto.texto.clone())])
+    preguntas_revisar(mut errores, i.preguntas)
     informe_exigir_elementos(mut errores, "acciones", i.acciones.len())
     for n in 0..i.acciones.len() {
         let a = i.acciones[n]

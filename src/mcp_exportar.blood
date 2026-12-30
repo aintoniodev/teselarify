@@ -35,6 +35,7 @@ priv fn mcp_exportar(a: ArgumentosExportar, base: str) -> InformeExportado needs
     let i = mcp_consultar(a.id)?
     if Almacen.informe(a.id)?.is_none() { fail ErrorDeUso { motivo: exportar_sin_informe(i) } }
     let notas: Vec<str> = []
+    if !rondas_aviso(i).is_empty() { notas.push(rondas_aviso(i)) }
     if a.transcripciones { notas.push("Incluye los textos completos de las fuentes: compartirlos puede no estar permitido.") }
     if a.formato == "pdf" {
         let chromium = programas_estado("chromium")

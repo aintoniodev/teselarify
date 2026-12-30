@@ -221,11 +221,12 @@ priv fn plan_libres(p: Peticion, canales: Vec<str>) -> i64 {
     libres
 }
 
-/// Lo que hay que buscar en un canal. En Reddit no se busca nada.
+/// Lo que hay que buscar en un canal. En Reddit no se busca nada, y una ronda posterior a la primera
+/// solo busca lo que diga: puede llevar solo cuentas o enlaces.
 pub fn plan_busquedas(p: Peticion, canal: str, tema: str) -> Vec<str> {
     if canal == "reddit" { return [] }
     let suyas = plan_de(p, canal).busquedas
-    if suyas.is_empty() { [tema.clone()] } else { suyas.clone() }
+    if suyas.is_empty() && p.ronda == 1 { [tema.clone()] } else { suyas.clone() }
 }
 
 /// La parte de `faltan` que le toca al primero de esos canales. Los demás son los que vienen

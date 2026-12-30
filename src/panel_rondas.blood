@@ -1,0 +1,147 @@
+/// Las rondas en el panel: la lista, el formulario para abrir otra y los informes anteriores.
+namespace teselarify
+
+/// Las fuentes que propone el formulario. Pocas: una ronda cubre un hueco.
+const RONDA_FUENTES: i64 = 20
+
+/// El formulario de otra ronda, con el motivo y la búsqueda ya escritos.
+fn panel_ronda_ruta(id: i64, motivo: str, busqueda: str) -> str {
+    let ruta = "/investigaciones/$id/rondas/nueva?motivo="
+    std.enc.push_percent(mut ruta, texto_recortar(motivo, MOTIVO_MAXIMO - 10), .Component)
+    if !busqueda.is_empty() {
+        ruta.push("&busqueda=")
+        std.enc.push_percent(mut ruta, texto_recortar(texto_en_una_linea(busqueda), PLAN_BUSQUEDA_MAXIMA - 10), .Component)
+    }
+    ruta
+}
+
+/// Lo que se dice arriba de la última ronda, si está en marcha o no terminó bien.
+fn panel_ronda_actual(i: DetalleInvestigacion) -> html.Html {
+    if ronda_en_marcha(i) {
+        return html"""
+        <p><strong>Ronda ${i.ronda} en marcha.</strong> ${i.rondas[i.rondas.len() - 1].motivo}</p>
+        """
+    }
+    let .Some(r) = rondas_ultimo_fallo(i) else { return html.Html.empty() }
+    let como = match r.estado { "sin resultados" => "no encontró nada nuevo", "cancelada" => "se canceló", _ => "falló" }
+    let quedan = if r.fuentes > 0 { "Se quedan las ${r.fuentes} fuentes que ya había traído, y lo anterior no ha cambiado." } else { "Lo anterior no ha cambiado." }
+    html"""
+        <p class="fallo"><strong>La ronda ${r.numero} $como.</strong> $quedan <span class="estado">${r.resultado}</span></p>
+        """
+}
+
+/// Todas las rondas y el enlace para abrir otra. Nada si no hay de qué hablar.
+fn panel_rondas(i: DetalleInvestigacion) -> html.Html {
+    let puede = rondas_no_se_abre(i) is .None
+    if i.rondas.len() < 2 && !puede { return html.Html.empty() }
+    let filas: Vec<html.Html> = []
+    for r in i.rondas {
+        let canales: Vec<str> = []
+        for c in r.canales { canales.push(canal_titulo(c)) }
+        let busquedas: Vec<str> = []
+        for c in r.por_canal { for b in c.busquedas { if !plan_esta(busquedas, b) { busquedas.push(b.clone()) } } }
+        let buscado = if busquedas.is_empty() { "" } else { ": ${exportar_entre_comillas(busquedas)}" }
+        let motivo = if r.motivo.is_empty() { html.Html.empty() } else { html"${r.motivo}<br>" }
+        filas.push(html"""
+        <li><strong>Ronda ${r.numero}</strong> ${r.estado} · ${panel_ronda_trajo(r)} · ${panel_fecha(r.creada_en)}<br>$motivo<span class="estado">${std.text.join(canales, ", ")}$buscado. ${r.resultado}</span></li>
+        """)
+    }
+    let abrir = if puede { html"""
+        <p>Si queda algo por contestar, otra ronda busca solo eso y añade sus fuentes a las que ya hay.</p>
+        <p><a class="boton" href="/investigaciones/${i.id}/rondas/nueva">Abrir otra ronda</a></p>
+        """ } else { html.Html.empty() }
+    html"""
+        <h2 id="rondas">Rondas</h2>
+        $abrir
+        <ul class="lista">$filas</ul>
+        """
+}
+
+/// Como «5 fuentes, de la 13 a la 17».
+fn panel_ronda_trajo(r: Ronda) -> str {
+    let primera = r.primera_fuente ?? 0
+    let ultima = r.ultima_fuente ?? 0
+    if r.fuentes == 0 { return "ninguna fuente" }
+    if r.fuentes == 1 { return "1 fuente, la $primera" }
+    "${r.fuentes} fuentes, de la $primera a la $ultima"
+}
+
+/// Los informes guardados, el de ahora primero. Nada si solo hay uno.
+fn panel_versiones(i: DetalleInvestigacion, creado_en: str, anteriores: Vec<VersionDeInforme>) -> html.Html {
+    if anteriores.is_empty() { return html.Html.empty() }
+    let filas: Vec<html.Html> = [html"<li><strong>Versión ${anteriores[0].version + 1}</strong> la de ahora · ${panel_fecha(creado_en)} · hasta la ronda ${i.informe_ronda}</li>"]
+    for v in anteriores {
+        filas.push(html"""
+        <li><a href="/investigaciones/${i.id}/informes/${v.version}"><strong>Versión ${v.version}</strong></a> ${panel_fecha(v.creado_en)} · hasta la ronda ${v.ronda}</li>
+        """)
+    }
+    html"""
+        <h2 id="versiones">Versiones del informe</h2>
+        <ul class="lista">$filas</ul>
+        """
+}
+
+/// Un informe que ya se sustituyó, con sus citas.
+pub fn panel_version(i: DetalleInvestigacion, version: i64, g: InformeGuardado, fuentes: Vec<Fuente>) -> html.Html {
+    panel_pagina(i.tema, html"""
+        <p class="volver"><a href="/investigaciones/${i.id}">Ir al informe de ahora</a></p>
+        <p class="aviso">Esta es la versión $version del informe, del ${panel_fecha(g.creado_en)}. Tenía las fuentes hasta la ronda ${g.ronda} y después se sustituyó por otro.</p>
+        ${panel_informe(i, g, fuentes, .None, version)}
+        """)
+}
+
+// --- Abrir otra ---
+
+/// Los campos con los que se abre el formulario: los canales que ya dieron algo.
+pub fn panel_ronda_campos(i: DetalleInvestigacion, motivo: str, busqueda: str) -> Vec<(str, str)> {
+    let campos: Vec<(str, str)> = [("motivo", motivo.clone()), ("busquedas", busqueda.clone()), ("fuentes", "$RONDA_FUENTES")]
+    for c in i.canales {
+        // En X quedan pocas búsquedas por investigación: se marca a propósito.
+        if c.recogidas > 0 && c.canal != "x" && canal_desactivado(c.canal) is .None { campos.push(("usar-${c.canal}", "si")) }
+    }
+    campos
+}
+
+/// Con `error`, lo que hay que corregir.
+pub fn panel_ronda_nueva(i: DetalleInvestigacion, campos: Vec<(str, str)>, error: str) -> html.Html {
+    let fallo = if error.is_empty() { html.Html.empty() } else { html"<p class='fallo' role='alert'>$error No se ha iniciado nada.</p>" }
+    let casillas: Vec<html.Html> = []
+    for canal in CANALES {
+        if canal_desactivado(canal) is .Some(_) { continue }
+        let usado = !formulario_valor(campos, "usar-$canal").is_empty()
+        let marca = html.Html.raw_trusted(if usado { " checked" } else { "" })
+        casillas.push(html.Html.concat([html.Html.raw_trusted("<label><input type=\"checkbox\" name=\"usar-$canal\" value=\"si\""), marca, html"> ${canal_titulo(canal)}</label>"]))
+    }
+    panel_pagina("Abrir otra ronda", html"""
+        <p class="volver"><a href="/investigaciones/${i.id}">Volver a «${i.tema}»</a></p>
+        $fallo
+        <p>Solo se busca lo que pongas aquí. Lo ya recogido y el informe de ahora no cambian, y las fuentes nuevas siguen a partir de la ${i.fuentes + 1}.</p>
+        <form class="plan" method="post" action="/investigaciones/${i.id}/rondas">
+        <label>Qué quieres contestar <textarea name="motivo" rows="3" required>${formulario_valor(campos, "motivo")}</textarea></label>
+        <label>Búsquedas, una por línea <textarea name="busquedas" rows="4" required>${formulario_valor(campos, "busquedas")}</textarea></label>
+        <fieldset class="opciones"><legend>Canales</legend>$casillas</fieldset>
+        <div class="varios">
+        <label>Fuentes nuevas, entre todos los canales <input name="fuentes" inputmode="numeric" required value="${formulario_valor(campos, "fuentes")}"></label>
+        </div>
+        <p class="estado">Usa los demás ajustes de la investigación, como la antigüedad y el idioma. En X caben $X_BUSQUEDAS búsquedas y $X_PUBLICACIONES publicaciones entre todas las rondas.</p>
+        <p class="botones"><button class="principal">Abrir la ronda</button></p>
+        </form>
+        """)
+}
+
+/// Lo escrito en el formulario, con las fuentes repartidas a partes iguales.
+pub fn panel_ronda_leer(campos: Vec<(str, str)>) -> CambiosDeRonda fails { PeticionNoValida } {
+    let canales: Vec<str> = []
+    for canal in CANALES { if !formulario_valor(campos, "usar-$canal").is_empty() { canales.push(canal.clone()) } }
+    if canales.is_empty() { fail PeticionNoValida { motivo: "Elige al menos un canal." } }
+    let cuantos = canales.len().to_i64()
+    let .Some(fuentes) = formulario_numero(campos, "fuentes", "El número de fuentes")? else { fail PeticionNoValida { motivo: "Falta cuántas fuentes nuevas quieres." } }
+    if fuentes < cuantos { fail PeticionNoValida { motivo: "Pide al menos una fuente por canal: has elegido $cuantos." } }
+    let busquedas = formulario_lineas(campos, "busquedas")
+    let por_canal: Vec<PlanDeCanal> = []
+    for n in 0..canales.len() {
+        let sobra: i64 = if n.to_i64() < fuentes % cuantos { 1 } else { 0 }
+        por_canal.push(PlanDeCanal { canal: canales[n].clone(), fuentes: .Some(fuentes / cuantos + sobra), busquedas: busquedas.clone() })
+    }
+    CambiosDeRonda { motivo: formulario_valor(campos, "motivo"), por_canal }
+}

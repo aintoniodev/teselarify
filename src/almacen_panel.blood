@@ -59,6 +59,7 @@ fn almacen_panorama(mut db: bsqlite.Database, ahora: i64) -> Panorama needs { st
     let vistos = almacen_cuentas(mut db, "SELECT investigacion, COUNT(*) FROM videos WHERE estado = 'visto' GROUP BY investigacion")?
     let guias = almacen_cuentas(mut db, "SELECT investigacion, COUNT(*) FROM guias GROUP BY investigacion")?
     let informes = almacen_cuentas(mut db, "SELECT investigacion, 1 FROM informes")?
+    let de_rondas = almacen_cuentas(mut db, "SELECT investigacion, SUM(pedidas) FROM rondas GROUP BY investigacion")?
     let filas: Vec<FilaDePanorama> = []
     let leidas = db.query("SELECT id, tema, estado, creada_en, iniciada_en, peticion FROM investigaciones ORDER BY id DESC")?
     for n in 0..leidas.len() {
@@ -71,7 +72,7 @@ fn almacen_panorama(mut db: bsqlite.Database, ahora: i64) -> Panorama needs { st
             estudio: peticion.estudio.clone(),
             creada_en: almacen_texto(leidas, n, 3),
             iniciada_en: almacen_texto(leidas, n, 4),
-            max_fuentes: peticion.max_fuentes,
+            max_fuentes: peticion.max_fuentes + (de_rondas.get_cloned(id) ?? 0),
             fuentes: fuentes.get_cloned(id) ?? 0,
             vistos: vistos.get_cloned(id) ?? 0,
             guias: guias.get_cloned(id) ?? 0,

@@ -64,7 +64,7 @@ pub fn youtube_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas } fails { 
     // Se piden de más porque algunas serán antiguas, directos o vídeos que ya no están. Con varias
     // búsquedas se repiten, así que ninguna pide menos de veinte.
     let cuantas = e.pedidas * 3 + 10 + e.conocidas
-    let repartidas = (cuantas / (e.busquedas.len() + cuentas.len()).to_i64()) + 1
+    let repartidas = (cuantas / std.num.max((e.busquedas.len() + cuentas.len()).to_i64(), 1)) + 1
     let por_lista = std.num.min(if e.busquedas.len() + cuentas.len() == 1 { cuantas } else { std.num.max(repartidas, 20) }, 1000)
     for cuenta in cuentas {
         match try youtube_listar("https://www.youtube.com/@$cuenta/videos", por_lista, e) {

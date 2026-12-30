@@ -117,16 +117,18 @@ priv fn servidor_agente_cancelar(id: i64) -> http.Response needs { Almacen } {
     }
 }
 
-/// Lo que se enseña del informe que escribe un agente, lo que se ofrece para sustituir el que ya
-/// `hay`, y si hay un agente en ello.
-priv fn servidor_agente_de_informe(i: DetalleInvestigacion, hay: bool) -> (html.Html, html.Html, bool) needs { Almacen } fails { FalloAlmacen } {
+/// Lo que se enseña del informe que escribe un agente, lo que se ofrece para sustituir uno que está al
+/// día, y si hay un agente en ello.
+priv fn servidor_agente_de_informe(i: DetalleInvestigacion) -> (html.Html, html.Html, bool) needs { Almacen } fails { FalloAlmacen } {
     let l = Almacen.lanzamiento(i.id, 0)?
     let activo = if l is .Some(suyo) { suyo.activo() } else { false }
-    let recogiendo = !estado_admite_informe(i.estado)
-    let ruta = if hay || !servidor_puede_encargar_informe(i.estado) { "" } else { "/investigaciones/${i.id}/agente" }
-    let que = if recogiendo { "Redactar el informe al terminar" } else { "Redactar el informe" }
+    let recogiendo = estado_reuniendo(i.estado)
+    let hay = i.informe_ronda > 0
+    let al_dia = hay && !recogiendo && !rondas_sin_contar(i)
+    let ruta = if al_dia || !(hay || servidor_puede_encargar_informe(i.estado)) { "" } else { "/investigaciones/${i.id}/agente" }
+    let que = if recogiendo { "Redactar el informe al terminar" } else if hay { "Poner al día el informe" } else { "Redactar el informe" }
     let eleccion = servidor_eleccion()?
-    let rehacer = if !hay || activo { html.Html.empty() } else {
+    let rehacer = if !al_dia || activo { html.Html.empty() } else {
         // Mientras se ven los vídeos, la página cambia sola y borraría lo escrito.
         panel_rehacer_informe(panel_agente(.None, eleccion, "/investigaciones/${i.id}/agente", "Redactar de nuevo", !i.videos.repitiendo))
     }
