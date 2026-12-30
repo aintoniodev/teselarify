@@ -12,7 +12,7 @@ namespace teselarify
 
 /// En el orden en que se recogen. Lo que no da un canal lo cubren los demás. Si los que dan pocas
 /// fuentes van delante y YouTube al final, casi siempre basta con una vuelta.
-pub const CANALES: [str; 6] = ["tiktok", "instagram", "papers", "youtube", "x", "reddit"]
+pub const CANALES: [str; 6] = ["tiktok", "instagram", "x", "papers", "youtube", "reddit"]
 
 pub fn canal_existe(canal: str) -> bool {
     for conocido in CANALES {
@@ -40,6 +40,10 @@ pub struct Rasgos {
     /// Cuántas publicaciones suele dar cada búsqueda y cada cuenta. 0 si no tiene un tope conocido.
     pub por_busqueda: i64 = 0
     pub por_cuenta: i64 = 0
+    /// Las búsquedas que hace como mucho en una investigación, contando las cuentas, y las publicaciones
+    /// que lee. 0 si no tiene un tope propio.
+    pub busquedas_maximas: i64 = 0
+    pub publicaciones_maximas: i64 = 0
     /// Si dice en qué idioma está cada fuente.
     pub idioma: IdiomaDelCanal = .Siempre
     /// Si sus fuentes tienen «me gusta» o comentarios.
@@ -102,7 +106,22 @@ pub fn canal_rasgos(canal: str) -> Rasgos {
             aviso_orden: "los reels de un tema se ordenan por vistas, y las publicaciones de una cuenta, por «me gusta».",
             aviso_idioma: "el filtro de idioma no se aplica, porque Instagram no lo dice.",
         },
-        "x" => Rasgos { titulo: "X" },
+        "x" => Rasgos {
+            titulo: "X",
+            nota: "Da pocas publicaciones: unas 2 por búsqueda, con $X_BUSQUEDAS búsquedas y $X_PUBLICACIONES publicaciones como mucho, y a veces ninguna, porque el buscador puede pedir un reto. Se buscan en DuckDuckGo y se leen en FxTwitter, dos servicios ajenos a X que reciben lo que se busca y se lee. No es una vía oficial y puede dejar de funcionar.",
+            cuenta_maxima: 15,
+            dominios: ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"],
+            // Casi todo es la espera antes de cada búsqueda.
+            buscar_ms: 11_000,
+            leer_ms: 4500,
+            por_busqueda: 2,
+            por_cuenta: 2,
+            busquedas_maximas: X_BUSQUEDAS,
+            publicaciones_maximas: X_PUBLICACIONES,
+            idioma: .AVeces,
+            aviso_orden: "no se puede ordenar por interacción, porque la búsqueda no la dice.",
+            aviso_idioma: "el idioma solo se comprueba en las publicaciones que lo dicen; los artículos entran sin saberlo.",
+        },
         "reddit" => Rasgos { titulo: "Reddit" },
         _ => Rasgos { titulo: canal.clone() },
     }
@@ -125,6 +144,7 @@ priv fn canal_buscar_sin_ordenar(canal: str, e: PedidoDeCanal) -> Busqueda needs
     if canal == "youtube" { return youtube_buscar(e)? }
     if canal == "tiktok" { return tiktok_buscar(e)? }
     if canal == "instagram" { return instagram_buscar(e)? }
+    if canal == "x" { return x_buscar(e)? }
     fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." }
 }
 
@@ -134,6 +154,7 @@ pub fn canal_leer(canal: str, c: Candidata, e: PedidoDeCanal) -> Lectura needs {
         "papers" => papers_leer(c, e)?,
         "tiktok" => tiktok_leer(c, e)?,
         "instagram" => instagram_leer(c, e)?,
+        "x" => x_leer(c, e)?,
         _ => fail .Desactivado { motivo: "Esta versión de Teselarify no lo conoce." },
     }
 }
@@ -145,6 +166,7 @@ fn canal_pieza(canal: str, ruta: Vec<str>) -> Option<Candidata> {
         "youtube" => youtube_pieza(ruta),
         "tiktok" => tiktok_pieza(ruta),
         "instagram" => instagram_pieza(ruta),
+        "x" => x_pieza(ruta),
         _ => .None,
     }
 }

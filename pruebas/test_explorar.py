@@ -94,12 +94,12 @@ class Filtrar(ConFuentes):
 
     def test_por_canal(self):
         self.servidor.programas.youtube(self.videos)
-        numero = self.servidor.investigar(max_fuentes=10, canales=["youtube", "x"])
+        numero = self.servidor.investigar(max_fuentes=10, canales=["youtube", "reddit"])
         self.servidor.esperar_estado(numero, "redactando")
         self.assertEqual(self.numeros(self.ver(numero, canal="youtube")), [1, 2, 3])
-        self.assertEqual(self.numeros(self.ver(numero, canal="x")), [])
-        self.assertRegex(self.ver(numero, canal="x"), r'<option value="x" selected>X</option>')
-        self.assertEqual(self.explorar(numero, canal="x")["total"], 0)
+        self.assertEqual(self.numeros(self.ver(numero, canal="reddit")), [])
+        self.assertRegex(self.ver(numero, canal="reddit"), r'<option value="reddit" selected>Reddit</option>')
+        self.assertEqual(self.explorar(numero, canal="reddit")["total"], 0)
         r = self.servidor.herramienta("explorar_fuentes", {"id": numero, "canal": "fax"})
         self.assertTrue(r["isError"])
 

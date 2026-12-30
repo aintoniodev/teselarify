@@ -193,7 +193,7 @@ priv fn panel_plan_formulario(ruta: str, campos: Vec<(str, str)>, repetido: bool
         <label>Vídeos que ve Gemini, de 0 a 25 <input name="videos" inputmode="numeric" placeholder="Automático" value="${formulario_valor(campos, "videos")}"></label>
         </div>
         <label>Términos excluidos, uno por línea <textarea name="excluidos" rows="2">${formulario_valor(campos, "excluidos")}</textarea></label>
-        <label>Vídeos y publicaciones propios: enlaces de YouTube, TikTok o Instagram, uno por línea <textarea name="enlaces" rows="2">${formulario_valor(campos, "enlaces")}</textarea></label>
+        <label>Vídeos y publicaciones propios: enlaces de YouTube, TikTok, Instagram o X, uno por línea <textarea name="enlaces" rows="2">${formulario_valor(campos, "enlaces")}</textarea></label>
         <h3>Canales</h3>
         $canales
         <p class="botones"><button name="accion" value="guardar">Guardar y estimar</button> $iniciar</p>

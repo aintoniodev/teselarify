@@ -6,21 +6,35 @@ Pruebas hechas sin cuentas, sin cookies, sin APIs de pago y sin proxies. No se e
 
 ## X
 
-**Canal desactivado.** Probado el 29 de diciembre de 2026 con curl 8.23.0 y su agente de usuario por defecto.
+**Activo, con pocas publicaciones.** X no deja buscar ni leer sin cuenta: se busca en DuckDuckGo y se lee en FxTwitter. Son dos servicios de terceros: **el primero recibe lo que se busca, y el segundo, qué publicaciones se leen.** La vía no es oficial y puede dejar de funcionar.
+
+Probado el 30 de diciembre de 2026 con curl y un agente de usuario genérico:
+
+| Qué | Dirección | Resultado |
+|---|---|---|
+| Buscar por tema | `html.duckduckgo.com/html/?q=site:x.com TEMA` | A veces: 200 con unas 2 publicaciones, y el resto páginas de ayuda de X. O un reto, con un 202 |
+| Leer una publicación | `api.fxtwitter.com/2/status/NÚMERO` | Sí, todas las que se pidieron, en unos 2,5 s: autor, fecha, texto entero, vistas, «me gusta», respuestas e idioma |
+| Leer un artículo largo | La misma | Sí: el texto de la publicación es solo un enlace, y el artículo viene entero en `status.article.content.blocks` |
+| Una publicación que no existe | La misma | Contesta con error y se reconoce como borrada |
+| Buscar en FxTwitter | — | No: 503 |
+| Las publicaciones de una cuenta | `/2/profile/CUENTA/statuses` | No: falló 9 de 10 veces |
+| Nitter público | — | No |
+
+- **El límite está en DuckDuckGo.** Una búsqueda suelta funcionó y la siguiente, 33 segundos después y con filtro de fecha, dio el reto («Select all squares containing a duck»). Seis minutos más tarde, en la prueba con Teselarify y el tema «meta ads», la primera búsqueda también lo dio: 1 búsqueda, 0 publicaciones. No se insistió, así que no se sabe cuánto dura el bloqueo ni cuántas búsquedas seguidas aguanta.
+- Por eso se busca de una en una, con 10 segundos de espera antes de cada búsqueda y 10 como mucho por investigación, contando las cuentas. No está probado que ese ritmo evite el reto. Cuando sale, no se busca más y se lee lo ya encontrado.
+- Se leen 30 publicaciones como mucho por investigación. FxTwitter [admite 1.000 peticiones por minuto](https://docs.fxembed.com/api/introduction/); aquí se deja una pausa de 2 segundos entre dos.
+- El código bueno de FxTwitter es el `code` del cuerpo. Un 401 es una publicación privada, no un bloqueo.
+- La fecha sale del número de la publicación: `(número >> 22) + 1288834974657` son milisegundos desde 1970. Así se descartan las antiguas sin leerlas.
+- Una cuenta se busca con `site:x.com/CUENTA`. Eso no se ha probado de verdad, solo con páginas inventadas.
+- Una publicación que solo lleva enlaces, imágenes o vídeo entra como fuente sin texto. Los vídeos no se transcriben y el texto de una publicación citada no se guarda.
+
+Probado el 29 de diciembre de 2026, y descartado:
 
 | Qué se pidió | Qué pasó |
 |---|---|
-| Una publicación por oEmbed (`publish.x.com/oembed`) | 200. Da autor, el día (sin hora) y el texto, cortado si es largo. Sin métricas ni vídeo |
-| La misma publicación en `cdn.syndication.twimg.com/tweet-result` | 403, «Forbidden» |
-| El perfil en `syndication.twitter.com/srv/timeline-profile` | 429, «Rate limit exceeded», en la primera petición. El cupo se reponía unos 5 minutos después; no se volvió a pedir |
-
-No se sabe si el 403 se debe a curl, a la IP o a esa dirección.
-
-No se probó, por el bloqueo: la búsqueda, `yt-dlp` ni herramientas de terceros.
-
-Leído: la búsqueda pide cuenta. `yt-dlp` puede leer publicaciones sueltas como invitado, con métricas, pero no busca ni lista cuentas.
-
-Conclusión: no hay forma probada de obtener publicaciones con autor, fecha, métricas y texto completo. Leer con oEmbed las direcciones que se pongan a mano, marcadas como texto parcial y sin métricas, queda sin decidir.
+| Una publicación por oEmbed (`publish.x.com/oembed`) | 200, con el texto cortado si es largo, sin hora ni métricas |
+| La misma en `cdn.syndication.twimg.com/tweet-result` | 403, «Forbidden» |
+| El perfil en `syndication.twitter.com/srv/timeline-profile` | 429, «Rate limit exceeded», en la primera petición |
 
 ## Reddit
 

@@ -65,6 +65,10 @@ pub fn elegidas_validar(p: Peticion) fails { PeticionNoValida } {
         let (canal, _) = elegidas_leer_enlace(enlace)?
         elegidas_canal_pedido(p, canal, "El enlace ${texto_recortar(enlace, 100)}")?
     }
+    for canal in p.canales {
+        let tope = canal_rasgos(canal).publicaciones_maximas
+        if tope > 0 && elegidas_enlaces(p, canal).len().to_i64() > tope { fail PeticionNoValida { motivo: "Caben $tope enlaces de ${canal_titulo(canal)} como mucho: no se leen más en una investigación." } }
+    }
 }
 
 priv fn elegidas_canal_pedido(p: Peticion, canal: str, que: str) fails { PeticionNoValida } {
@@ -190,8 +194,8 @@ pub fn elegidas_con_temas(canal: str, e: PedidoDeCanal, elegidas: Vec<Candidata>
 }
 
 /// Cuando una red bloquea la búsqueda por tema: no se busca más, pero se sigue con lo pedido con cuentas
-/// y enlaces que ya estaba listado. `completas` es lo de los temas que no necesita más peticiones. Si
-/// no hay nada de eso, el canal para.
+/// y enlaces que ya estaba listado. `completas` es lo de los temas que no necesita más peticiones a
+/// esa red, porque ya vino entero o se lee en otro sitio. Si no hay nada de eso, el canal para.
 pub fn elegidas_tras_bloqueo(motivo: str, elegidas: Vec<Candidata>, completas: Vec<Vec<Candidata>>, orden: str) -> Busqueda fails { FalloCanal } {
     let juntas = elegidas.clone()
     for c in elegidas_por_turnos(completas, orden) { juntas.push(c.clone()) }

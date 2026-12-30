@@ -150,8 +150,8 @@ class PorMcp(ConYoutube):
 
     def test_lo_que_no_se_admite_se_rechaza_sin_pedir_nada(self):
         casos = {
-            "https://x.com/alguien/status/123": "X no se puede estudiar",
-            "https://twitter.com/alguien/status/123": "X no se puede estudiar",
+            "https://x.com/alguien": "no es el enlace completo",
+            "https://t.co/abc": "enlace corto de X",
             "https://www.reddit.com/r/baterias/comments/abc/titulo/": "Reddit no se puede estudiar",
             "https://redd.it/abc": "Reddit no se puede estudiar",
             "https://vm.tiktok.com/ZMabc/": "enlace corto de TikTok",

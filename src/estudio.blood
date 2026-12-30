@@ -7,7 +7,7 @@
 /// La dirección recibida nunca se pide: de ella se saca un identificador y se construye otra.
 namespace teselarify
 
-const ESTUDIO_ADMITIDAS: str = "Se puede estudiar un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok o Instagram."
+const ESTUDIO_ADMITIDAS: str = "Se puede estudiar un vídeo de YouTube, un paper de arXiv, o una publicación de TikTok, Instagram o X."
 
 /// Lo que pasó al pedir un estudio.
 pub struct EstudioPedido {
@@ -61,7 +61,7 @@ priv fn estudio_leer_enlace(url: str) -> (str, Candidata) fails { PeticionNoVali
         }
         "vm.tiktok.com" | "vt.tiktok.com" => fail PeticionNoValida { motivo: estudio_corto(corto, "TikTok") },
         "instagr.am" | "www.instagr.am" => fail PeticionNoValida { motivo: estudio_corto(corto, "Instagram") },
-        "x.com" | "www.x.com" | "mobile.x.com" | "twitter.com" | "www.twitter.com" | "mobile.twitter.com" | "t.co" => fail PeticionNoValida { motivo: estudio_cerrada("X", "no deja leer sus publicaciones") },
+        "t.co" => fail PeticionNoValida { motivo: estudio_corto(corto, "X") },
         "redd.it" | "reddit.com" => fail PeticionNoValida { motivo: estudio_cerrada("Reddit", "bloquea la lectura") },
         _ => (),
     }

@@ -53,7 +53,7 @@ class Plan(ConPlan):
         self.servidor.parar()
         self.servidor.arrancar()
         # La cola ya ha avanzado: si fuera a empezar sola, iría delante.
-        self.servidor.esperar_estado(self.servidor.investigar("Otra", canales=["x"], max_fuentes=10), "fallida")
+        self.servidor.esperar_estado(self.servidor.investigar("Otra", canales=["reddit"], max_fuentes=10), "fallida")
         self.assertEqual(self.servidor.usar("consultar_investigacion", id=plan["id"])["estado"], "planificada")
         self.assertEqual(self.servidor.programas.llamadas(), [])
 
@@ -136,8 +136,8 @@ class Plan(ConPlan):
 
     def test_no_admite_mas_enlaces_que_fuentes_en_un_canal(self):
         enlaces = [f"https://www.youtube.com/watch?v=aaaaaaaaaa{n}" for n in "0123456789"] + ["https://youtu.be/bbbbbbbbbb1"]
-        # El repetido no cuenta. X tampoco: no se puede usar y no se lleva parte.
-        self.servidor.usar("planificar_investigacion", tema="Sodio", canales=["youtube", "x"], max_fuentes=10, enlaces=[*enlaces[:10], enlaces[0] + "&t=3"])
+        # El repetido no cuenta. Reddit tampoco: no se puede usar y no se lleva parte.
+        self.servidor.usar("planificar_investigacion", tema="Sodio", canales=["youtube", "reddit"], max_fuentes=10, enlaces=[*enlaces[:10], enlaces[0] + "&t=3"])
         r = self.servidor.herramienta("planificar_investigacion", {"tema": "Sodio", "canales": ["youtube"], "max_fuentes": 10, "enlaces": enlaces})
         self.assertTrue(r.get("isError"), r)
         self.assertIn("Hay 11 enlaces de YouTube y le tocan 10 fuentes", r["content"][0]["text"])
@@ -177,18 +177,18 @@ class Repartir(ConPlan):
             with self.subTest(papers=hay):
                 poner_papers(self.servidor.programas, [de_openalex(n) for n in range(1, hay + 1)])
                 numero = self.servidor.investigar(
-                    canales=["papers", "x", "youtube"],
+                    canales=["papers", "reddit", "youtube"],
                     por_canal=[
                         {"canal": "papers", "fuentes": 5, "busquedas": ["sodium battery"]},
                         {"canal": "youtube", "fuentes": 15},
                     ],
                     max_fuentes=30,
                 )
-                # X no tiene número: le tocaban las 10 que quedan y está desactivado.
+                # Reddit no tiene número: le tocaban las 10 que quedan y está desactivado.
                 i = self.servidor.esperar_estado(numero, "redactando", segundos=30)
                 recogidas = {c["canal"]: c["recogidas"] for c in i["canales"]}
                 # Esas 10 van a los otros dos, en proporción a 5 y 15.
-                self.assertEqual(recogidas, {"papers": papers, "x": 0, "youtube": youtube})
+                self.assertEqual(recogidas, {"papers": papers, "reddit": 0, "youtube": youtube})
 
 
 if __name__ == "__main__":

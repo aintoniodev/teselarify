@@ -123,7 +123,9 @@ pub fn estimacion_de(tema: str, p: Peticion) -> Estimacion needs { Almacen } fai
 
 /// Cuántas páginas se abren para buscar, más o menos. Con esto se estima y se mide lo que se tarda.
 fn estimacion_paginas(p: Peticion, canal: str, busquedas: i64) -> i64 {
-    busquedas * canal_rasgos(canal).paginas_por_busqueda + elegidas_cuentas(p, canal).len().to_i64()
+    let r = canal_rasgos(canal)
+    let paginas = busquedas * r.paginas_por_busqueda + elegidas_cuentas(p, canal).len().to_i64()
+    if r.busquedas_maximas > 0 { std.num.min(paginas, r.busquedas_maximas) } else { paginas }
 }
 
 /// Milisegundos por página al buscar y por fuente.
@@ -148,6 +150,8 @@ priv fn estimacion_alcance(p: Peticion, canal: str, fuentes: i64, busquedas: i64
     let r = canal_rasgos(canal)
     if r.por_busqueda == 0 && r.por_cuenta == 0 { return .None }
     let dan = busquedas * r.por_busqueda + cuentas * r.por_cuenta + enlaces
+    if r.busquedas_maximas > 0 { dan = std.num.min(dan, r.busquedas_maximas * r.por_busqueda + enlaces) }
+    if r.publicaciones_maximas > 0 { dan = std.num.min(dan, r.publicaciones_maximas) }
     if fuentes <= dan { return .None }
     .Some("$titulo: lo que se busca suele dar unas $dan publicaciones y se le piden $fuentes. Lo que falte lo cubrirán los demás canales.")
 }

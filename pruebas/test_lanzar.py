@@ -508,8 +508,8 @@ class LanzarPlan(ConAgentes, Informes):
             usar("planificar_investigacion", id=1, por_canal=[{**youtube, "fuentes": 6}, papers]),
             usar("planificar_investigacion", id=1, por_canal=[youtube], sin_usar=[no_papers, reels]),
         ])
-        # X está desactivado: no hace falta que lo explique él.
-        self.encargar("/planes", accion="proponer", **self.CAMPOS, **{"usar-papers": "si", "usar-x": "si"})
+        # Reddit está desactivado: no hace falta que lo explique él.
+        self.encargar("/planes", accion="proponer", **self.CAMPOS, **{"usar-papers": "si", "usar-reddit": "si"})
         pagina = self.esperar_pagina("/planes/1", "Hecho por Claude Code")
         r = self.respuestas()
         self.assertEqual([bool(x.get("isError")) for x in r], [True, True, False, False, False], r)
@@ -524,7 +524,7 @@ class LanzarPlan(ConAgentes, Informes):
         self.assertEqual(sorted(motivos), ["instagram", "papers", "reddit", "tiktok", "x"])
         self.assertEqual(motivos["papers"], "El agente que hizo el plan no lo usó: Nadie lo ha estudiado")
         self.assertEqual(motivos["instagram"], "No se eligió. Quien hizo el plan dice: Hay talleres que lo enseñan")
-        self.assertIn("Desactivado", motivos["x"])
+        self.assertIn("Desactivado", motivos["reddit"])
         # Al guardar el formulario no se pierde el motivo.
         self.enviar("/planes/1", accion="guardar", **self.CAMPOS, **{"sin-usar-papers": "Nadie lo ha estudiado", "sin-usar-youtube": "sobra"})
         self.assertEqual([c["canal"] for c in self.servidor.usar("estimar_investigacion", id=1)["peticion"]["sin_usar"]], ["papers"])
@@ -606,7 +606,7 @@ class DatosAnteriores(ConAgentes, unittest.TestCase):
                 paginas = [self.servidor.ver("/investigaciones/1").texto]
                 paginas += [self.servidor.ver(f"/investigaciones/1/exportar?formato={f}").texto for f in ["html", "markdown"]]
                 for pagina in paginas:
-                    for texto in ["sin cuenta, X no deja buscar", "Reddit bloque", "No se eligió al pedir la investigación"]:
+                    for texto in ["Reddit bloque", "No se eligió al pedir la investigación"]:
                         self.assertIn(texto, pagina)
 
 

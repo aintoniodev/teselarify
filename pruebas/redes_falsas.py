@@ -1,9 +1,10 @@
-"""Páginas inventadas de TikTok e Instagram, con la forma que tenían el 2026-12-29."""
+"""Páginas inventadas de TikTok, Instagram y X, con la forma que tenían el 29 y el 30 de diciembre de 2026."""
 
 import json
 import shlex
 import sys
 import time
+import urllib.parse
 
 from arnes import RAIZ
 
@@ -233,3 +234,62 @@ def poner_navegador(programas, codigos=(), cuerpo=None, modo=""):
 def navegaciones(programas):
     ruta = programas.carpeta / "navegador.jsonl"
     return [json.loads(linea) for linea in ruta.read_text().splitlines()] if ruta.exists() else []
+
+
+# --- X ---
+
+X_LECTURA = "https://api.fxtwitter.com/2/status/"
+# El reto de DuckDuckGo, recortado, como llegó el 2026-12-30: con un 202.
+X_RETO = {"estado": 202, "cuerpo": '<form id="challenge-form"><div class="anomaly-modal__title">Unfortunately, bots use DuckDuckGo too.</div></form>'}
+
+
+def x_clave(hace_dias=2, n=0):
+    """El número de una publicación lleva dentro su fecha."""
+    return str((int((time.time() - hace_dias * DIA) * 1000) - 1288834974657 << 22) + n)
+
+
+def x_enlace(cuenta, clave):
+    return f"https://x.com/{cuenta}/status/{clave}"
+
+
+def x_consulta(consulta):
+    return "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(consulta, safe="")
+
+
+def x_busqueda(consulta, enlaces):
+    """La página de resultados de DuckDuckGo. Cada resultado repite su enlace, y codifica también los guiones."""
+    resultados = ""
+    for enlace in enlaces:
+        destino = "//duckduckgo.com/l/?uddg=" + urllib.parse.quote(enlace, safe="").replace("-", "%2D") + "&amp;rut=abc"
+        resultados += f'<a rel="nofollow" class="result__a" href="{destino}">x</a><a class="result__url" href="{destino}">x</a>'
+    return {x_consulta(consulta): {"cuerpo": f'<div id="links">{resultados or "<div class=no-results>No results.</div>"}</div>'}}
+
+
+def x_publicacion(clave, texto="Una idea", cuenta="Sodio_Lab", **cambios):
+    """Lo que contesta FxTwitter de una publicación."""
+    estado = {
+        "type": "status",
+        "url": x_enlace(cuenta, clave),
+        "id": clave,
+        "text": texto,
+        "raw_text": {"text": texto, "facets": []},
+        "author": {"screen_name": cuenta, "name": "Cuenta inventada", "followers": 10, "website": None},
+        "replies": 5,
+        "reposts": 6,
+        "likes": 34,
+        "bookmarks": 7,
+        "quotes": 1,
+        "views": 1200,
+        "created_at": "Sun Dec 27 15:29:02 +0000 2026",
+        "created_timestamp": ((int(clave) >> 22) + 1288834974657) // 1000,
+        "lang": "es",
+        "replying_to": None,
+        "media": {},
+        **cambios,
+    }
+    return {X_LECTURA + clave: {"cuerpo": json.dumps({"code": 200, "status": estado})}}
+
+
+def x_falta(clave, codigo, estado=None, **resto):
+    """Una que no se puede ver. `estado` es el código HTTP, si no es el mismo que el del cuerpo."""
+    return {X_LECTURA + clave: {"estado": estado or codigo, "cuerpo": json.dumps({"code": codigo, "message": "x", **resto})}}

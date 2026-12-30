@@ -121,7 +121,7 @@ class Repetir(PruebaConServidor):
         cancelada = self.iniciar("Baterías de sodio")["id"]
         self.servidor.esperar_estado(cancelada, "redactando")
         self.servidor.usar("cancelar_investigacion", id=cancelada)
-        fallida = self.servidor.usar("iniciar_investigacion", tema="Baterías de sodio", canales=["x"], max_fuentes=10)["id"]
+        fallida = self.servidor.usar("iniciar_investigacion", tema="Baterías de sodio", canales=["reddit"], max_fuentes=10)["id"]
         self.assertNotEqual(fallida, cancelada)
         self.servidor.esperar_estado(fallida, "fallida")
         self.assertNotIn(self.iniciar("Baterías de sodio")["id"], [cancelada, fallida])

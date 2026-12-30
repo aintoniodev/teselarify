@@ -1,0 +1,311 @@
+/// X sin cuenta: temas, cuentas y enlaces, con dos servicios de terceros.
+///
+/// X no deja buscar ni leer sin cuenta. Las publicaciones se buscan en DuckDuckGo, que da solo unas
+/// pocas por búsqueda, y cada una se lee en FxTwitter. DuckDuckGo enseña a menudo un reto: se
+/// busca despacio y poco, y ante un reto no se busca más. Como la lectura va por otro
+/// sitio, lo ya encontrado se lee igual. Lo que se probó está en `docs/redes.md`.
+namespace teselarify
+
+/// Las búsquedas que se hacen como mucho en una investigación, contando las cuentas.
+const X_BUSQUEDAS: i64 = 10
+/// Las publicaciones que se leen como mucho en una investigación.
+const X_PUBLICACIONES: i64 = 30
+/// Las pausas que se esperan antes de cada búsqueda.
+const X_PAUSAS: i64 = 5
+
+const X_RETO: str = "DuckDuckGo muestra un reto o limita las búsquedas, y eso no se elude."
+
+@derive(std.Json)
+priv struct XRespuesta {
+    /// Repite el código HTTP, y a veces lo corrige.
+    code: Option<i64> = .None
+    status: Option<XPublicacion> = .None
+}
+
+@derive(std.Json)
+priv struct XPublicacion {
+    /// `tombstone` si no se puede ver.
+    @std.Json(rename: "type")
+    tipo: Option<str> = .None
+    reason: Option<str> = .None
+    id: Option<str> = .None
+    text: Option<str> = .None
+    author: Option<XAutor> = .None
+    created_timestamp: Option<std.json.Value> = .None
+    likes: Option<std.json.Value> = .None
+    replies: Option<std.json.Value> = .None
+    views: Option<std.json.Value> = .None
+    lang: Option<str> = .None
+    media: Option<XMedios> = .None
+    article: Option<XArticulo> = .None
+}
+
+@derive(std.Json)
+priv struct XAutor {
+    screen_name: Option<str> = .None
+    name: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct XMedios { videos: Option<Vec<XVideo>> = .None }
+
+@derive(std.Json)
+priv struct XVideo { duration: Option<f64> = .None }
+
+@derive(std.Json)
+priv struct XArticulo {
+    title: Option<str> = .None
+    preview_text: Option<str> = .None
+    content: Option<XContenido> = .None
+}
+
+@derive(std.Json)
+priv struct XContenido {
+    blocks: Option<Vec<XBloque>> = .None
+    entityMap: Option<Vec<XEntidad>> = .None
+}
+
+@derive(std.Json)
+priv struct XBloque { text: Option<str> = .None }
+
+@derive(std.Json)
+priv struct XEntidad { value: Option<XEntidadValor> = .None }
+
+@derive(std.Json)
+priv struct XEntidadValor { data: Option<XEntidadDatos> = .None }
+
+@derive(std.Json)
+priv struct XEntidadDatos { url: Option<str> = .None }
+
+// --- Buscar ---
+
+/// Primero los enlaces, luego las cuentas y después el tema.
+pub fn x_buscar(e: PedidoDeCanal) -> Busqueda needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    let elegidas = elegidas_enlaces(e.peticion, "x")
+    let cuentas = elegidas_cuentas(e.peticion, "x")
+    let hechas: i64 = 0
+    let parado = ""
+    let listas: Vec<Vec<Candidata>> = []
+    for cuenta in cuentas {
+        if hechas >= X_BUSQUEDAS || !parado.is_empty() { break }
+        hechas += 1
+        match try x_buscar_en("site:x.com/$cuenta", cuenta, e) {
+            .Ok(suyas) => listas.push(suyas.clone()),
+            .Err(.Fallo { motivo }) => listas.push([elegidas_aviso("@$cuenta", "La cuenta @$cuenta", "https://x.com/$cuenta", motivo)]),
+            .Err(.Parar { motivo }) => parado = motivo.clone(),
+            .Err(otro) => fail otro.clone(),
+        }
+    }
+    for c in elegidas_por_turnos(listas, e.peticion.orden) { elegidas.push(c.clone()) }
+    let temas: Vec<TemaBuscado> = []
+    for busqueda in e.busquedas {
+        if hechas >= X_BUSQUEDAS || !parado.is_empty() { break }
+        hechas += 1
+        let consulta = "site:x.com $busqueda"
+        let t = TemaBuscado { busqueda: busqueda.clone(), enlace: x_direccion(consulta) }
+        match try x_buscar_en(consulta, "", e) {
+            .Ok(suyas) => t.candidatas = suyas.clone(),
+            .Err(.Fallo { motivo }) => t.motivo = motivo.clone(),
+            .Err(.Parar { motivo }) => { parado = motivo.clone(); break }
+            .Err(otro) => fail otro.clone(),
+        }
+        temas.push(t)
+    }
+    if !parado.is_empty() {
+        let encontradas: Vec<Vec<Candidata>> = []
+        for t in temas { encontradas.push(t.candidatas.clone()) }
+        let b = elegidas_tras_bloqueo(parado, elegidas, encontradas, e.peticion.orden)?
+        return Busqueda { candidatas: x_recortar(b.candidatas), aviso: b.aviso.clone() }
+    }
+    let sin_hacer = cuentas.len().to_i64() + e.busquedas.len().to_i64() - hechas
+    // Si las cuentas agotan las búsquedas, no hay temas que juntar.
+    let juntas = if temas.is_empty() { elegidas } else { elegidas_con_temas("x", e, elegidas, temas)? }
+    Busqueda {
+        candidatas: x_recortar(juntas),
+        aviso: if sin_hacer > 0 { "Aviso: en X se hacen $X_BUSQUEDAS búsquedas como mucho, contando las cuentas, y quedaron $sin_hacer sin hacer." } else { "" },
+    }
+}
+
+/// Como mucho las que se leen en una investigación. Los avisos no cuentan: no se piden.
+priv fn x_recortar(lista: Vec<Candidata>) -> Vec<Candidata> {
+    let quedan: Vec<Candidata> = []
+    let leidas: i64 = 0
+    for c in lista {
+        if !c.datos.starts_with(NO_SE_PUDO) {
+            if leidas >= X_PUBLICACIONES { continue }
+            leidas += 1
+        }
+        quedan.push(c.clone())
+    }
+    quedan
+}
+
+priv fn x_direccion(consulta: str) -> str {
+    let direccion = "https://html.duckduckgo.com/html/?q="
+    std.enc.push_percent(mut direccion, consulta, .Component)
+    direccion
+}
+
+/// Las publicaciones de X que da una búsqueda, dentro de la antigüedad pedida. Con `cuenta`, solo las suyas.
+priv fn x_buscar_en(consulta: str, cuenta: str, e: PedidoDeCanal) -> Vec<Candidata> needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    // La que falta la espera `descargar`.
+    for _ in 1..X_PAUSAS { descarga_pausa(e)? }
+    let d = descargar(x_direccion(consulta), e)?
+    // El reto llega con un 202.
+    if d.estado == 202 { fail .Parar { motivo: X_RETO.clone() } }
+    let pagina = std.text.from_utf8_lossy(d.pagina("DuckDuckGo")?.view_of())
+    for senal in ["anomaly-modal", "challenge-form"] { if pagina.contains(senal) { fail .Parar { motivo: X_RETO.clone() } } }
+    if !pagina.contains("result__a") && !pagina.contains("no-results") {
+        fail .Parar { motivo: "DuckDuckGo no enseñó una página de resultados: puede ser un reto, y no se eluden." }
+    }
+    let lista: Vec<Candidata> = []
+    let vistas: Vec<str> = []
+    let antiguas: u64 = 0
+    let primero = true
+    for trozo in pagina.split("uddg=") {
+        if primero { primero = false; continue }
+        let codificado = ""
+        for parte in trozo.replace("\"", "&").split("&") { codificado = parte.clone(); break }
+        let .Some(c) = x_de_resultado(codificado) else { continue }
+        if plan_esta(vistas, c.clave) || (!cuenta.is_empty() && !c.enlace.starts_with("https://x.com/$cuenta/")) { continue }
+        vistas.push(c.clave.clone())
+        if e.desde is .Some(limite) { if (c.fecha ?? 0) < limite { antiguas += 1; continue } }
+        lista.push(c)
+    }
+    if !lista.is_empty() { return lista }
+    if antiguas > 0 { fail .Fallo { motivo: "DuckDuckGo solo encontró publicaciones de X más antiguas de lo pedido ($antiguas)." } }
+    fail .Fallo { motivo: "DuckDuckGo no encontró ninguna publicación de X." }
+}
+
+/// La publicación a la que lleva un resultado. Nada si es otra página: casi todas son de ayuda de X.
+priv fn x_de_resultado(codificado: str) -> Option<Candidata> {
+    let direccion = ""
+    if (try std.enc.push_percent_decode(mut direccion, codificado)).is_err() { return .None }
+    let .Ok((canal, pieza)) = try elegidas_leer_enlace(direccion) else { return .None }
+    if canal != "x" { return .None }
+    .Some(Candidata { clave: pieza.clave.clone(), titulo: pieza.enlace.clone(), enlace: pieza.enlace.clone(), fecha: x_fecha(pieza.clave) })
+}
+
+/// El número de una publicación lleva en sus bits altos cuándo se creó, en milisegundos. Da esa fecha
+/// en segundos desde 1970, o nada si no parece un número de X. Los de antes de noviembre de 2010 no la
+/// llevan, y salen como de ese mes.
+priv fn x_fecha(clave: str) -> Option<i64> {
+    if clave.len() < 2 || clave.len() > 19 { return .None }
+    for i in 0..clave.len() { if !std.text.is_ascii_digit(clave.byte(i)) { return .None } }
+    let leido: Option<i64> = try std.num.parse_i64(clave)
+    let .Some(n) = leido else { return .None }
+    .Some(((n >> 22) + 1_288_834_974_657) / 1000)
+}
+
+/// `/cuenta/status/NÚMERO` o `/i/web/status/NÚMERO`, con o sin la foto detrás.
+pub fn x_pieza(ruta: Vec<str>) -> Option<Candidata> {
+    let sitio: u64 = if ruta.len() > 3 && ruta[0] == "i" && ruta[1] == "web" { 2 } else { 1 }
+    if ruta.len() < sitio + 2 || ruta[sitio] != "status" { return .None }
+    let cuenta = std.text.ascii_lower_str(ruta[0])
+    let clave = ruta[sitio + 1].clone()
+    if !(elegidas_cuenta_vale("x", cuenta) ?? false) || x_fecha(clave) is .None { return .None }
+    .Some(Candidata { clave: clave.clone(), titulo: "", enlace: "https://x.com/$cuenta/status/$clave" })
+}
+
+// --- Leer una publicación ---
+
+pub fn x_leer(c: Candidata, e: PedidoDeCanal) -> Lectura needs { Programas, std.tasks.Tasks } fails { FalloCanal } {
+    elegidas_comprobar(c)?
+    let p = x_publicacion(descargar("https://api.fxtwitter.com/2/status/${c.clave}", e)?)?
+    if (p.id ?? "") != c.clave { fail .Fallo { motivo: "FxTwitter contestó con otra publicación." } }
+    let autor = p.author ?? XAutor {}
+    let fecha = pagina_cuenta(p.created_timestamp) ?? (x_fecha(c.clave) ?? 0)
+    let idioma = x_idioma(p.lang ?? "")
+    let videos = (p.media ?? XMedios {}).videos ?? []
+    let duracion = if videos.is_empty() { -1.0 } else { videos[0].duration ?? -1.0 }
+    let escrito = x_escrito(p.text ?? "")
+    let articulo = p.article ?? XArticulo {}
+    let cuerpo = x_articulo(articulo)
+    let tipo = if !cuerpo.is_empty() { "artículo" } else if videos.is_empty() { "publicación" } else { TEXTO_DESCRIPCION_DE_VIDEO }
+    if cuerpo.is_empty() {
+        cuerpo = pagina_lineas(articulo.preview_text ?? "")
+        if !cuerpo.is_empty() { tipo = "principio del artículo" }
+    }
+    let titulo = texto_en_una_linea(articulo.title ?? "")
+    let enlaces = enlaces_de(p.text ?? "")
+    for otro in x_enlaces(articulo) { if !plan_esta(enlaces, otro) { enlaces.push(otro.clone()) } }
+    let tramos = escrito.clone()
+    for t in cuerpo { tramos.push(t.clone()) }
+    .Fuente {
+        fuente: FuenteNueva {
+            titulo: if titulo.is_empty() { if escrito.is_empty() { c.titulo.clone() } else { texto_recortar(escrito[0].texto, 120) } } else { texto_recortar(titulo, 120) },
+            autor: "${texto_en_una_linea(autor.name ?? "")} (@${texto_en_una_linea(autor.screen_name ?? "")})",
+            publicada_en: .Some(std.time.format_rfc3339(std.time.Timestamp { ns: fecha * 1_000_000_000 })),
+            metricas: Metricas { vistas: pagina_cuenta(p.views), me_gusta: pagina_cuenta(p.likes), comentarios: pagina_cuenta(p.replies) },
+            duracion_s: if duracion >= 0.0 && duracion < 1_000_000.0 { .Some(duracion.to_i64()) } else { .None },
+            texto: if tramos.is_empty() {
+                .Falta { motivo: "La publicación no tiene texto: solo lleva enlaces, imágenes o vídeo." }
+            } else {
+                .Hay {
+                    tipo,
+                    idioma: if idioma.is_empty() { "sin indicar" } else { idioma.clone() },
+                    tramos,
+                }
+            },
+            idioma,
+            enlaces: .Some(enlaces),
+        },
+        parar: .None,
+    }
+}
+
+/// La publicación, o por qué no se puede leer. El código bueno es el del cuerpo. Una que es privada da
+/// un 401: eso no es un bloqueo.
+priv fn x_publicacion(d: Descarga) -> XPublicacion fails { FalloCanal } {
+    if d.estado == 429 || d.estado == 403 { let _ = d.pagina("FxTwitter")? }
+    let .Ok(r) = try std.json.decode_bytes<XRespuesta>(d.cuerpo.view_of()) else {
+        let _ = d.pagina("FxTwitter")?
+        fail .Fallo { motivo: "FxTwitter contestó con un formato que no se entiende." }
+    }
+    let codigo = r.code ?? d.estado
+    if codigo == 429 || codigo == 403 { let _ = Descarga { estado: codigo, hacia: "", cuota: [], cuerpo: d.cuerpo.clone() }.pagina("FxTwitter")? }
+    let p = r.status ?? XPublicacion {}
+    let borrada = codigo == 404 || (p.reason ?? "") == "deleted"
+    if borrada { fail .Fallo { motivo: "La publicación no existe o está borrada." } }
+    if codigo == 401 || (p.tipo ?? "") == "tombstone" { fail .Fallo { motivo: "La publicación es privada o X no la enseña." } }
+    if codigo != 200 { fail .Fallo { motivo: "FxTwitter contestó con un error ($codigo)." } }
+    p
+}
+
+/// Las líneas de una publicación. Ninguna si solo lleva enlaces: no hay nada que citar.
+priv fn x_escrito(texto: str) -> Vec<Tramo> {
+    for palabra in texto_en_una_linea(texto).split(" ") {
+        if !palabra.is_empty() && !palabra.starts_with("https://") && !palabra.starts_with("http://") { return pagina_lineas(texto) }
+    }
+    []
+}
+
+/// El texto entero de un artículo largo. Vacío si no viene.
+priv fn x_articulo(a: XArticulo) -> Vec<Tramo> {
+    let tramos: Vec<Tramo> = []
+    let contenido = (a.content ?? XContenido {}).clone()
+    if contenido.blocks is .Some(bloques) {
+        for b in bloques { for t in pagina_lineas(b.text ?? "") { tramos.push(t.clone()) } }
+    }
+    tramos
+}
+
+/// Los enlaces de un artículo, que van aparte de su texto.
+priv fn x_enlaces(a: XArticulo) -> Vec<str> {
+    let lista: Vec<str> = []
+    let contenido = (a.content ?? XContenido {}).clone()
+    if contenido.entityMap is .Some(entidades) {
+        for suelta in entidades {
+            let valor = (suelta.value ?? XEntidadValor {}).clone()
+            let datos = (valor.data ?? XEntidadDatos {}).clone()
+            for enlace in enlaces_de(datos.url ?? "") { if lista.len() < ENLACES_POR_FUENTE { lista.push(enlace.clone()) } }
+        }
+    }
+    lista
+}
+
+/// X usa códigos de tres letras, como `und` o `zxx`, para lo que no está en ningún idioma.
+priv fn x_idioma(codigo: str) -> str {
+    let corto = idioma_corto(codigo)
+    if corto.len() == 2 { corto } else { "" }
+}

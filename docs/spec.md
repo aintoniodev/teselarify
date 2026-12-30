@@ -94,6 +94,6 @@ La base iguala las funciones que describe el artículo de Eciton. Los addons, co
 
 **Aceptación**: una investigación sobre escalado y pruebas de creatividades en Meta Ads en 2026 con 180 fuentes como mínimo y unas 297 como objetivo, 4 vídeos vistos, todas las secciones y todas las citas localizables. Si un canal exige cuenta, se indica como hueco.
 
-**Riesgos abiertos**: puede que X e Instagram no se puedan leer sin sesión; los límites del nivel gratuito de Gemini cambian y no están confirmados para cada modelo; Blood puede tener fallos que obliguen a rodear alguna pieza.
+**Riesgos abiertos**: X e Instagram se leen sin sesión por vías que pueden dejar de funcionar; los límites del nivel gratuito de Gemini cambian y no están confirmados para cada modelo; Blood puede tener fallos que obliguen a rodear alguna pieza.
 
 Lo observado en Eciton está en `docs/eciton.md`, el vocabulario en `GLOSSARY.md` y las decisiones en `docs/brief.md` y `docs/adr/`.

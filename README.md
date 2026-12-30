@@ -2,9 +2,9 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, y papers de OpenAlex y arXiv con su resumen. X y Reddit están [desactivados](docs/redes.md) porque piden cuenta. También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. También puede [estudiar una sola dirección](#estudiar-una-sola-dirección), sin investigar un tema. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, unas pocas publicaciones de X, y papers de OpenAlex y arXiv con su resumen. Reddit está [desactivado](docs/redes.md) porque pide cuenta. También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. También puede [estudiar una sola dirección](#estudiar-una-sola-dirección), sin investigar un tema. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
-Es una herramienta local para una sola persona. Para TikTok e Instagram usa vías no oficiales, que incumplen las condiciones de esas redes. [Qué se puede leer de cada una](docs/redes.md).
+Es una herramienta local para una sola persona. Para TikTok, Instagram y X usa vías no oficiales, que incumplen las condiciones de esas redes y pueden dejar de funcionar. [Qué se puede leer de cada una](docs/redes.md).
 
 El nombre junta Teseo, *singularity* y *deepify*. También lleva dentro «tesela»: cada fuente es una pieza y el informe es el mosaico.
 
@@ -26,7 +26,7 @@ La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. 
 
 Para empezar, escribe un tema en el inicio y [encárgaselo a Claude Code o a Codex desde el panel](#encargar-desde-el-panel), o [conecta tu agente](#conectar-un-agente-por-mcp).
 
-Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok e Instagram hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en TikTok, `chromium`. Instagram solo lo usa de reserva.
+Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok, Instagram y X hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en TikTok, `chromium`. Instagram solo lo usa de reserva.
 
 `./compilar` solo compila, y deja el programa en `build/teselarify`.
 
@@ -38,7 +38,7 @@ Se configura con variables de entorno:
 | `TESELARIFY_DATOS` | Carpeta donde se guarda todo | `$XDG_DATA_HOME/teselarify` o `~/.local/share/teselarify` |
 | `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `chromium`, `claude`, `codex` y `bwrap` | Se buscan en `PATH` |
 | `TESELARIFY_ESPERA` | Segundos que se espera a cada programa al recoger fuentes | `60` |
-| `TESELARIFY_PAUSA` | Milisegundos entre dos peticiones a TikTok o Instagram | `2000` |
+| `TESELARIFY_PAUSA` | Milisegundos entre dos peticiones a TikTok, Instagram o X. Antes de cada búsqueda de X se espera cinco veces más | `2000` |
 | `TESELARIFY_GEMINI_CLAVE` | Archivo con la clave de Gemini. Es su ruta, no la clave | `$XDG_CONFIG_HOME/teselarify/gemini.clave` o `~/.config/teselarify/gemini.clave` |
 | `GEMINI_API_KEY` | La clave, si no hay archivo | No se ven vídeos |
 | `TESELARIFY_GEMINI_MODELO` | Modelo que ve los vídeos. Solo admite los que tienen nivel gratuito | `gemini-helium` |
@@ -157,13 +157,13 @@ Con una sola búsqueda no se llega a 180 fuentes. Las búsquedas y cuentas de un
 
 Cada filtro se aplica al buscar, si el canal lo permite, y si no al leer. El canal cuenta lo que descarta y por qué, y avisa de lo que no puede cumplir. Un campo mal escrito se rechaza.
 
-| | YouTube | Papers | TikTok | Instagram |
-|---|---|---|---|---|
-| Más interacción | Vistas | Citas; arXiv no las da | Vistas | Vistas en los temas y «me gusta» en las cuentas |
-| Más recientes | Entre lo encontrado: YouTube ignora ese orden | Sí | Sí | Sí |
-| Idioma | El hablado. Si no se sabe, se descarta | Sí; arXiv solo entra en inglés | Solo si hay subtítulos | No lo dice: no se aplica |
-| Términos excluidos | Sí | Sí | Sí | Sí |
-| Interacción mínima | Sí. Si no se conoce, se descarta | No se aplica | Sí | Sí, pero tarda más: hay que leer cada reel |
+| | YouTube | Papers | TikTok | Instagram | X |
+|---|---|---|---|---|---|
+| Más interacción | Vistas | Citas; arXiv no las da | Vistas | Vistas en los temas y «me gusta» en las cuentas | No: la búsqueda no lo dice |
+| Más recientes | Entre lo encontrado: YouTube ignora ese orden | Sí | Sí | Sí | Sí |
+| Idioma | El hablado. Si no se sabe, se descarta | Sí; arXiv solo entra en inglés | Solo si hay subtítulos | No lo dice: no se aplica | Solo si la publicación lo dice |
+| Términos excluidos | Sí | Sí | Sí | Sí | Sí |
+| Interacción mínima | Sí. Si no se conoce, se descarta | No se aplica | Sí | Sí, pero tarda más: hay que leer cada reel | Sí |
 
 Los enlaces propios entran siempre, sin pasar por los filtros.
 
@@ -171,7 +171,7 @@ Los enlaces propios entran siempre, sin pasar por los filtros.
 
 Dice cuánto se tarda en recoger y ver vídeos, sin contar el informe, y qué cuota hace falta. Avisa si no cabe, si las búsquedas no dan para tantas fuentes o si YouTube puede limitar las peticiones.
 
-El tiempo parte de estos valores, medidos a mano el 29-12-2026, y se corrige con lo que tarda de verdad cada canal en tus 30 últimas recogidas:
+El tiempo parte de estos valores, medidos a mano el 29 y el 30 de diciembre de 2026, y se corrige con lo que tarda de verdad cada canal en tus 30 últimas recogidas:
 
 | Canal | Por búsqueda o cuenta | Por fuente |
 |---|---|---|
@@ -179,6 +179,7 @@ El tiempo parte de estos valores, medidos a mano el 29-12-2026, y se corrige con
 | Papers | 5 s | 0 s |
 | Instagram | 16 s por búsqueda, 4 s por cuenta | 0 s |
 | TikTok | 33 s por búsqueda, 3 s por cuenta | 5 s |
+| X | 11 s, casi todo de espera | 4,5 s |
 
 Los reels de un tema de Instagram llegan enteros en la lista. Las publicaciones de cuentas y enlaces se leen una a una, unos 4 segundos cada una, y eso no se cuenta hasta que se mide.
 
@@ -189,7 +190,7 @@ Un minuto por vídeo que ve Gemini es una suposición sin medir.
 
 ### Cuentas y enlaces
 
-Se admiten cuentas (hasta 50) y publicaciones concretas (hasta 200) de YouTube, TikTok e Instagram:
+Se admiten cuentas (hasta 50) y publicaciones concretas (hasta 200, y 30 de X) de YouTube, TikTok, Instagram y X:
 
 ```json
 {
@@ -210,7 +211,7 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - Al terminar queda en «redactando», a la espera del informe, y con él pasa a «completa». Sin ninguna fuente, termina fallida y dice por qué.
 - Cada canal queda activo, corto (dio menos de lo pedido), fallido o desactivado, con el motivo. Los que no se usaron también salen, en la página, el resumen y las descargas, con su motivo: desactivado o no elegido.
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, sin contar los enlaces que pediste, o si YouTube limita las peticiones, deja de insistir en ese canal.
-- X y Reddit están desactivados: no se les hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida esos dos termina fallida y dice por qué. [Qué se probó](docs/redes.md).
+- Reddit está desactivado: no se le hace ninguna petición y su parte de fuentes pasa a los demás canales. Una investigación que solo pida Reddit termina fallida y dice por qué. [Qué se probó](docs/redes.md).
 - Si un canal da menos de su parte, la cubren los demás, vayan antes o después, en la proporción del plan. Si a YouTube se le acaban los vídeos, antes se busca más a fondo, hasta dos veces, con las mismas búsquedas. En papers no se hace: gastaría cuota de OpenAlex y traería cada vez menos relacionados.
 - De los papers guarda el resumen, y la fuente lo dice: «resumen». No descarga el texto completo.
 - Un paper que está en OpenAlex y en arXiv aparece una vez, con el texto y el enlace de arXiv y el número de citas de OpenAlex.
@@ -223,6 +224,10 @@ Los enlaces se recogen primero y aunque sean antiguos. No puede haber más enlac
 - En Instagram busca el tema en su página pública, sin Chromium: hasta 48 reels de cualquier fecha por búsqueda. Hay temas que no dan ninguno. Los reels entran con su descripción y sus vistas, sin «me gusta», comentarios, duración ni transcripción. Las publicaciones de cuentas y enlaces sí traen las demás cifras.
 - Si Instagram cambia esa búsqueda, se usa Chromium de reserva, que enseña unos 12 reels, y el motivo del canal lo dice.
 - Si TikTok o Instagram limitan las peticiones, piden iniciar sesión o muestran un reto, ese canal para y no insiste ni prueba otra vía. Si pasa al buscar un tema, no busca más, pero sigue con las cuentas y los enlaces que pediste, y el motivo del canal lo dice. Si también se bloquea al leerlos, para.
+- X no deja buscar ni leer sin cuenta, así que se usan dos servicios de terceros: [DuckDuckGo](https://duckduckgo.com) para buscar y [FxTwitter](https://docs.fxembed.com/api/introduction/) para leer. **DuckDuckGo recibe lo que buscas y FxTwitter, qué publicaciones lees.** No es una vía oficial y puede dejar de funcionar.
+- De X salen pocas publicaciones, unas 2 por búsqueda. Hace 10 búsquedas como mucho en cada investigación, contando las cuentas, y lee 30 publicaciones como mucho. Lo que falte lo cubren los demás canales.
+- DuckDuckGo puede mostrar un reto, a veces ya en la primera búsqueda. Entonces no se busca más y se leen las publicaciones que ya se habían encontrado y las que pusiste con su enlace.
+- De una publicación de X se guardan el texto, la fecha, las vistas, los «me gusta» y las respuestas. De un artículo largo, su texto entero si viene. Los vídeos no se transcriben, y el texto de una publicación citada no se guarda.
 
 ## Ver los vídeos
 
@@ -344,8 +349,9 @@ Para aprender de un vídeo, un paper o una publicación sin investigar un tema:
 | Papers de arXiv, por su resumen (`abs`), PDF o versión HTML | El resumen, no el texto completo, de la última versión |
 | Vídeos de TikTok | Descripción y transcripción, si TikTok la da |
 | Publicaciones y reels de Instagram | Solo la descripción |
+| Publicaciones de X | Su texto o, si es un artículo largo, el artículo |
 
-- X, Reddit, los enlaces cortos y cualquier otra web se rechazan con el motivo, sin hacer ninguna petición. Teselarify saca de la dirección el identificador de la publicación y construye otra: nunca descarga la que recibe.
+- Reddit, los enlaces cortos y cualquier otra web se rechazan con el motivo, sin hacer ninguna petición. Teselarify saca de la dirección el identificador de la publicación y construye otra: nunca descarga la que recibe.
 - Una dirección ya estudiada devuelve lo guardado, aunque esté escrita de otra forma. «Estudiar de nuevo», o `rehacer` en `estudiar_url`, la lee otra vez en un estudio nuevo y conserva el anterior.
 - Da igual cuándo se publicó. Gemini ve el vídeo si dura hasta 3 horas; con `ver_video: false` no se le envía nada.
 - Si falta la transcripción, el estudio dice qué hay y qué puede contar la guía con eso. Sin ningún texto no hay guía, aunque haya notas: la guía solo cita el texto.
@@ -442,7 +448,7 @@ El principio de cada archivo de `src/` dice qué hace. El nombre empieza por la 
 | `peticion`, `opciones`, `plan`, `filtros`, `estimacion`, `parecidas` | Qué se pide, cómo se reparte, qué se descarta, cuánto tarda y si ya está hecho |
 | `recogida`, `estados`, `tareas` | La recogida de principio a fin, los estados de una investigación y lo común de las tareas de fondo |
 | `canales`, `elegidas`, `desactivados` | Lista de canales y en qué se diferencian, cuentas y enlaces concretos, y canales que no se usan |
-| `youtube`, `papers`, `tiktok`, `instagram`, `descarga`, `navegador` | Cada canal, y las páginas que se bajan con `curl` o se abren con Chromium |
+| `youtube`, `papers`, `tiktok`, `instagram`, `x`, `descarga`, `navegador` | Cada canal, y las páginas que se bajan con `curl` o se abren con Chromium |
 | `videos`, `gemini`, `clave` | Elegir y ver vídeos, y la clave de Gemini |
 | `informe*`, `guia`, `citas`, `cifras` | Cuándo se acepta un informe o una guía |
 | `origenes`, `enlaces`, `huella` | Menciones y orígenes independientes |

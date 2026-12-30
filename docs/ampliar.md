@@ -47,6 +47,7 @@ Cómo tiene que contestar:
 - Pon en `enlaces` los de su descripción, con `enlaces_de`. Vacío (`.None`) es «no se sabe», y sus fuentes salen como origen sin confirmar.
 - Una ficha o una cookie de una visita no se guarda: va en `DescargaExtra`, que la da a curl por su entrada, y su archivo se borra con `navegador_borrar`.
 - Los archivos de paso van en `e.carpeta`, y el límite de cada programa es `e.espera_ms`.
+- Si no conviene pedirle mucho, pon `busquedas_maximas` y `publicaciones_maximas` en sus `Rasgos`, y respétalos al buscar: con ellos se estima y se rechazan enlaces de más. Modelo: `x.blood`.
 - Si pide cuenta, añádelo a `canal_desactivado` con el motivo.
 
 ## Añadir otras cosas
