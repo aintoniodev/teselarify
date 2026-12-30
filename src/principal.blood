@@ -54,7 +54,7 @@ priv fn servir(configuracion: Configuracion, agentes: Agentes) -> ()
     let puerto = servidor.port()
     // El puerto ya está abierto: quien lea esta línea puede conectarse.
     std.sys.Stdio.write_out("Teselarify está en http://127.0.0.1:$puerto/\n") ?? ()
-    provide { Imprenta.ConChromium(std.path.join(configuracion.datos, "de-paso-pdf")), Credenciales.EnMemoria, Servidor.Trabajo, http.SseHub.None } {
+    provide { Imprenta.ConChromium(std.path.join(configuracion.datos, "de-paso-pdf")), Credenciales.EnMemoria, PapersEnteros.EnMemoria, Servidor.Trabajo, http.SseHub.None } {
         scope {
             let trabajo = fork { hilos.run() }
             defer std.tasks.Task.cancel(move trabajo)
@@ -79,6 +79,14 @@ priv fn servir(configuracion: Configuracion, agentes: Agentes) -> ()
                 })
             }
             defer std.tasks.Task.cancel(move videos)
+            let papers = fork {
+                papers_enteros_atender(DescargaDePapers {
+                    carpeta: std.path.join(configuracion.datos, "de-paso-papers"),
+                    recogida: std.path.join(configuracion.datos, "de-paso"),
+                    espera_ms: configuracion.espera_ms,
+                })
+            }
+            defer std.tasks.Task.cancel(move papers)
             let indice = fork { buscador_ponerse_al_dia() }
             defer std.tasks.Task.cancel(move indice)
             let lanzador = fork { lanzador_atender(agentes, puerto) }

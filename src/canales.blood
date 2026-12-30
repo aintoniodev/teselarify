@@ -263,6 +263,8 @@ pub struct Metricas {
 
 /// Tipos de texto que después se reconocen, para decir qué le falta a la fuente.
 const TEXTO_RESUMEN: str = "resumen"
+const TEXTO_COMPLETO: str = "texto completo"
+const TEXTO_COMPLETO_DE_PDF: str = "texto completo, sacado del PDF"
 const TEXTO_DESCRIPCION_DE_VIDEO: str = "descripción, sin transcripción"
 
 pub enum Texto {

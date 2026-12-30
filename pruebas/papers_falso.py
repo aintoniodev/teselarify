@@ -1,5 +1,8 @@
 """Un curl falso que contesta como OpenAlex y arXiv con lo que diga un archivo JSON.
 
+En `paginas`, cada dirección de arxiv.org (`/html/9901.00001`) lleva su `cuerpo` y, si hacen falta, su
+`codigo`, a dónde lleva en `hacia` y los segundos de `espera`. La que no está da un 404.
+
 Se niega si falta una opción que hace segura la llamada, o si va a otro sitio.
 
 Uso: papers_falso.py GUION.json REGISTRO [argumentos de curl]
@@ -37,17 +40,17 @@ if argumentos[0] not in ("-q", "--disable"):
     salir("falso: iba a leer la configuración del usuario", 91)
 if opcion("--proto") != "=https":
     salir("falso: solo HTTPS", 92)
-if "--globoff" not in argumentos or not 0 < int(opcion("--max-filesize")) <= 10_000_000:
+if "--globoff" not in argumentos or not 0 < int(opcion("--max-filesize")) <= 20 * 1024 * 1024:
     salir("falso: falta el tamaño máximo o una dirección podría convertirse en varias", 93)
 if {"--location", "-L", "--cookie", "-b", "--netrc", "-n", "--user", "-u"} & set(argumentos):
     salir("falso: ni redirecciones ni sesiones", 97)
 
 [direccion] = argumentos[argumentos.index("--") + 1 :]
 url = urllib.parse.urlsplit(direccion)
-consulta = {k: v[0] for k, v in urllib.parse.parse_qs(url.query, strict_parsing=True).items()}
+consulta = {k: v[0] for k, v in urllib.parse.parse_qs(url.query, strict_parsing=bool(url.query)).items()}
 with open(sys.argv[2], "a") as registro:
     registro.write(
-        json.dumps({"argumentos": argumentos, "sitio": url.netloc, "consulta": consulta, "hora": time.time()}) + "\n"
+        json.dumps({"argumentos": argumentos, "sitio": url.netloc, "ruta": url.path, "consulta": consulta, "hora": time.time()}) + "\n"
     )
 
 
@@ -79,6 +82,13 @@ elif (url.scheme, url.netloc, url.path) == ("https", "export.arxiv.org", "/api/q
     if "id_list" in consulta:
         papers = [p for p in papers if p["id"].split("/abs/")[1].rpartition("v")[0] == consulta["id_list"]]
     cuerpo = feed_de_arxiv(papers[: int(consulta["max_results"])])
+elif url.scheme == "https" and url.netloc == "arxiv.org" and re.fullmatch(r"/(html|pdf)/[a-z0-9./-]+", url.path) and not url.query:
+    parte = guion.get("paginas", {}).get(url.path, {"codigo": 404, "cuerpo": "No existe"})
+    time.sleep(parte.get("espera", 0))
+    cuerpo = parte.get("cuerpo", "")
+    # Como curl: con --max-filesize deja de leer y termina con el código 63.
+    if len(cuerpo.encode()) + parte.get("bytes_de_mas", 0) > int(opcion("--max-filesize")):
+        salir("curl: (63) Exceeded the maximum allowed file size", 63)
 else:
     salir("falso: dirección desconocida", 95)
 
@@ -86,7 +96,7 @@ modo = parte.get("modo", "")
 desde = parte.get("desde_pagina", 1)
 if int(consulta.get("page", 1)) < desde:
     modo = ""
-codigo = 200
+codigo = parte.get("codigo", 200)
 if modo == "colgado":
     time.sleep(300)
 elif modo == "cortado":
@@ -105,4 +115,4 @@ formato = formato.removeprefix("%{stderr}").replace("\\n", "\n")
 # Como curl, una cabecera que no ha llegado no escribe nada.
 cabeceras = dict(zip(("x-ratelimit-remaining-usd", "x-ratelimit-limit-usd", "x-ratelimit-reset"), parte.get("cuota", ())))
 formato = re.sub(r"%header\{([^}]*)\}", lambda m: str(cabeceras.get(m[1], "")), formato)
-sys.stderr.write(formato.replace("%{http_code}", str(codigo)).replace("%{redirect_url}", ""))
+sys.stderr.write(formato.replace("%{http_code}", str(codigo)).replace("%{redirect_url}", parte.get("hacia", "")))

@@ -6,7 +6,7 @@
 namespace teselarify
 
 const ENCARGO_DE_PLAN: [str; 3] = ["planificar_investigacion", "estimar_investigacion", "consultar_cuota"]
-const ENCARGO_DE_INFORME: [str; 7] = ["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]
+const ENCARGO_DE_INFORME: [str; 8] = ["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_paper_entero", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]
 const ENCARGO_DE_GUIA: [str; 3] = ["leer_fuente", "leer_notas_de_video", "entregar_guia"]
 
 /// Solo lo que puede poner. Lo demás se rechaza aunque lo envíe.
@@ -59,7 +59,7 @@ priv fn mcp_encargo_catalogo(tipo: str) -> mcp.Catalog fails { mcp.Error } {
 @derive(std.Json)
 priv struct ArgumentosDeEncargo { id: Option<i64> = .None, numero: Option<i64> = .None }
 
-priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.Tool.Result needs { Almacen, Credenciales, Programas, std.tasks.Tasks } fails { mcp.Error } {
+priv fn mcp_encargo_usar(llamada: mcp.Tool.Call, clave: str, p: Permiso) -> mcp.Tool.Result needs { Almacen, Credenciales, Programas, PapersEnteros, std.tasks.Tasks } fails { mcp.Error } {
     if !plan_esta(mcp_encargo_herramientas(p.tipo), llamada.name) { return mcp.Tool.Result.error("Esa herramienta no forma parte de este encargo.") }
     if !(Almacen.sigue_lanzado(p.lanzamiento) ?? false) { return mcp.Tool.Result.error("El encargo se ha cancelado. Termina ya.") }
     // Un plan se puede corregir después de ver su estimación. Lo demás se entrega una vez.
@@ -110,6 +110,7 @@ priv fn mcp_encargo_hace(herramienta: str, numero: i64) -> str {
         "listar_fuentes" => "Repasando la lista de fuentes",
         "explorar_fuentes" => "Filtrando las fuentes",
         "leer_fuente" => "Leyendo la fuente $numero",
+        "leer_paper_entero" => "Descargando entero el paper de la fuente $numero",
         "leer_notas_de_video" => "Leyendo lo que se ve en el vídeo de la fuente $numero",
         "buscar" => "Buscando en las fuentes",
         "estimar_investigacion" => "Leyendo el plan",

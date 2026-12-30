@@ -28,7 +28,7 @@ Lo que conviene saber antes de tocar el código. El principio de cada archivo de
 - `MIGRACIONES`, en `almacen.blood`, solo crece por el final. Al añadir una hay que subir el tamaño del array. Un campo nuevo de `Peticion`, `Informe` o `Guia` con valor inicial no la necesita: se guardan como JSON.
 - `bsqlite` no admite `WITH RECURSIVE`, `RIGHT JOIN`, `json_group_array` ni subconsultas que usen la tabla de fuera, y solo falla al ejecutar. Dentro de una transacción no se abre otra.
 - Antes de cambiar la versión de los datos, guarda una base con la actual: `pruebas/guardar_base.py`. `DatosAnteriores`, en `pruebas/test_lanzar.py`, comprueba que se abren y continúan.
-- Si cambian los `tramos` de una fuente, pon `huella = NULL` y vuelve a llamar a `buscador_indexar`. Las citas guardan su posición, así que también dejan de apuntar bien.
+- Si cambian los `tramos` de una fuente, pon `huella = NULL` y vuelve a llamar a `buscador_indexar`. Las citas guardan su posición, así que también dejan de apuntar bien. Añadir tramos al final, como hace `paper_entero.blood`, no las mueve.
 
 ## Añadir un canal
 
@@ -52,6 +52,7 @@ Cómo tiene que contestar:
 
 ## Añadir otras cosas
 
+- **Otro sitio con papers enteros**: `paper_entero.blood` lleva la cola, el turno y las descargas, y `paper_texto.blood` saca el texto del HTML o del PDF. Toda petición a arXiv pasa por `arxiv_reservar`. Lo que después permite encontrar el paper va en la `clave` de su candidata (`papers_clave`): lo demás se borra al recogerla.
 - **Un campo del plan**: `Peticion`, `CambiosDePlan` y `plan_aplicar`; `MCP_PLAN` y `MCP_PLAN_CLAVES`; `formulario_leer`, `formulario_de` y el formulario. Si solo admite unos valores, su lista va en `opciones.blood`.
 - **Una sección del informe**: un campo con valor inicial en `informe.blood`, `SECCIONES`, `informe_recorrer` si lleva citas e `informe_partes`. Sin esto último no se encuentra al buscar y se puede ocultar una fuente citada. Después, `MCP_ENTREGAR`, `panel_informe.blood` y `exportar_secciones`.
 - **Algo que buscar**: los pasos están al principio de `buscables.blood`.

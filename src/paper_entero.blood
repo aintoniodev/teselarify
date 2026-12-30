@@ -1,0 +1,312 @@
+/// El texto completo de un paper que ya es fuente, solo cuando alguien lo pide y de uno en uno.
+///
+/// La petición lo pone en una cola y espera un poco. Lo descarga una tarea de fondo: primero la
+/// versión HTML de arXiv y, si no la hay, el PDF, que lee `pdftotext`. El resumen sigue siendo el
+/// primer tramo, para que las citas que ya había apunten al mismo sitio.
+///
+/// arXiv deja leer /html y /pdf a cualquier programa, con 15 segundos entre dos peticiones
+/// (https://arxiv.org/robots.txt, consultado el 30-12-2026), y pide una sola conexión a la vez, que se
+/// reparte con la API de `papers.blood`.
+namespace teselarify
+
+/// Quince segundos y un margen.
+const PAPER_TURNO_NS: i64 = 15_200_000_000
+/// Lo que puede ocupar el HTML o el PDF.
+const PAPER_MAXIMO: u64 = 20 * 1024 * 1024
+/// Lo que puede ocupar su texto.
+const PAPER_TEXTO_MAXIMO: u64 = 3 * 1024 * 1024
+/// Con menos, no es el paper: es un aviso, o un PDF escaneado.
+const PAPER_TEXTO_MINIMO: u64 = 500
+const PAPER_COLA: u64 = 5
+/// Lo que se espera antes de contestar, en pasos de `TAREA_PASO_MS`: da para un turno y una descarga.
+const PAPER_PASOS: u64 = 250
+/// Lo que vale un fallo que nadie ha llegado a leer.
+const PAPER_FALLO_NS: u64 = 600_000_000_000
+
+pub struct PedidoDePaper {
+    pub id: i64
+    pub numero: i64
+    /// Su número en arXiv, ya comprobado.
+    pub arxiv: str
+}
+
+priv struct FalloDePaper { id: i64, numero: i64, motivo: str, cuando: u64 }
+
+priv struct ColaDePapers {
+    /// El primero es el que se está descargando.
+    pedidos: Vec<PedidoDePaper> = []
+    fallos: Vec<FalloDePaper> = []
+    esperando: bool = false
+}
+
+/// Está solo en memoria: si se cierra Teselarify, basta con volver a pedirlo.
+pub shareable service PapersEnteros {
+    /// Da cuántos van delante, también si ya estaba pedido, o nada si no cabe.
+    fn pedir(p: PedidoDePaper) -> Option<u64>;
+    fn pendiente(id: i64, numero: i64) -> bool;
+    /// Por qué no se pudo. Se da una vez: después se puede volver a pedir.
+    fn fallo(id: i64, numero: i64) -> Option<str>;
+    fn siguiente() -> Option<PedidoDePaper>;
+    /// Lo saca de la cola. `motivo`, vacío si fue bien.
+    fn terminar(p: PedidoDePaper, motivo: str) -> ();
+    /// Solo una petición a la vez espera su resultado: hay cuatro hilos para contestar.
+    fn esperar() -> bool;
+    fn dejar_de_esperar() -> ();
+}
+
+pub layer PapersEnteros.EnMemoria: PapersEnteros needs { std.sys.Clock } {
+    let cola: std.sync.Mutex<ColaDePapers> = std.sync.Mutex.new(ColaDePapers {})
+
+    fn pedir(p: PedidoDePaper) -> Option<u64> {
+        cola.with { mut c =>
+            let sitio: Option<u64> = .None
+            for i in 0..c.pedidos.len() { if c.pedidos[i].id == p.id && c.pedidos[i].numero == p.numero { sitio = .Some(i) } }
+            if sitio.is_none() && c.pedidos.len() < PAPER_COLA {
+                sitio = .Some(c.pedidos.len())
+                c.pedidos.push(p.clone())
+            }
+            sitio
+        }
+    }
+
+    fn pendiente(id: i64, numero: i64) -> bool {
+        cola.with { mut c =>
+            let esta = false
+            for p in c.pedidos { esta = esta || (p.id == id && p.numero == numero) }
+            esta
+        }
+    }
+
+    fn fallo(id: i64, numero: i64) -> Option<str> {
+        let ahora = std.sys.Clock.now()
+        cola.with { mut c =>
+            let suyo: Option<str> = .None
+            let quedan: Vec<FalloDePaper> = []
+            for f in c.fallos {
+                if ahora.saturating_sub(f.cuando) > PAPER_FALLO_NS { continue }
+                if f.id == id && f.numero == numero { suyo = .Some(f.motivo.clone()) } else { quedan.push(f.clone()) }
+            }
+            c.fallos = quedan
+            suyo
+        }
+    }
+
+    fn siguiente() -> Option<PedidoDePaper> {
+        cola.with { mut c => if c.pedidos.is_empty() { .None } else { .Some(c.pedidos[0].clone()) } }
+    }
+
+    fn terminar(p: PedidoDePaper, motivo: str) -> () {
+        let cuando = std.sys.Clock.now()
+        cola.with { mut c =>
+            let quedan: Vec<PedidoDePaper> = []
+            for otro in c.pedidos { if otro.id != p.id || otro.numero != p.numero { quedan.push(otro.clone()) } }
+            c.pedidos = quedan
+            if !motivo.is_empty() { c.fallos.push(FalloDePaper { id: p.id, numero: p.numero, motivo: motivo.clone(), cuando }) }
+        }
+    }
+
+    fn esperar() -> bool {
+        cola.with { mut c =>
+            let libre = !c.esperando
+            c.esperando = true
+            libre
+        }
+    }
+
+    fn dejar_de_esperar() -> () { cola.with { mut c => c.esperando = false } }
+}
+
+// --- Descargar ---
+
+pub struct DescargaDePapers {
+    /// Carpeta para archivos de paso.
+    pub carpeta: str
+    /// La de la recogida: junto a ella se apuntan los turnos de arXiv.
+    pub recogida: str
+    pub espera_ms: u64
+}
+
+/// Descarga lo que se pida hasta que se cancela la tarea.
+pub fn papers_enteros_atender(d: DescargaDePapers) needs { Almacen, Programas, PapersEnteros, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    while tarea_dormir(TAREA_PASO_MS) {
+        let .Some(p) = PapersEnteros.siguiente() else { continue }
+        let motivo = try { paper_traer(p, d)?; "" } catch {
+            FalloCanal.Cancelado => return,
+            FalloCanal.Desactivado(motivo) => motivo,
+            FalloCanal.Parar(motivo) => motivo,
+            FalloCanal.Fallo(motivo) => motivo,
+            FalloAlmacen { motivo } => "No se pudo guardar: $motivo",
+        }
+        let _ = try std.sys.Fs.remove_tree(d.carpeta)
+        PapersEnteros.terminar(p, motivo)
+    }
+}
+
+priv fn paper_traer(p: PedidoDePaper, d: DescargaDePapers) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal, FalloAlmacen } {
+    tarea_vaciar_carpeta(d.carpeta)?
+    let con_resumen = !Almacen.texto_de_fuente(p.id, p.numero)?.is_empty()
+    if paper_pedir("html", p.arxiv, d)? is .Some(pagina) {
+        let tramos = paper_de_html(std.text.from_utf8_lossy(pagina.view_of()), con_resumen)
+        if paper_basta(tramos)? { Almacen.guardar_paper_entero(p.id, p.numero, TEXTO_COMPLETO, tramos)?; return }
+    }
+    // Antes de pedir un PDF que no se podría leer.
+    let version = Orden { programa: "pdftotext", argumentos: ["-v"], limite_ms: 5000, max_salida: 65_536 }
+    if (try Programas.ejecutar(version)) is .Err(.NoInstalado) {
+        fail .Fallo { motivo: "arXiv no tiene este paper en HTML, y para leer su PDF hace falta pdftotext, que no está instalado (viene en el paquete poppler o poppler-utils). De momento solo hay resumen." }
+    }
+    let .Some(pdf) = paper_pedir("pdf", p.arxiv, d)? else { fail .Fallo { motivo: "arXiv no da este paper ni en HTML ni en PDF: solo hay resumen." } }
+    let tramos = paper_de_pdf(paper_leer_pdf(pdf, d)?, con_resumen)
+    if !paper_basta(tramos)? { fail .Fallo { motivo: "El PDF no tiene texto que se pueda leer: solo hay resumen." } }
+    Almacen.guardar_paper_entero(p.id, p.numero, TEXTO_COMPLETO_DE_PDF, tramos)?
+}
+
+priv fn paper_basta(tramos: Vec<Tramo>) -> bool fails { FalloCanal } {
+    let bytes: u64 = 0
+    for t in tramos { bytes += t.texto.len() }
+    if bytes > PAPER_TEXTO_MAXIMO { fail paper_demasiado_grande() }
+    bytes >= PAPER_TEXTO_MINIMO
+}
+
+priv fn paper_demasiado_grande() -> FalloCanal {
+    .Fallo { motivo: "El paper es demasiado grande: caben ${PAPER_MAXIMO / 1_048_576} MB, y ${PAPER_TEXTO_MAXIMO / 1_048_576} MB de texto. No se ha guardado nada: solo hay resumen." }
+}
+
+/// Pide una versión del paper, `html` o `pdf`. Nada si arXiv no la tiene.
+priv fn paper_pedir(version: str, arxiv: str, d: DescargaDePapers) -> Option<std.bytes.Bytes> needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    let r = paper_descargar("https://arxiv.org/$version/$arxiv", d)?
+    if r.estado >= 300 && r.estado < 400 {
+        // Puede llevar a la dirección con la versión. Se construye otra: la recibida no se usa.
+        if paper_version(r.hacia, version, arxiv) is .Some(v) { r = paper_descargar("https://arxiv.org/$version/$arxiv$v", d)? }
+    }
+    if r.estado == 404 { .None } else { .Some(r.pagina("arXiv")?) }
+}
+
+priv fn paper_descargar(direccion: str, d: DescargaDePapers) -> Descarga needs { Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloCanal } {
+    let e = PedidoDeCanal { tema: "", busquedas: [], peticion: Peticion {}, pedidas: 1, desde: .None, carpeta: d.carpeta.clone(), espera_ms: d.espera_ms, pausa_ms: 0 }
+    // Este turno solo lo usa esta tarea: se espera sin parar a la recogida.
+    let marca = "${d.recogida}-arxiv-paper"
+    arxiv_esperar_turno(marca, PAPER_TURNO_NS)?
+    let reserva = arxiv_reservar(d.recogida)?
+    defer reserva.release()
+    let respuesta = try descargar_con(direccion, DescargaExtra { maximo: PAPER_MAXIMO }, e)
+    arxiv_anotar_turno(marca)?
+    arxiv_anotar_turno("${d.recogida}-arxiv")?
+    match respuesta {
+        .Ok(r) => r,
+        .Err(.Fallo { motivo }) => fail if motivo == DESCARGA_GRANDE { paper_demasiado_grande() } else { FalloCanal.Fallo { motivo: "arXiv falló: $motivo" } },
+        .Err(otro) => fail otro.clone(),
+    }
+}
+
+/// El `v2` de `https://arxiv.org/html/1706.03762v2`, si la dirección es de ese paper.
+priv fn paper_version(hacia: str, version: str, arxiv: str) -> Option<str> {
+    let limpia = (hacia.strip_suffix("/") ?? hacia).clone()
+    let .Ok(v) = try limpia.strip_prefix("https://arxiv.org/$version/${arxiv}v") else { return .None }
+    if v.len() < 4 && estudio_cifras(v) { .Some("v$v") } else { .None }
+}
+
+priv fn paper_leer_pdf(pdf: std.bytes.Bytes, d: DescargaDePapers) -> str needs { Programas, std.sys.Fs } fails { FalloCanal } {
+    if (try std.sys.Fs.write_atomic(std.path.join(d.carpeta, "paper.pdf"), pdf.view_of())).is_err() { fail .Fallo { motivo: "No se pudo escribir en la carpeta de datos." } }
+    let orden = Orden {
+        programa: "pdftotext",
+        argumentos: ["-enc", "UTF-8", "-nopgbrk", "paper.pdf", "-"],
+        limite_ms: d.espera_ms,
+        max_salida: PAPER_TEXTO_MAXIMO,
+        carpeta: d.carpeta.clone(),
+    }
+    match try Programas.ejecutar(orden) {
+        .Ok(s) => {
+            if s.fin is .Code(0) { return std.text.from_utf8_lossy(s.salida.view_of()) }
+            fail .Fallo { motivo: "pdftotext no pudo leer el PDF: solo hay resumen." }
+        }
+        .Err(.Cancelado) => fail .Cancelado,
+        .Err(.SalidaDemasiadoGrande) => fail paper_demasiado_grande(),
+        .Err(fallo) => fail .Fallo { motivo: "pdftotext ${fallo.explicar()}: solo hay resumen." },
+    }
+}
+
+// --- Guardar ---
+
+/// El número de arXiv de una fuente, o vacío. Sale de su enlace o, si es el de la revista, de la
+/// clave con la que la guardó `papers_buscar`.
+priv fn almacen_arxiv_de_fuente(mut db: bsqlite.Database, id: i64, numero: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT f.enlace, c.clave FROM fuentes f LEFT JOIN candidatas c ON c.investigacion = f.investigacion AND c.canal = f.canal AND c.enlace = f.enlace WHERE f.investigacion = ? AND f.numero = ? AND f.canal = 'papers'", [.Int(id), .Int(numero)])?
+    for i in 0..filas.len() {
+        for direccion in [almacen_texto(filas, i, 0), almacen_texto(filas, i, 1)] {
+            let pieza = enlace_pieza(direccion) ?? ""
+            if estudio_arxiv_numero((pieza.strip_prefix("arxiv.org/abs/") ?? "").clone()) is .Some(suyo) { return suyo }
+        }
+    }
+    ""
+}
+
+/// Pone el texto detrás del resumen. Si ya estaba entero, no hace nada.
+priv fn almacen_guardar_paper_entero(mut db: bsqlite.Database, id: i64, numero: i64, tipo: str, cuerpo: Vec<Tramo>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let filas = t.query_params("SELECT tipo_texto FROM fuentes WHERE investigacion = ? AND numero = ?", [.Int(id), .Int(numero)])?
+        if !filas.is_empty() && !paper_es_entero(almacen_texto(filas, 0, 0)) {
+            let tramos = almacen_texto_de_fuente(mut t, id, numero)?
+            for tramo in cuerpo { tramos.push(tramo.clone()) }
+            let huella = huella_a_bytes(huella_de(tramos))
+            let _ = t.exec_params(
+                "UPDATE fuentes SET tramos = ?, tipo_texto = ?, idioma_texto = CASE idioma_texto WHEN '' THEN 'sin indicar' ELSE idioma_texto END, sin_texto = '', huella = ? WHERE investigacion = ? AND numero = ?",
+                [.text(std.json.encode(tramos)), .text(tipo), .blob(huella.view_of()), .Int(id), .Int(numero)],
+            )?
+            buscador_indexar(mut t, "fuente", id, numero)?
+        }
+    }?
+}
+
+pub fn paper_es_entero(tipo_texto: str) -> bool { tipo_texto == TEXTO_COMPLETO || tipo_texto == TEXTO_COMPLETO_DE_PDF }
+
+// --- Pedirlo por MCP ---
+
+const MCP_PAPER_DESCRIPCION: str = "Descarga de arXiv el texto completo de un paper que ya es fuente y lo guarda detrás de su resumen, para leerlo con leer_fuente y citarlo. Pídelo solo de los papers concretos en que el resumen no baste: por sus métodos, sus cifras o sus límites. Entre dos descargas pasan 15 segundos; si «estado» es «descargando», vuelve a llamar con lo mismo pasados «reintentar_en_s» segundos. Si ya está guardado, no lo descarga otra vez. Solo sirve con papers que estén en arXiv."
+
+priv fn mcp_herramienta_paper() -> mcp.Tool fails { mcp.Error } {
+    mcp.Tool.new("leer_paper_entero", MCP_PAPER_DESCRIPCION.clone(), mcp.Schema.parse(MCP_LEER_NOTAS)?)
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(true), open_world_hint: .Some(true) })
+}
+
+@derive(std.Json)
+priv struct PaperEntero {
+    id: i64
+    numero: i64
+    /// El `tipo_texto` de la fuente, o «descargando».
+    estado: str
+    tramos: u64
+    apartados: u64
+    reintentar_en_s: Option<u64>
+    mensaje: str
+}
+
+priv fn mcp_leer_paper_entero(id: i64, numero: i64) -> PaperEntero needs { Almacen, PapersEnteros, std.tasks.Tasks } fails { ErrorDeUso, FalloAlmacen } {
+    let f = mcp_fuente(id, numero)?
+    if f.canal != "papers" { fail ErrorDeUso { motivo: "La fuente $numero no es un paper: su texto ya se lee con leer_fuente." } }
+    if paper_es_entero(f.tipo_texto) { return paper_guardado(id, f)? }
+    if PapersEnteros.fallo(id, numero) is .Some(motivo) { fail ErrorDeUso { motivo } }
+    let arxiv = Almacen.arxiv_de_fuente(id, numero)?
+    if arxiv.is_empty() { fail ErrorDeUso { motivo: "De la fuente $numero no hay versión abierta que Teselarify sepa leer: solo lee papers de arXiv." } }
+    let .Some(delante) = PapersEnteros.pedir(PedidoDePaper { id, numero, arxiv }) else {
+        fail ErrorDeUso { motivo: "Ya hay $PAPER_COLA papers esperando, y arXiv pide 15 segundos entre dos descargas. Este no se ha apuntado: vuelve a pedirlo dentro de ${PAPER_COLA * 16} segundos." }
+    }
+    // Los demás no esperan: así una petición larga no deja a Teselarify sin hilos para contestar.
+    if delante == 0 && PapersEnteros.esperar() {
+        defer PapersEnteros.dejar_de_esperar()
+        let pasos: u64 = 0
+        while pasos < PAPER_PASOS && PapersEnteros.pendiente(id, numero) && tarea_dormir(TAREA_PASO_MS) { pasos += 1 }
+    }
+    if PapersEnteros.pendiente(id, numero) {
+        let segundos = (delante + 1) * 16
+        return PaperEntero { id, numero, estado: "descargando", tramos: 0, apartados: 0, reintentar_en_s: .Some(segundos), mensaje: "Está en la cola, con $delante delante. Vuelve a llamar a leer_paper_entero con lo mismo dentro de $segundos segundos, y mientras sigue con otra cosa." }
+    }
+    if PapersEnteros.fallo(id, numero) is .Some(motivo) { fail ErrorDeUso { motivo } }
+    paper_guardado(id, mcp_fuente(id, numero)?)?
+}
+
+priv fn paper_guardado(id: i64, f: Fuente) -> PaperEntero needs { Almacen } fails { FalloAlmacen } {
+    let tramos = Almacen.texto_de_fuente(id, f.numero)?
+    let mensaje = "Ya está guardado. El tramo 0 es el resumen de siempre: lee lo demás con leer_fuente, desde el tramo 1. Donde empieza un apartado, el tramo empieza con «§» y su título."
+    if f.tipo_texto == TEXTO_COMPLETO_DE_PDF { mensaje.push(" Sale del PDF: las tablas y las fórmulas pueden venir desordenadas, y puede faltar lo que vaya detrás de la bibliografía.") }
+    PaperEntero { id, numero: f.numero, estado: f.tipo_texto.clone(), tramos: tramos.len(), apartados: paper_apartados(tramos), reintentar_en_s: .None, mensaje }
+}

@@ -2,7 +2,7 @@
 
 Investiga un tema en fuentes recientes (vídeo, redes, foros y papers), mira los vídeos además de leer su transcripción, y devuelve un informe en el que cada afirmación enlaza a su fuente.
 
-**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, unas pocas publicaciones de X, y papers de OpenAlex y arXiv con su resumen. En Reddit no se puede [buscar](docs/redes.md) sin cuenta, pero puedes [pegar el texto de un hilo](#pegar-un-hilo-de-reddit). También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. También puede [estudiar una sola dirección](#estudiar-una-sola-dirección), sin investigar un tema. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
+**Estado: en construcción.** Ya recoge vídeos de YouTube con sus métricas y su transcripción, publicaciones de TikTok e Instagram, unas pocas publicaciones de X, y papers de OpenAlex y arXiv con su resumen o, si se pide para uno concreto de arXiv, con su [texto completo](#leer-un-paper-entero). En Reddit no se puede [buscar](docs/redes.md) sin cuenta, pero puedes [pegar el texto de un hilo](#pegar-un-hilo-de-reddit). También comprueba y guarda el informe y las guías de lecciones que redacta un agente. Con una clave gratuita de Gemini, además mira los vídeos con más señal y anota lo que sale en pantalla. También puede [estudiar una sola dirección](#estudiar-una-sola-dirección), sin investigar un tema. Qué se construye está en la [especificación](docs/spec.md); por qué, en el [brief](docs/brief.md) y los [ADR](docs/adr). El trabajo está en los [issues](https://github.com/aintoniodev/teselarify/issues).
 
 Es una herramienta local para una sola persona. Para TikTok, Instagram y X usa vías no oficiales, que incumplen las condiciones de esas redes y pueden dejar de funcionar. [Qué se puede leer de cada una](docs/redes.md).
 
@@ -26,7 +26,7 @@ La primera vez tarda uno o dos minutos. Después abre <http://127.0.0.1:7373/>. 
 
 Para empezar, escribe un tema en el inicio y [encárgaselo a Claude Code o a Codex desde el panel](#encargar-desde-el-panel), o [conecta tu agente](#conectar-un-agente-por-mcp).
 
-Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok, Instagram y X hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en TikTok, `chromium`. Instagram solo lo usa de reserva.
+Para recoger de YouTube hace falta [yt-dlp](https://github.com/yt-dlp/yt-dlp) reciente y [Deno](https://deno.com), que yt-dlp usa para leer los vídeos. Para los papers, TikTok, Instagram y X hace falta `curl` 7.63 o posterior, que también usa Gemini (con 7.84 o posterior, además se sabe la cuota de OpenAlex), y, para buscar por tema en TikTok, `chromium`. Instagram solo lo usa de reserva. `pdftotext` (paquete `poppler` o `poppler-utils`) es opcional: lee los papers que arXiv no tiene en HTML.
 
 `./compilar` solo compila, y deja el programa en `build/teselarify`.
 
@@ -36,7 +36,7 @@ Se configura con variables de entorno:
 |---|---|---|
 | `TESELARIFY_PUERTO` | Puerto en 127.0.0.1. Con `0` se elige uno libre | `7373` |
 | `TESELARIFY_DATOS` | Carpeta donde se guarda todo | `$XDG_DATA_HOME/teselarify` o `~/.local/share/teselarify` |
-| `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `chromium`, `claude`, `codex` y `bwrap` | Se buscan en `PATH` |
+| `TESELARIFY_PROGRAMAS` | Única carpeta donde buscar `yt-dlp`, `curl`, `chromium`, `claude`, `codex`, `bwrap` y `pdftotext` | Se buscan en `PATH` |
 | `TESELARIFY_ESPERA` | Segundos que se espera a cada programa al recoger fuentes | `60` |
 | `TESELARIFY_PAUSA` | Milisegundos entre dos peticiones a TikTok, Instagram o X. Antes de cada búsqueda de X se espera cinco veces más | `2000` |
 | `TESELARIFY_GEMINI_CLAVE` | Archivo con la clave de Gemini. Es su ruta, no la clave | `$XDG_CONFIG_HOME/teselarify/gemini.clave` o `~/.config/teselarify/gemini.clave` |
@@ -113,6 +113,7 @@ mkdir -p ~/.claude/skills && ln -s "$PWD/skills/investigar" ~/.claude/skills/inv
 | `terminar_con_lo_que_haya` | Deja de esperar a [Gemini](#ver-los-vídeos). La investigación queda «incompleta» y admite el informe con lo que haya |
 | `listar_fuentes` | Fuentes con autor, fecha, métricas y enlace, de 50 en 50 |
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
+| `leer_paper_entero` | Descarga el [texto completo](#leer-un-paper-entero) de un paper de arXiv que ya es fuente, y dice cuántos tramos y apartados tiene |
 | `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
 | `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores. Con `rehacer` sustituye el que ya haya |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
@@ -238,7 +239,7 @@ Solo hacen falta la dirección y el texto. Sin título, sale de la dirección o 
 - Un vídeo que falla no detiene los demás. Con cinco fallos seguidos, sin contar los enlaces que pediste, o si YouTube limita las peticiones, deja de insistir en ese canal.
 - En Reddit no se busca ni se lee nada: solo entran los [hilos que pegues](#pegar-un-hilo-de-reddit). Sin ninguno, su parte de fuentes pasa a los demás canales, y una investigación que solo pida Reddit termina fallida y dice por qué. [Qué se probó](docs/redes.md).
 - Si un canal da menos de su parte, la cubren los demás, vayan antes o después, en la proporción del plan. Si a YouTube se le acaban los vídeos, antes se busca más a fondo, hasta dos veces, con las mismas búsquedas. En papers no se hace: gastaría cuota de OpenAlex y traería cada vez menos relacionados.
-- De los papers guarda el resumen, y la fuente lo dice: «resumen». No descarga el texto completo.
+- De los papers guarda el resumen, y la fuente lo dice: «resumen». El texto completo solo se descarga [si se pide para uno concreto](#leer-un-paper-entero).
 - Un paper que está en OpenAlex y en arXiv aparece una vez, con el texto y el enlace de arXiv y el número de citas de OpenAlex.
 - Si OpenAlex o arXiv falla, sigue con el otro y lo dice en el motivo del canal.
 - De tu investigación, OpenAlex y arXiv solo reciben las búsquedas y los filtros. Casi todos sus papers están en inglés: con búsquedas cortas y en inglés salen más.
@@ -254,6 +255,17 @@ Solo hacen falta la dirección y el texto. Sin título, sale de la dirección o 
 - De You.com solo se guarda la dirección de cada publicación, nunca sus títulos ni sus textos. Sus condiciones [dejan dudas](docs/redes.md#x) sobre este uso.
 - You.com puede limitar las búsquedas. Entonces se espera un poco y se repite una sola vez; si sigue, no se busca más y se leen las publicaciones que ya se habían encontrado y las que pusiste con su enlace.
 - De una publicación de X se guardan el texto, la fecha, las vistas, los «me gusta» y las respuestas. De un artículo largo, su texto entero si viene. Los vídeos no se transcriben, y el texto de una publicación citada no se guarda.
+
+## Leer un paper entero
+
+Con `leer_paper_entero`, un agente pide el texto completo de un paper que ya es fuente, cuando el resumen no basta. También puede hacerlo el que redacta el informe desde el panel. Nunca se descargan en masa ni sin pedirlos.
+
+- Solo papers de arXiv, también los que llegaron por OpenAlex si se conoce su número de arXiv. De los recogidos con una versión anterior de Teselarify y enlazados a su revista, ese número no se guardó.
+- Primero prueba la versión HTML. Si no existe, lee el PDF con `pdftotext`, y la fuente dice «texto completo, sacado del PDF»: sus tablas y fórmulas pueden venir desordenadas, y puede faltar lo que vaya detrás de la bibliografía.
+- El resumen sigue siendo el primer tramo, así que las citas de los informes ya entregados no cambian. Detrás va el cuerpo: el tramo que abre un apartado empieza con «§» y su título, cada fila de una tabla es un tramo con sus celdas entre «|», y las fórmulas van en LaTeX. La bibliografía y las imágenes no se guardan.
+- Se puede citar, buscar y exportar como cualquier texto. Pedirlo otra vez no lo descarga de nuevo.
+- Respeta las [normas de arXiv](https://arxiv.org/robots.txt): 15 segundos entre dos descargas, también tras un reinicio, y una sola conexión a la vez, contando las búsquedas. Si hay que esperar más de 25 segundos, contesta cuándo volver a llamar. Caben 5 papers en la cola.
+- Caben 20 MB por paper y 3 MB de texto. Si se pasa, no se guarda nada y lo dice.
 
 ## Ver los vídeos
 
@@ -372,7 +384,7 @@ Para aprender de un vídeo, un paper o una publicación sin investigar un tema:
 | Se admite | Qué se lee |
 |---|---|
 | Vídeos de YouTube, también `youtu.be`, Shorts y directos terminados | Subtítulos y, con clave de Gemini, notas de lo que sale en pantalla |
-| Papers de arXiv, por su resumen (`abs`), PDF o versión HTML | El resumen, no el texto completo, de la última versión |
+| Papers de arXiv, por su resumen (`abs`), PDF o versión HTML | El resumen de la última versión. El texto completo, [si se pide](#leer-un-paper-entero) |
 | Vídeos de TikTok | Descripción y transcripción, si TikTok la da |
 | Publicaciones y reels de Instagram | Solo la descripción |
 | Publicaciones de X | Su texto o, si es un artículo largo, el artículo |
