@@ -95,6 +95,12 @@ claude mcp add --transport http teselarify http://127.0.0.1:7373/mcp
 codex mcp add teselarify --url http://127.0.0.1:7373/mcp
 ```
 
+Con la skill [`investigar`](skills/investigar/SKILL.md), el agente aclara contigo qué quieres decidir y con qué palabras buscarlo antes de gastar nada. Para usarla en Claude Code en todos tus proyectos, desde la carpeta de Teselarify:
+
+```sh
+mkdir -p ~/.claude/skills && ln -s "$PWD/skills/investigar" ~/.claude/skills/investigar
+```
+
 | Herramienta | Qué hace |
 |---|---|
 | `planificar_investigacion` | Guarda un [plan](#planificar) sin iniciarlo y da su estimación. Con `id`, corrige uno guardado |
