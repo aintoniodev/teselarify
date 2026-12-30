@@ -9,6 +9,7 @@ pub fn exportar_markdown(e: Exportacion) -> str {
     if !e.objetivo.is_empty() { s.push("${exportar_md(e.objetivo)}\n\n") }
     s.push("Informe de Teselarify del ${exportar_md(e.creado_en)}, con ${e.fuentes.len()} fuentes. Los números entre corchetes son citas: su fragmento está en su fuente, al final.\n\n")
     if e.incompleta { s.push("**La investigación terminó incompleta.** Mira «Lo que falta».\n\n") }
+    if !e.aviso.is_empty() { s.push("**${exportar_md(e.aviso)}**\n\n") }
     s.push(if e.con_textos {
         "Incluye los textos completos de las fuentes, que son de sus autores: compartirlos puede no estar permitido.\n\n"
     } else {

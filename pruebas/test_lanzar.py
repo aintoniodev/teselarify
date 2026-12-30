@@ -576,7 +576,7 @@ class LanzarPlan(ConAgentes, Informes):
 
 
 class DatosAnteriores(ConAgentes, unittest.TestCase):
-    """Con lo que guardaron las versiones 8 (sin agentes) y 9 de los datos: ver `guardar_base.py`."""
+    """Con lo que guardaron las versiones 8 (sin agentes), 9 y 10 (sin rondas) de los datos: ver `guardar_base.py`."""
 
     def abrir(self, version):
         self.servidor = Servidor()
@@ -586,7 +586,7 @@ class DatosAnteriores(ConAgentes, unittest.TestCase):
         self.servidor.arrancar()
 
     def test_continua_lo_que_se_corto_y_se_puede_encargar_su_informe(self):
-        for version in [8, 9]:
+        for version in [8, 9, 10]:
             with self.subTest(version):
                 self.abrir(version)
                 self.servidor.esperar_estado(2, "redactando")
@@ -597,7 +597,7 @@ class DatosAnteriores(ConAgentes, unittest.TestCase):
                 self.servidor.esperar_estado(2, "completa")
 
     def test_lo_ya_guardado_tambien_dice_que_canales_no_se_usaron(self):
-        for version in [8, 9]:
+        for version in [8, 9, 10]:
             with self.subTest(version):
                 self.abrir(version)
                 self.assertIn("El sodio compensa.", self.servidor.ver("/investigaciones/1").texto)

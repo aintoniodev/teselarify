@@ -62,18 +62,23 @@ priv fn recogida_canales(p: Pendiente, r: Recogida) needs { Almacen, Programas, 
     // Si falló un canal, los que ya habían acabado con su parte cubren lo que falta.
     while !std.tasks.scope_cancelled() && Almacen.repartir_lo_que_falta(p.id)? { recogida_pasada(p, r)? }
     if std.tasks.scope_cancelled() { return }
-    let .Some(fin) = Almacen.investigacion(p.id)? else { return }
+    let .Some(fin) = Almacen.avance(p.id)? else { return }
     if fin.fuentes > 0 {
         Almacen.terminar_recogida(p.id, "viendo vídeos", "")?
         return
     }
     if !p.peticion.estudio.is_empty() {
-        Almacen.terminar_recogida(p.id, "fallida", estudio_fallo(fin))?
+        let .Some(estudio) = Almacen.investigacion(p.id)? else { return }
+        Almacen.terminar_recogida(p.id, "fallida", estudio_fallo(estudio))?
         return
     }
-    let motivo = "No se ha recogido ninguna fuente."
-    for c in fin.canales { motivo.push(" ${canal_titulo(c.canal)}: ${c.motivo}") }
-    Almacen.terminar_recogida(p.id, "fallida", motivo)?
+    let motivo = if p.peticion.ronda > 1 { "No ha traído ninguna fuente nueva." } else { "No se ha recogido ninguna fuente." }
+    let fallidos = false
+    for c in fin.canales {
+        motivo.push(" ${canal_titulo(c.canal)}: ${c.motivo}")
+        fallidos = fallidos || c.estado == "fallido"
+    }
+    Almacen.terminar_recogida(p.id, if p.peticion.ronda > 1 && !fallidos { RONDA_SIN_RESULTADOS } else { "fallida" }, motivo)?
 }
 
 /// Recoge de los canales que no han terminado, uno tras otro.
@@ -85,7 +90,7 @@ priv fn recogida_pasada(p: Pendiente, r: Recogida) needs { Almacen, Programas, s
     }
     for i in 0..canales.len() {
         // Lo que no dio un canal se reparte entre los que quedan.
-        let .Some(antes) = Almacen.investigacion(p.id)? else { return }
+        let .Some(antes) = Almacen.avance(p.id)? else { return }
         let quedan: Vec<str> = []
         for j in i..canales.len() { quedan.push(canales[j].canal.clone()) }
         let pedidas = if canales[i].buscado || canales[i].vueltas > 0 { canales[i].pedidas } else { plan_parte(p.peticion, quedan, p.peticion.max_fuentes - antes.fuentes) }
@@ -106,7 +111,7 @@ priv fn recogida_canal(p: Pendiente, r: Recogida, canal: CanalPendiente, pedidas
         busquedas: plan_busquedas(p.peticion, canal.canal, p.tema),
         peticion: p.peticion.clone(),
         pedidas,
-        conocidas: hechas.recogidas + hechas.descartadas + hechas.fallidas,
+        conocidas: canal.ya_leidas + hechas.recogidas + hechas.descartadas + hechas.fallidas,
         desde: recogida_desde(p),
         carpeta: r.carpeta.clone(),
         espera_ms: r.espera_ms,
@@ -233,7 +238,7 @@ fn recogida_sin_cuentas(motivo: str) -> str {
 }
 
 priv fn recogida_cuentas(id: i64, canal: str) -> CanalDeInvestigacion needs { Almacen } fails { FalloAlmacen } {
-    if Almacen.investigacion(id)? is .Some(i) {
+    if Almacen.avance(id)? is .Some(i) {
         for c in i.canales {
             if c.canal == canal { return c.clone() }
         }

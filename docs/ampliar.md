@@ -26,6 +26,8 @@ Lo que conviene saber antes de tocar el código. El principio de cada archivo de
 ## Datos guardados
 
 - `MIGRACIONES`, en `almacen.blood`, solo crece por el final. Al añadir una hay que subir el tamaño del array. Un campo nuevo de `Peticion`, `Informe` o `Guia` con valor inicial no la necesita: se guardan como JSON.
+- Lo que se recoge lleva su `ronda`: `canales`, `candidatas` y `fuentes`. Una consulta sobre lo que está en marcha se limita a `almacen_ronda`, y una sobre toda la investigación las suma. Una tarea de fondo usa `Almacen.avance`, que solo da la ronda en marcha.
+- Una ronda que acaba mal se cierra con `almacen_cerrar_ronda`, que devuelve la investigación a como estaba. Si una columna nueva de la investigación cambia durante una ronda, guárdala en `rondas` al abrirla y devuélvela ahí.
 - `bsqlite` no admite `WITH RECURSIVE`, `RIGHT JOIN`, `json_group_array` ni subconsultas que usen la tabla de fuera, y solo falla al ejecutar. Dentro de una transacción no se abre otra.
 - Antes de cambiar la versión de los datos, guarda una base con la actual: `pruebas/guardar_base.py`. `DatosAnteriores`, en `pruebas/test_lanzar.py`, comprueba que se abren y continúan.
 - Si cambian los `tramos` de una fuente, pon `huella = NULL` y vuelve a llamar a `buscador_indexar`. Las citas guardan su posición, así que también dejan de apuntar bien.

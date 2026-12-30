@@ -12,6 +12,8 @@ pub struct Exportacion {
     /// Cuándo se guardó el informe.
     pub creado_en: str
     pub incompleta: bool
+    /// Si hay una ronda que este informe no cuenta. Vacío si está al día.
+    pub aviso: str
     /// Van los textos enteros de las fuentes, además de los fragmentos citados.
     pub con_textos: bool
     pub secciones: Vec<Seccion>
@@ -147,6 +149,7 @@ pub fn exportar_preparar(id: i64, con_textos: bool) -> Exportacion needs { Almac
         idioma: i.idioma.clone(),
         creado_en: g.creado_en.clone(),
         incompleta: i.estado == "incompleta",
+        aviso: rondas_aviso(i),
         con_textos,
         secciones,
         fuentes,
@@ -193,8 +196,9 @@ priv fn exportar_secciones(r: Informe, videos: VideosDeInvestigacion) -> Vec<Sec
     }
     let siguientes: Vec<Bloque> = []
     for s in r.siguientes { siguientes.push(Bloque { titulo: s.tema.clone(), parrafos: [Parrafo { texto: s.motivo.clone() }] }) }
-    [
-        Seccion { clave: "veredicto", titulo: "Veredicto", bloques: [Bloque { parrafos: [Parrafo { texto: r.veredicto.texto.clone() }], citas: r.veredicto.citas.clone() }] },
+    let secciones: Vec<Seccion> = [Seccion { clave: "veredicto", titulo: "Veredicto", bloques: [Bloque { parrafos: [Parrafo { texto: r.veredicto.texto.clone() }], citas: r.veredicto.citas.clone() }] }]
+    if !r.preguntas.is_empty() { secciones.push(exportar_preguntas(r.preguntas)) }
+    for s in [
         Seccion { clave: "acciones", titulo: "Acciones", bloques: acciones },
         Seccion { clave: "playbook", titulo: "Playbook", bloques: playbook },
         Seccion { clave: "consenso", titulo: "Consenso", bloques: exportar_consenso(r) },
@@ -208,7 +212,8 @@ priv fn exportar_secciones(r: Informe, videos: VideosDeInvestigacion) -> Vec<Sec
         },
         Seccion { clave: "sintesis", titulo: "Síntesis", bloques: sintesis },
         Seccion { clave: "siguientes", titulo: "Siguientes investigaciones", bloques: siguientes },
-    ]
+    ] { secciones.push(s.clone()) }
+    secciones
 }
 
 priv fn exportar_consenso(r: Informe) -> Vec<Bloque> {
@@ -302,8 +307,24 @@ priv fn exportar_reparto(i: DetalleInvestigacion, plan: Option<PlanGuardado>) ->
     }
     let bloques: Vec<Bloque> = [Bloque { elementos: canales }]
     if plan is .Some(g) { bloques.push(exportar_pedido(i, g)) }
+    if i.rondas.len() > 1 { bloques.push(exportar_rondas(i)) }
     if !descartes.is_empty() { bloques.push(Bloque { titulo: "Por qué se descartaron", elementos: descartes }) }
     Seccion { clave: "reparto", titulo: "Reparto por canal", bloques }
+}
+
+/// Qué quiso contestar cada ronda y qué trajo.
+priv fn exportar_rondas(i: DetalleInvestigacion) -> Bloque {
+    let lista: Vec<Elemento> = []
+    for r in i.rondas {
+        let partes: Vec<str> = []
+        if !r.motivo.is_empty() { partes.push(r.motivo.clone()) }
+        if r.numero > 1 {
+            for c in r.por_canal { if !c.busquedas.is_empty() { partes.push("${canal_titulo(c.canal)}: ${exportar_entre_comillas(c.busquedas)}.") } }
+        }
+        if !r.resultado.is_empty() { partes.push(exportar_sin_rutas(r.resultado)) }
+        lista.push(Elemento { texto: "Ronda ${r.numero}, ${r.estado}: ${panel_ronda_trajo(r)}", detalle: std.text.join(partes, " ") })
+    }
+    Bloque { titulo: "Rondas", elementos: lista }
 }
 
 priv fn exportar_pedido(i: DetalleInvestigacion, g: PlanGuardado) -> Bloque {
@@ -315,7 +336,7 @@ priv fn exportar_pedido(i: DetalleInvestigacion, g: PlanGuardado) -> Bloque {
     if !p.enlaces.is_empty() { filtros.push("${p.enlaces.len()} enlaces elegidos a mano") }
     let canales: Vec<Elemento> = []
     for c in i.canales {
-        if c.estado == "desactivado" { continue }
+        if c.estado == "desactivado" || !plan_esta(p.canales, c.canal) { continue }
         let partes: Vec<str> = []
         if c.canal == "reddit" { partes.push("${p.pegadas.len()} hilos pegados por el usuario, sin comprobar") } else { partes.push(exportar_entre_comillas(plan_busquedas(p, c.canal, g.tema))) }
         let cuentas: Vec<str> = []

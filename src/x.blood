@@ -111,21 +111,22 @@ pub fn x_buscar(e: PedidoDeCanal) -> Busqueda needs { Almacen, Programas, std.sy
         let encontradas: Vec<Vec<Candidata>> = []
         for t in temas { encontradas.push(t.candidatas.clone()) }
         let b = elegidas_tras_bloqueo(parado, elegidas, encontradas, e.peticion.orden)?
-        return Busqueda { candidatas: x_recortar(b.candidatas), aviso: b.aviso.clone() }
+        return Busqueda { candidatas: x_recortar(b.candidatas, e.conocidas), aviso: b.aviso.clone() }
     }
     let sin_hacer = cuentas.len().to_i64() + e.busquedas.len().to_i64() - hechas
     // Si las cuentas agotan las búsquedas, no hay temas que juntar.
     let juntas = if temas.is_empty() { elegidas } else { elegidas_con_temas("x", e, elegidas, temas)? }
     Busqueda {
-        candidatas: x_recortar(juntas),
+        candidatas: x_recortar(juntas, e.conocidas),
         aviso: if sin_hacer > 0 { "Aviso: en X se hacen $X_BUSQUEDAS búsquedas como mucho, contando las cuentas, y quedaron $sin_hacer sin hacer." } else { "" },
     }
 }
 
-/// Como mucho las que se leen en una investigación. Los avisos no cuentan: no se piden.
-priv fn x_recortar(lista: Vec<Candidata>) -> Vec<Candidata> {
+/// Como mucho las que se leen en una investigación, contando las leídas `antes` en otras rondas. Los avisos
+/// no cuentan: no se piden.
+priv fn x_recortar(lista: Vec<Candidata>, antes: i64) -> Vec<Candidata> {
     let quedan: Vec<Candidata> = []
-    let leidas: i64 = 0
+    let leidas = antes
     for c in lista {
         if !c.datos.starts_with(NO_SE_PUDO) {
             if leidas >= X_PUBLICACIONES { continue }

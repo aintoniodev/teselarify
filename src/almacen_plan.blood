@@ -92,7 +92,7 @@ priv fn almacen_cambiar_plan(mut t: bsqlite.Database, id: i64, tema: str, petici
     )? > 0
     if hecho {
         let _ = t.exec_params("DELETE FROM canales WHERE investigacion = ?", [.Int(id)])?
-        almacen_crear_canales(mut t, id, peticion.canales)?
+        almacen_crear_canales(mut t, id, 1, peticion.canales)?
     }
     hecho
 }
@@ -147,9 +147,9 @@ fn almacen_gemini_restante(mut db: bsqlite.Database, desde: i64) -> i64 needs { 
     std.num.max(VIDEOS_AL_DIA_S - almacen_segundos_vistos(mut db, desde)?, 0)
 }
 
-/// Por qué se descartaron candidatas de cada canal y cuántas por cada motivo, de más a menos.
-fn almacen_descartes(mut db: bsqlite.Database, id: i64, canal: str) -> Vec<Descarte> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let filas = db.query_params("SELECT motivo, COUNT(*) FROM candidatas WHERE investigacion = ? AND canal = ? AND estado = 'descartada' GROUP BY motivo ORDER BY COUNT(*) DESC, motivo LIMIT 60", [.Int(id), .text(canal)])?
+/// Por qué se descartaron candidatas de un canal en una ronda y cuántas por cada motivo, de más a menos.
+fn almacen_descartes(mut db: bsqlite.Database, id: i64, ronda: i64, canal: str) -> Vec<Descarte> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT motivo, COUNT(*) FROM candidatas WHERE investigacion = ? AND canal = ? AND ronda = ? AND estado = 'descartada' GROUP BY motivo ORDER BY COUNT(*) DESC, motivo LIMIT 60", [.Int(id), .text(canal), .Int(ronda)])?
     let lista: Vec<Descarte> = []
     for i in 0..filas.len() { lista.push(Descarte { motivo: almacen_texto(filas, i, 0), cuantas: almacen_entero(filas, i, 1) }) }
     lista

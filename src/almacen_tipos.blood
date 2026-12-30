@@ -37,6 +37,12 @@ pub struct DetalleInvestigacion {
     /// Por qué terminó así, si hace falta explicarlo.
     pub motivo: str
     pub creada_en: str
+    /// La última ronda. La primera es la que se pidió.
+    pub ronda: i64
+    /// Qué quiso contestar cada una y qué trajo. `max_fuentes` y `canales` las suman.
+    pub rondas: Vec<Ronda>
+    /// Hasta qué ronda llegan las fuentes que tenía el informe. 0 si no hay informe.
+    pub informe_ronda: i64
     /// Cuántas fuentes hay guardadas.
     pub fuentes: i64
     pub canales: Vec<CanalDeInvestigacion>
@@ -97,6 +103,8 @@ pub struct Fuente {
     pub tipo_texto: str
     pub idioma_texto: str
     pub sin_texto: str
+    /// La ronda que la trajo.
+    pub ronda: i64 = 1
 }
 
 /// Una investigación en marcha, para quien la recoge.
@@ -115,6 +123,8 @@ pub struct CanalPendiente {
     pub buscado: bool
     /// Las veces que se ha vuelto a buscar porque faltaban fuentes.
     pub vueltas: i64
+    /// Las que ya se leyeron de él en rondas anteriores.
+    pub ya_leidas: i64
 }
 
 pub struct FalloAlmacen {

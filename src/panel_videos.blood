@@ -63,7 +63,7 @@ fn panel_notas(f: Fuente, n: NotasDeVideo, cita: Option<Cita>) -> html.Html {
         """
 }
 
-fn panel_visuales(i: DetalleInvestigacion, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
+fn panel_visuales(i: DetalleInvestigacion, version: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
     if lista.is_empty() {
         return html"""
         <section id="visuales">
@@ -86,7 +86,7 @@ fn panel_visuales(i: DetalleInvestigacion, lista: Vec<HallazgoVisual>, fuentes: 
         <h3>${panel_senalado(s, parte, 0, h.hallazgo)}</h3>
         <p><span class="estado">Por qué importa:</span> ${panel_senalado(s, parte, 1, h.por_que_importa)}</p>
         <p class="momentos">$momentos</p>
-        ${panel_citas(i.id, h.citas, fuentes)}
+        ${panel_citas(i.id, version, h.citas, fuentes)}
         """)
     }
     html"""

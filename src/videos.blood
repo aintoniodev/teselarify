@@ -84,6 +84,7 @@ priv fn videos_completo(p: Pendiente, v: Videos) needs { Almacen, Programas, std
 
 priv fn videos_ver(p: Pendiente, v: Videos) needs { Almacen, Programas, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { FalloAlmacen } {
     if p.peticion.videos is .Some(0) {
+        Almacen.elegir_videos(p.id, [])?
         Almacen.terminar_videos(p.id, "redactando", "", "")?
         return
     }
@@ -94,7 +95,7 @@ priv fn videos_ver(p: Pendiente, v: Videos) needs { Almacen, Programas, std.sys.
             return
         }
     }
-    if !Almacen.videos_elegidos(p.id)? { Almacen.elegir_videos(p.id, videos_elegir(p)?)? }
+    if Almacen.videos_por_elegir(p.id)? is .Some(desde) { Almacen.elegir_videos(p.id, videos_elegir(p, desde)?)? }
     // Si se esperaba a algo, ya ha pasado.
     Almacen.avisar_videos(p.id, "", 0)?
     let seguidos: u64 = 0
@@ -282,8 +283,13 @@ priv fn videos_sin_cuota(p: Pendiente, v: Videos, motivo: str) needs { Almacen, 
 
 priv fn videos_terminar_incompleta(i: DetalleInvestigacion, motivo: str) needs { Almacen } fails { FalloAlmacen } {
     let vistos: u64 = 0
-    for e in i.videos.elegidos { if e.estado == "visto" { vistos += 1 } }
-    let resto = if i.estudio.is_empty() { "se vieron $vistos de ${i.videos.elegidos.len()} vídeos elegidos. El informe se puede redactar con lo recogido." } else { "no se ha visto el vídeo. La guía sale de su texto y no lo necesita." }
+    let elegidos: u64 = 0
+    for e in i.videos.elegidos {
+        if ronda_en_marcha(i) && e.ronda < i.ronda { continue }
+        elegidos += 1
+        if e.estado == "visto" { vistos += 1 }
+    }
+    let resto = if i.estudio.is_empty() { "se vieron $vistos de $elegidos vídeos elegidos. El informe se puede redactar con lo recogido." } else { "no se ha visto el vídeo. La guía sale de su texto y no lo necesita." }
     Almacen.terminar_videos(i.id, "incompleta", "$motivo: $resto", "$motivo.")?
 }
 
@@ -326,7 +332,8 @@ pub fn videos_no_esperar(id: i64) -> bool needs { Almacen } fails { FalloAlmacen
 
 priv fn videos_aviso_final(p: Pendiente) -> str needs { Almacen } fails { FalloAlmacen } {
     let .Some(i) = Almacen.investigacion(p.id)? else { return "" }
-    let elegidos = i.videos.elegidos.len().to_i64()
+    let elegidos: i64 = 0
+    for e in i.videos.elegidos { if e.ronda >= p.peticion.ronda { elegidos += 1 } }
     if elegidos == 0 { return "Ningún vídeo recogido se puede ver: hacen falta vídeos de YouTube con duración conocida, de hasta ${videos_tope(p.peticion) / 60} minutos." }
     let pedidos = p.peticion.videos ?? 0
     if elegidos < pedidos { return "Se pidieron $pedidos vídeos y solo $elegidos se podían ver." }
@@ -344,14 +351,14 @@ priv struct VideoCandidato {
 
 priv fn videos_tope(p: Peticion) -> i64 { if p.videos is .Some(_) { VIDEOS_CADA_UNO_S } else { VIDEOS_AUTOMATICO_CADA_UNO_S } }
 
-/// Los de más señal, del mejor al peor. La mitad de la nota es la relación con el tema; el resto,
+/// Los de más señal de esa ronda y las siguientes, del mejor al peor. La mitad de la nota es la relación con el tema; el resto,
 /// las vistas (en escala logarítmica) y cuánta gente reacciona.
-priv fn videos_elegir(p: Pendiente) -> Vec<VideoElegido> needs { Almacen } fails { FalloAlmacen } {
+priv fn videos_elegir(p: Pendiente, desde: i64) -> Vec<VideoElegido> needs { Almacen } fails { FalloAlmacen } {
     let buscadas = videos_palabras(p.tema)
     let candidatos: Vec<VideoCandidato> = []
     for f in Almacen.fuentes(p.id, 1, 1000)?.fuentes {
         let duracion = f.duracion_s ?? 0
-        if f.canal != "youtube" || duracion < 1 || duracion > videos_tope(p.peticion) { continue }
+        if f.ronda < desde || f.canal != "youtube" || duracion < 1 || duracion > videos_tope(p.peticion) { continue }
         candidatos.push(videos_puntuar(f, buscadas, Almacen.texto_de_fuente(p.id, f.numero)?))
     }
     candidatos.sort_by_key { c => std.f64.round(c.puntos * -1_000_000.0).to_i64() }

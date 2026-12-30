@@ -1,9 +1,9 @@
 /// Las herramientas con las que un agente entrega y lee el informe.
 namespace teselarify
 
-const MCP_ENTREGAR_DESCRIPCION: str = r#"Entrega el informe de una investigación en «redactando», o en «incompleta» si aún no tiene. O se guarda entero, y la investigación queda completa (si estaba incompleta, sigue así), o no se guarda nada y recibes la lista de todos los errores: corrígelos y vuelve a entregarlo entero.
+const MCP_ENTREGAR_DESCRIPCION: str = r#"Entrega el informe de una investigación en «redactando», o en «incompleta» si aún no tiene. No hace falta que lo conteste todo: di en «preguntas» qué queda abierto y se puede abrir otra ronda con ampliar_investigacion. O se guarda entero, y la investigación queda completa (si estaba incompleta, sigue así), o no se guarda nada y recibes la lista de todos los errores: corrígelos y vuelve a entregarlo entero.
 
-Si ya tiene informe, solo se sustituye con «rehacer», y solo si el usuario ha pedido otro. El anterior se conserva hasta que uno nuevo sea válido.
+Tras una ronda nueva, entrega otro informe entero, que cuente también con lo que ya había: no hace falta «rehacer». Si no han llegado fuentes nuevas, solo se sustituye con «rehacer», y solo si el usuario ha pedido otro. Los anteriores se conservan y se pueden abrir en el panel.
 
 Antes, lee con leer_fuente las fuentes que vayas a usar. No afirmes nada que no hayas leído en ellas.
 
@@ -24,11 +24,12 @@ Escribe el informe en el idioma que indica la investigación («idioma»). Separ
 
 const MCP_CITAS: str = r#"{"type":"array","minItems":1,"description":"Lo que prueba esta parte.","items":{"type":"object","properties":{"fuente":{"type":"integer","description":"Número de la fuente."},"texto":{"type":"string","description":"Trozo literal de su texto, en su idioma original."}},"required":["fuente","texto"],"additionalProperties":false}}"#
 
-/// `CITAS` se cambia por `MCP_CITAS`: no todos los clientes entienden las referencias de JSON Schema.
+/// `CITAS` se cambia por `MCP_CITAS`, y `CITAS_SI_HAY`, por lo mismo sin exigir ninguna: no todos los clientes entienden las referencias de JSON Schema.
 const MCP_ENTREGAR: str = r#"{"type":"object","properties":{
 "id":{"type":"integer","description":"Número de la investigación."},
 "rehacer":{"type":"boolean","default":false,"description":"Sustituye el informe guardado. Solo si el usuario quiere otro."},
 "veredicto":{"type":"object","description":"La conclusión, para entenderla en un minuto y responder al objetivo.","properties":{"texto":{"type":"string"},"citas":CITAS},"required":["texto","citas"],"additionalProperties":false},
+"preguntas":{"type":"array","description":"Lo que se quería saber al investigar y cómo ha quedado cada cosa. Es opcional, pero conviene: de aquí sale qué buscar en otra ronda.","items":{"type":"object","properties":{"pregunta":{"type":"string"},"estado":{"type":"string","enum":["contestada","a medias","abierta"]},"respuesta":{"type":"string","description":"Lo que se sabe. Solo puede faltar si está abierta."},"falta":{"type":"string","description":"Qué queda por saber. Obligatorio salvo si está contestada."},"citas":CITAS_SI_HAY},"required":["pregunta","estado"],"additionalProperties":false}},
 "acciones":{"type":"array","minItems":1,"description":"Qué hacer, de lo más importante a lo menos.","items":{"type":"object","properties":{"titulo":{"type":"string"},"recomendacion":{"type":"string"},"impacto_esperado":{"type":"string"},"prioridad":{"type":"string","enum":["alta","media","baja"]},"citas":CITAS},"required":["titulo","recomendacion","impacto_esperado","prioridad","citas"],"additionalProperties":false}},
 "playbook":{"type":"array","minItems":1,"description":"Cómo hacerlo, paso a paso y en orden.","items":{"type":"object","properties":{"paso":{"type":"string","description":"Nombre corto del paso, sin número: Teselarify los numera."},"accion":{"type":"string"},"motivo":{"type":"string"},"citas":CITAS},"required":["paso","accion","motivo","citas"],"additionalProperties":false}},
 "consenso":{"type":"array","description":"Lo que sostienen varias fuentes. Cada elemento cita al menos dos de orígenes distintos. Cita todas las que lo sostengan: Teselarify cuenta las menciones y los orígenes. Vacía si no lo hay.","items":{"type":"object","properties":{"afirmacion":{"type":"string"},"explicacion":{"type":"string"},"citas":CITAS},"required":["afirmacion","explicacion","citas"],"additionalProperties":false}},
@@ -48,6 +49,8 @@ priv struct InformeEntregado {
     estado: str
     /// Cuántas citas se han comprobado.
     citas: i64
+    /// Cuántas de sus «preguntas» quedan a medias o abiertas.
+    preguntas_sin_cerrar: u64
 }
 
 @derive(std.Json)
@@ -62,6 +65,10 @@ priv struct InformeLeido {
     aviso: str = AVISO_DE_TERCEROS
     id: i64
     creado_en: str
+    /// Hasta qué ronda llegan las fuentes que tenía.
+    ronda: i64
+    /// Si hay una ronda posterior que no cuenta. Vacía si está al día.
+    nota: str
     informe: Informe
 }
 
@@ -76,7 +83,8 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call, lanzamiento: i64, puede_reh
     if !i.estudio.is_empty() { fail ErrorDeUso { motivo: "La investigación $id es el estudio de una sola fuente y no lleva informe. Entrega su guía con entregar_guia." } }
     let estado = i.estado.clone()
     let hay = Almacen.informe(id)?.is_some()
-    if hay && !rehacer { fail ErrorDeUso { motivo: "La investigación $id ya tiene informe. Puedes leerlo con leer_informe. Si el usuario quiere otro, entrégalo con «rehacer»." } }
+    if ronda_en_marcha(i) { fail ErrorDeUso { motivo: "La investigación $id tiene en marcha la ronda ${i.ronda}. Espera a que esté en «redactando», o cancélala con cancelar_investigacion: lo anterior no se pierde." } }
+    if hay && !rehacer && !rondas_sin_contar(i) { fail ErrorDeUso { motivo: "La investigación $id ya tiene informe. Puedes leerlo con leer_informe. Si falta algo por contestar, abre otra ronda con ampliar_investigacion. Si el usuario quiere otro con las mismas fuentes, entrégalo con «rehacer»." } }
     if i.videos.repitiendo { fail ErrorDeUso { motivo: "La investigación $id está volviendo a ver los vídeos que faltaron. Espera a que «repitiendo» sea falso, o usa terminar_con_lo_que_haya si el usuario no quiere esperar." } }
     if !hay && !estado_admite_informe(estado) { match estado {
         "planificada" => fail ErrorDeUso { motivo: "La investigación $id solo está planificada. Iníciala con iniciar_investigacion." },
@@ -103,11 +111,11 @@ priv fn mcp_entregar_informe(llamada: mcp.Tool.Call, lanzamiento: i64, puede_reh
     }
     let citas: i64 = 0
     informe_recorrer(mut i, { _, mut lista => citas += lista.len().to_i64() })
-    mcp.Tool.Result.structured(InformeEntregado { id, estado: mcp_consultar(id)?.estado, citas })?
+    mcp.Tool.Result.structured(InformeEntregado { id, estado: mcp_consultar(id)?.estado, citas, preguntas_sin_cerrar: preguntas_sin_cerrar(i) })?
 }
 
 priv fn mcp_leer_informe(id: i64) -> InformeLeido needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
-    let _ = mcp_consultar(id)?
+    let i = mcp_consultar(id)?
     let .Some(g) = Almacen.informe(id)? else { fail ErrorDeUso { motivo: "La investigación $id todavía no tiene informe." } }
-    InformeLeido { id, creado_en: g.creado_en.clone(), informe: g.informe.clone() }
+    InformeLeido { id, creado_en: g.creado_en.clone(), ronda: g.ronda, nota: rondas_aviso(i), informe: g.informe.clone() }
 }

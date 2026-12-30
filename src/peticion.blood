@@ -38,6 +38,8 @@ pub struct Peticion {
     pub estudio: str = ""
     /// Hilos de Reddit copiados a mano, con su texto. Ver `pegadas.blood`.
     pub pegadas: Vec<Pegada> = []
+    /// Qué ronda es. La 1 es la que inicia la investigación. Ver `rondas.blood`.
+    pub ronda: i64 = 1
 }
 
 pub struct PeticionNoValida {
@@ -74,7 +76,8 @@ pub fn peticion_validar(tema: str, p: Peticion) -> str fails { PeticionNoValida 
     elegidas_validar(p)?
     pegadas_validar(p)?
     plan_validar(p)?
-    if p.max_fuentes < FUENTES_MINIMAS || p.max_fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "max_fuentes tiene que estar entre $FUENTES_MINIMAS y $FUENTES_MAXIMAS." } }
+    let minimas = if p.ronda > 1 { 1 } else { FUENTES_MINIMAS }
+    if p.max_fuentes < minimas || p.max_fuentes > FUENTES_MAXIMAS { fail PeticionNoValida { motivo: "max_fuentes tiene que estar entre $minimas y $FUENTES_MAXIMAS." } }
     limpio
 }
 

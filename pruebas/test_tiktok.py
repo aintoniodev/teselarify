@@ -198,6 +198,7 @@ class CuentasYEnlaces(ConTikTok):
                 "tipo_texto": "descripción y subtítulos automáticos",
                 "idioma_texto": "eng-US",
                 "sin_texto": "",
+                "ronda": 1,
             },
         )
         self.assertEqual(

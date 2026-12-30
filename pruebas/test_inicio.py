@@ -182,7 +182,7 @@ class ResumenConVideos(ConGemini):
         citada = {**visual["citas"][0], "numero": 1}
         contenido = {"veredicto": {"texto": "x", "citas": []}, **vacio, "visuales": [{**visual, "citas": [citada]}]}
         with self.servidor.guardado() as db:
-            db.execute("INSERT INTO informes VALUES (?, '2099-01-01T00:00:00Z', ?)", (numero, json.dumps(contenido)))
+            db.execute("INSERT INTO informes (investigacion, creado_en, contenido) VALUES (?, '2099-01-01T00:00:00Z', ?)", (numero, json.dumps(contenido)))
             db.execute("UPDATE investigaciones SET estado = 'completa' WHERE id = ?", (numero,))
 
 

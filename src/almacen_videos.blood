@@ -21,6 +21,8 @@ pub struct VideosDeInvestigacion {
 pub struct VideoDeInvestigacion {
     /// El número de su fuente.
     pub fuente: i64
+    /// La ronda que la trajo.
+    pub ronda: i64 = 1
     pub titulo: str
     /// Por qué se eligió.
     pub motivo: str
@@ -103,35 +105,41 @@ pub const MIGRACION_COMPLETAR: str = r#"ALTER TABLE pasos_de_video ADD COLUMN sa
 /// La primera que no esté esperando a Gemini: una que espera no para a las demás.
 fn almacen_siguiente_con_videos(mut db: bsqlite.Database, ahora: i64) -> Option<Pendiente> needs { std.sys.Fs } fails { bsqlite.Error } {
     let filas = db.query_params(
-        "SELECT i.id, i.tema, i.iniciada_en, i.peticion FROM investigaciones i LEFT JOIN pasos_de_video p ON p.investigacion = i.id WHERE (i.estado = 'viendo vídeos' OR p.repitiendo = 1) AND COALESCE(p.espera_hasta, 0) <= ? ORDER BY i.id LIMIT 1",
+        "SELECT i.id, i.tema, i.iniciada_en, COALESCE(r.peticion, i.peticion), COALESCE(p.repitiendo, 0) FROM investigaciones i LEFT JOIN pasos_de_video p ON p.investigacion = i.id LEFT JOIN rondas r ON r.investigacion = i.id AND r.estado = 'en marcha' WHERE (i.estado = 'viendo vídeos' OR p.repitiendo = 1) AND COALESCE(p.espera_hasta, 0) <= ? ORDER BY i.id LIMIT 1",
         [.Int(ahora)],
     )?
     if filas.is_empty() { return .None }
-    .Some(Pendiente {
-        id: almacen_entero(filas, 0, 0),
-        tema: almacen_texto(filas, 0, 1),
-        iniciada_en: almacen_texto(filas, 0, 2),
-        peticion: almacen_peticion(almacen_texto(filas, 0, 3)),
-    })
+    let id = almacen_entero(filas, 0, 0)
+    let peticion = almacen_peticion(almacen_texto(filas, 0, 3))
+    // Al repetir se ven los que faltaron de todas las rondas.
+    if almacen_entero(filas, 0, 4) != 0 { peticion.videos = almacen_videos_pedidos(mut db, id, peticion)? }
+    .Some(Pendiente { id, tema: almacen_texto(filas, 0, 1), iniciada_en: almacen_texto(filas, 0, 2), peticion })
 }
 
 fn almacen_sigue_viendo(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     !db.query_params("SELECT 1 FROM investigaciones i LEFT JOIN pasos_de_video p ON p.investigacion = i.id WHERE i.id = ? AND (i.estado = 'viendo vídeos' OR p.repitiendo = 1)", [.Int(id)])?.is_empty()
 }
 
-/// Si ya se eligió qué ver, aunque no fuera ninguno. Tras un reinicio no se vuelve a elegir. Al
-/// repetir sí, si la otra vez no se eligió nada: podía faltar la clave.
-fn almacen_videos_elegidos(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    !db.query_params("SELECT 1 FROM pasos_de_video WHERE investigacion = ? AND repitiendo = 0 UNION ALL SELECT 1 FROM videos WHERE investigacion = ?", [.Int(id), .Int(id)])?.is_empty()
+/// Desde qué ronda hay que elegir, o nada si ya se eligió, aunque no fuera ninguno: tras un reinicio no
+/// se vuelve a elegir. Al repetir se miran también las rondas en las que no se eligió: podía faltar la
+/// clave.
+fn almacen_videos_por_elegir(mut db: bsqlite.Database, id: i64) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let paso = db.query_params("SELECT ronda, repitiendo FROM pasos_de_video WHERE investigacion = ?", [.Int(id)])?
+    let mirada = almacen_entero(paso, 0, 0)
+    if mirada >= almacen_ronda_con_fuentes(mut db, id)? { return .None }
+    .Some(if almacen_entero(paso, 0, 1) != 0 { mirada + 1 } else { almacen_ronda(mut db, id)? })
 }
 
 fn almacen_elegir_videos(mut db: bsqlite.Database, id: i64, lista: Vec<VideoElegido>) needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate { mut t =>
         let _ = t.exec_params("INSERT OR IGNORE INTO pasos_de_video (investigacion) VALUES (?)", [.Int(id)])?
+        // No se vuelve a elegir entre las fuentes que ya se han mirado.
+        let _ = t.exec_params("UPDATE pasos_de_video SET ronda = ? WHERE investigacion = ?", [.Int(almacen_ronda_con_fuentes(mut t, id)?), .Int(id)])?
+        let antes = almacen_entero(t.query_params("SELECT COUNT(*) FROM videos WHERE investigacion = ?", [.Int(id)])?, 0, 0)
         for n in 0..lista.len() {
             let _ = t.exec_params(
                 "INSERT OR IGNORE INTO videos (investigacion, fuente, orden, motivo) VALUES (?, ?, ?, ?)",
-                [.Int(id), .Int(lista[n].fuente), .Int(n.to_i64()), .text(lista[n].motivo)],
+                [.Int(id), .Int(lista[n].fuente), .Int(antes + n.to_i64()), .text(lista[n].motivo)],
             )?
         }
     }?
@@ -200,7 +208,9 @@ fn almacen_terminar_videos(mut db: bsqlite.Database, id: i64, estado: str, motiv
         // Un estudio no espera ningún informe.
         let es_estudio = !almacen_peticion(almacen_texto(t.query_params("SELECT peticion FROM investigaciones WHERE id = ?", [.Int(id)])?, 0, 0)).estudio.is_empty()
         let final = if es_estudio && estado == "redactando" { "completa" } else { estado.clone() }
+        let ronda = almacen_ronda(mut t, id)?
         let hecho = repetidos || t.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ? AND estado = 'viendo vídeos'", [.text(final), .text(motivo), .Int(id)])? > 0
+        if hecho && !repetidos { let _ = t.exec_params("UPDATE rondas SET estado = 'terminada', resultado = ? WHERE investigacion = ? AND numero = ?", [.text(motivo), .Int(id), .Int(ronda)])? }
         if hecho {
             let _ = t.exec_params("INSERT OR IGNORE INTO pasos_de_video (investigacion) VALUES (?)", [.Int(id)])?
             let _ = t.exec_params("UPDATE pasos_de_video SET aviso = ?, espera_hasta = 0 WHERE investigacion = ?", [.text(aviso), .Int(id)])?
@@ -210,18 +220,29 @@ fn almacen_terminar_videos(mut db: bsqlite.Database, id: i64, estado: str, motiv
             let elegidos = t.query_params("SELECT COUNT(*), SUM(estado = 'visto') FROM videos WHERE investigacion = ?", [.Int(id)])?
             let cuantos = almacen_entero(elegidos, 0, 0)
             if cuantos > 0 && cuantos == almacen_entero(elegidos, 0, 1) {
-                let _ = t.exec_params("UPDATE investigaciones SET estado = 'completa', motivo = '' WHERE id = ? AND estado = 'incompleta' AND id IN (SELECT investigacion FROM informes)", [.Int(id)])?
+                let _ = t.exec_params("UPDATE investigaciones SET estado = 'completa', motivo = '' WHERE id = ? AND estado = 'incompleta' AND id IN (SELECT investigacion FROM informes WHERE ronda >= ?)", [.Int(id), .Int(almacen_ronda_con_fuentes(mut t, id)?)])?
                 let _ = t.exec_params("UPDATE investigaciones SET estado = 'redactando', motivo = '' WHERE id = ? AND estado = 'incompleta'", [.Int(id)])?
             }
         }
     }?
 }
 
+/// Los que se han pedido entre todas las rondas. Nada si en alguna se decide solo.
+priv fn almacen_videos_pedidos(mut db: bsqlite.Database, id: i64, primera: Peticion) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(suma) = primera.videos else { return .None }
+    let filas = db.query_params("SELECT peticion FROM rondas WHERE investigacion = ? AND estado IN ('en marcha', 'terminada')", [.Int(id)])?
+    for n in 0..filas.len() {
+        let .Some(suyos) = almacen_peticion(almacen_texto(filas, n, 0)).videos else { return .None }
+        suma += suyos
+    }
+    .Some(std.num.min(suma, VIDEOS_MAXIMOS))
+}
+
 fn almacen_videos(mut db: bsqlite.Database, id: i64, peticion: Peticion) -> VideosDeInvestigacion needs { std.sys.Fs } fails { bsqlite.Error } {
     let paso = db.query_params("SELECT aviso, espera_hasta, repitiendo FROM pasos_de_video WHERE investigacion = ?", [.Int(id)])?
     let hasta = almacen_entero(paso, 0, 1)
     let filas = db.query_params(
-        "SELECT v.fuente, f.titulo, v.motivo, v.estado, v.detalle, v.modelo, v.cuantas FROM videos v JOIN fuentes f ON f.investigacion = v.investigacion AND f.numero = v.fuente WHERE v.investigacion = ? ORDER BY v.orden",
+        "SELECT v.fuente, f.titulo, v.motivo, v.estado, v.detalle, v.modelo, v.cuantas, f.ronda FROM videos v JOIN fuentes f ON f.investigacion = v.investigacion AND f.numero = v.fuente WHERE v.investigacion = ? ORDER BY v.orden",
         [.Int(id)],
     )?
     let elegidos: Vec<VideoDeInvestigacion> = []
@@ -229,6 +250,7 @@ fn almacen_videos(mut db: bsqlite.Database, id: i64, peticion: Peticion) -> Vide
         elegidos.push(VideoDeInvestigacion {
             fuente: almacen_entero(filas, i, 0),
             titulo: almacen_texto(filas, i, 1),
+            ronda: almacen_entero(filas, i, 7),
             motivo: almacen_texto(filas, i, 2),
             estado: almacen_texto(filas, i, 3),
             detalle: almacen_texto(filas, i, 4),
@@ -237,7 +259,7 @@ fn almacen_videos(mut db: bsqlite.Database, id: i64, peticion: Peticion) -> Vide
         })
     }
     VideosDeInvestigacion {
-        pedidos: peticion.videos,
+        pedidos: almacen_videos_pedidos(mut db, id, peticion)?,
         cuota_agotada: peticion.cuota_agotada.clone(),
         aviso: almacen_texto(paso, 0, 0),
         espera_hasta: if hasta > 0 { .Some(std.time.format_rfc3339(std.time.Timestamp { ns: hasta * 1_000_000_000 })) } else { .None },

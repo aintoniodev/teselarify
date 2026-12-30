@@ -1,0 +1,46 @@
+/// La herramienta con la que un agente abre otra ronda.
+namespace teselarify
+
+const MCP_AMPLIAR_DESCRIPCION: str = r#"Abre otra ronda en una investigación que está en «redactando», «completa» o «incompleta», para contestar lo que quedó abierto. Vuelve enseguida: sigue el avance con consultar_investigacion, igual que al iniciarla.
+
+Solo hace las búsquedas que pongas aquí. No repite las anteriores ni vuelve a recoger lo ya recogido o descartado, y numera las fuentes nuevas a continuación: las citas del informe no se mueven. Mientras dura, el informe que haya se sigue leyendo. Al acabar vuelve a «redactando» y entregar_informe admite otro sin «rehacer»; el anterior se conserva.
+
+Cómo usarla bien:
+- Antes, repasa qué falta: «preguntas» del informe, lo que no contesta ninguna fuente, lo que solo dice una.
+- Ve a por el hueco, con palabras distintas de las que ya se buscaron («rondas» de consultar_investigacion las da). Entre 5 y 30 fuentes suelen bastar; se admite desde 1.
+- Puedes usar canales que no se usaron antes.
+- Para cuando esté contestado, cuando una ronda no aporte nada nuevo o al llegar al tope que hayas acordado con el usuario.
+
+Si la ronda no trae nada, falla o se cancela, la investigación vuelve a como estaba, con sus fuentes y su informe, y «rondas» dice por qué. Caben 1000 fuentes entre todas las rondas y, en X, 5 búsquedas y 30 publicaciones."#
+
+const MCP_AMPLIAR: str = r#"{"type":"object","properties":{
+"id":{"type":"integer","description":"Número de la investigación."},
+"motivo":{"type":"string","description":"Qué pregunta abierta quiere contestar esta ronda."},
+"por_canal":{"type":"array","minItems":1,"description":"Dónde y qué buscar.","items":{"type":"object","properties":{"canal":{"type":"string","description":"Uno de: LOS_CANALES."},"motivo":{"type":"string","description":"Por qué este canal puede contestarlo."},"fuentes":{"type":"integer","minimum":1,"maximum":1000,"description":"Cuántas fuentes nuevas se quieren de él."},"busquedas":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Lo que se busca en él. Puede ir vacía si hay «cuentas» o «enlaces» suyos."}},"required":["canal","fuentes","busquedas"],"additionalProperties":false}},
+"cuentas":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"canal":{"type":"string"},"cuenta":{"type":"string","description":"Su nombre, con o sin @."}},"required":["canal","cuenta"],"additionalProperties":false},"description":"Cuentas de las que recoger lo reciente. Su canal tiene que estar en «por_canal»."},
+"enlaces":{"type":"array","maxItems":200,"items":{"type":"string"},"description":"Enlaces a vídeos o publicaciones concretas. Se recogen primero y aunque sean antiguos. Su canal tiene que estar en «por_canal»."},
+"antiguedad":{"type":"string","enum":ANTIGUEDADES,"description":"Lo más antiguo que se admite, contado desde hoy. Si no se indica, la de la investigación."},
+"videos":{"type":"integer","minimum":0,"maximum":25,"description":"Cuántos vídeos nuevos de YouTube ve Gemini. Si no se indica, se decide solo, o ninguno si la investigación se pidió sin vídeos."}
+},"required":["id","motivo","por_canal"],"additionalProperties":false}"#
+
+fn mcp_herramienta_ampliar() -> mcp.Tool fails { mcp.Error } {
+    let canales: Vec<str> = []
+    for canal in CANALES { if canal_desactivado(canal) is .None { canales.push(canal.clone()) } }
+    let esquema = MCP_AMPLIAR.replace("\"enum\":ANTIGUEDADES", "\"enum\":${opcion_enum(ANTIGUEDADES[..])}").replace("LOS_CANALES", std.text.join(canales, ", "))
+    mcp.Tool.new("ampliar_investigacion", MCP_AMPLIAR_DESCRIPCION.clone(), mcp.Schema.parse(esquema)?)
+        .with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), idempotent_hint: .Some(false), open_world_hint: .Some(true) })
+}
+
+fn mcp_ampliar(llamada: mcp.Tool.Call) -> DetalleInvestigacion needs { Almacen } fails { ErrorDeUso, FalloAlmacen, std.json.Bad } {
+    let todo = llamada.decode<std.json.Value>()?
+    mcp_claves(todo, ["id", "motivo", "por_canal", "cuentas", "enlaces", "antiguedad", "videos"].to_vec(), "")?
+    if (try todo.get("por_canal")) is .Ok(lista) && lista is .List { items } {
+        for n in 0..items.len() { mcp_claves(items.get(n), MCP_PLAN_CLAVES_DE_CANAL.to_vec(), " en por_canal")? }
+    }
+    let id = llamada.decode<ArgumentosId>()?.id
+    try { rondas_abrir(mcp_consultar(id)?, llamada.decode<CambiosDeRonda>()?)? } catch {
+        PeticionNoValida { motivo } => fail ErrorDeUso { motivo },
+        _ => ?,
+    }
+    mcp_consultar(id)?
+}

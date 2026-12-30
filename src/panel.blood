@@ -3,30 +3,40 @@ namespace teselarify
 
 /// El guion del panel vuelve a pedir esta página mientras lleve `data-en-marcha`.
 /// `informe` va vacío mientras no lo haya. `agente` es lo que hace, o puede hacer, Claude Code o Codex,
-/// y `rehacer`, lo que se ofrece para sustituir el informe.
-pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html, agente: html.Html, rehacer: html.Html, con_agente: bool) -> html.Html {
+/// y `rehacer`, lo que se ofrece para sustituir el informe. `abiertas` son sus preguntas sin cerrar.
+pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: html.Html, abiertas: u64, agente: html.Html, rehacer: html.Html, con_agente: bool) -> html.Html {
     let recogiendo = estado_reuniendo(i.estado)
     let en_marcha = recogiendo || con_agente || i.videos.repitiendo
     let cancelable = recogiendo || i.estado == "redactando"
-    let partes: Vec<html.Html> = [panel_recorrido(i, !informe.as_str().is_empty())]
+    let partes: Vec<html.Html> = [panel_recorrido(i)]
     let marca = if en_marcha { "si" } else { "no" }
+    let chip = if i.estado == "redactando" && i.informe_ronda > 0 { html"<strong class='chip' data-estado='redactando'>Ronda ${i.ronda} recogida; falta poner al día el informe</strong>" } else { panel_chip(i.estado) }
+    let preguntas = if abiertas == 0 { html.Html.empty() } else { html" <a href='#preguntas'>${preguntas_quedan(abiertas)}</a>" }
     partes.push(html"""
-        <p class="progreso" data-en-marcha="$marca"><span role="status">${panel_chip(i.estado)}</span> <progress max="${i.max_fuentes}" value="${i.fuentes}" aria-label="Fuentes recogidas"></progress> <span class="avance"><b>${i.fuentes}</b> de ${i.max_fuentes} fuentes</span> ${panel_fecha(i.creada_en)}</p>
+        <p class="progreso" data-en-marcha="$marca"><span role="status">$chip</span>$preguntas <progress max="${i.max_fuentes}" value="${i.fuentes}" aria-label="Fuentes recogidas"></progress> <span class="avance"><b>${i.fuentes}</b> de ${i.max_fuentes} fuentes</span> ${panel_fecha(i.creada_en)}</p>
         """)
     if !i.motivo.is_empty() {
         partes.push(html"""
         <p class="fallo">${i.motivo}</p>
         """)
     }
-    if cancelable {
+    partes.push(panel_ronda_actual(i))
+    if !rondas_aviso(i).is_empty() {
         partes.push(html"""
-        <form method="post" action="/investigaciones/${i.id}/cancelar"><button>Cancelar la investigación</button></form>
+        <p class="aviso">${rondas_aviso(i)}</p>
+        """)
+    }
+    if cancelable {
+        let cancelar = if ronda_en_marcha(i) { "Cancelar la ronda" } else if i.informe_ronda > 0 { "Dejar el informe como está" } else { "Cancelar la investigación" }
+        partes.push(html"""
+        <form method="post" action="/investigaciones/${i.id}/cancelar"><button>$cancelar</button></form>
         """)
     }
     partes.push(agente.clone())
     partes.push(informe.clone())
     partes.push(panel_videos(i))
     partes.push(rehacer.clone())
+    partes.push(panel_rondas(i))
     partes.push(panel_canales(i))
     if i.fuentes > 0 {
         // Mientras se recoge, la página se cambia sola: borraría lo que se escribiera en los filtros.
@@ -49,7 +59,7 @@ priv fn panel_objetivo(objetivo: str) -> html.Html {
 }
 
 /// Por dónde va: el plan, la recogida, los vídeos y el informe, con lo que hay de cada uno.
-priv fn panel_recorrido(i: DetalleInvestigacion, con_informe: bool) -> html.Html {
+priv fn panel_recorrido(i: DetalleInvestigacion) -> html.Html {
     let reuniendo = estado_reuniendo(i.estado)
     let recogida = if i.estado == "recogiendo" { "ahora" } else if i.estado == "en cola" { "pendiente" } else if i.fuentes == 0 { "fallo" } else { "hecho" }
     let elegidos = i.videos.elegidos.len().to_i64()
@@ -61,7 +71,9 @@ priv fn panel_recorrido(i: DetalleInvestigacion, con_informe: bool) -> html.Html
         else if vistos < elegidos { "fallo" }
         else { "hecho" }
     let de_videos = if elegidos > 0 { "$vistos de $elegidos vistos" } else if reuniendo { "Sin elegir todavía" } else { "Ninguno elegido" }
-    let (redaccion, de_informe) = if con_informe { ("hecho", "Entregado") }
+    let (redaccion, de_informe) = if i.informe_ronda > 0 && reuniendo { ("pendiente", "Hay uno, anterior a esta ronda") }
+        else if i.informe_ronda > 0 && i.estado == "redactando" { ("ahora", "Falta ponerlo al día") }
+        else if i.informe_ronda > 0 { ("hecho", "Entregado") }
         else if reuniendo { ("pendiente", "Después de la recogida") }
         else if estado_admite_informe(i.estado) { ("ahora", "Falta redactarlo") }
         else { ("nada", "No se llegó a redactar") }
@@ -123,8 +135,9 @@ priv fn panel_canales(i: DetalleInvestigacion) -> html.Html {
 priv fn panel_ficha(f: Fuente) -> html.Html {
     let fecha = match f.publicada_en { .Some(dia) => panel_dia(dia), .None => html"fecha desconocida" }
     let texto = if f.tipo_texto.is_empty() { f.sin_texto.clone() } else { "${f.tipo_texto} (${f.idioma_texto})" }
+    let ronda = if f.ronda > 1 { " · ronda ${f.ronda}" } else { "" }
     html"""
-        <span class="estado">${canal_titulo(f.canal)} · ${fuente_autor(f)} · $fecha · ${panel_metricas(f)} · $texto · <a href="${f.enlace}" rel="noreferrer">Ver original</a></span>
+        <span class="estado">${canal_titulo(f.canal)} · ${fuente_autor(f)} · $fecha · ${panel_metricas(f)} · $texto$ronda · <a href="${f.enlace}" rel="noreferrer">Ver original</a></span>
         """
 }
 

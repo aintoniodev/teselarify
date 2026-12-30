@@ -1,0 +1,231 @@
+/// Las rondas en el almacén: abrir otra, contar lo que lleva y cerrarla sin tocar lo anterior.
+///
+/// En `rondas` están las que se abren después; la primera es la propia investigación. Lo que trae
+/// cada una se reconoce por la columna `ronda` de `canales`, `candidatas` y `fuentes`. Una ronda
+/// guarda cómo estaba la investigación al abrirla: si no trae nada, falla o se cancela, vuelve ahí.
+namespace teselarify
+
+pub const MIGRACION_RONDAS: str = r#"CREATE TABLE rondas (
+        investigacion INTEGER NOT NULL,
+        numero INTEGER NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'en marcha',
+        resultado TEXT NOT NULL DEFAULT '',
+        creada_en TEXT NOT NULL,
+        peticion TEXT NOT NULL,
+        pedidas INTEGER NOT NULL,
+        antes_estado TEXT NOT NULL,
+        antes_motivo TEXT NOT NULL,
+        antes_aviso TEXT NOT NULL,
+        PRIMARY KEY (investigacion, numero)
+    );
+    CREATE TABLE informes_anteriores (
+        investigacion INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        ronda INTEGER NOT NULL,
+        creado_en TEXT NOT NULL,
+        contenido TEXT NOT NULL,
+        PRIMARY KEY (investigacion, version)
+    );
+    ALTER TABLE fuentes ADD COLUMN ronda INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE informes ADD COLUMN ronda INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE pasos_de_video ADD COLUMN ronda INTEGER NOT NULL DEFAULT 0;
+    UPDATE pasos_de_video SET ronda = 1 WHERE investigacion IN (SELECT investigacion FROM videos);
+    ALTER TABLE canales RENAME TO canales_sin_ronda;
+    CREATE TABLE canales (
+        investigacion INTEGER NOT NULL,
+        ronda INTEGER NOT NULL DEFAULT 1,
+        orden INTEGER NOT NULL,
+        canal TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'activo',
+        motivo TEXT NOT NULL DEFAULT '',
+        pedidas INTEGER NOT NULL DEFAULT 0,
+        buscado INTEGER NOT NULL DEFAULT 0,
+        terminado INTEGER NOT NULL DEFAULT 0,
+        vueltas INTEGER NOT NULL DEFAULT 0,
+        vacio INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (investigacion, ronda, canal)
+    );
+    INSERT INTO canales (investigacion, orden, canal, estado, motivo, pedidas, buscado, terminado, vueltas, vacio)
+        SELECT investigacion, orden, canal, estado, motivo, pedidas, buscado, terminado, vueltas, vacio FROM canales_sin_ronda;
+    DROP TABLE canales_sin_ronda;
+    DROP INDEX candidatas_por_estado;
+    ALTER TABLE candidatas RENAME TO candidatas_sin_ronda;
+    CREATE TABLE candidatas (
+        id INTEGER PRIMARY KEY,
+        investigacion INTEGER NOT NULL,
+        canal TEXT NOT NULL,
+        clave TEXT NOT NULL,
+        titulo TEXT NOT NULL,
+        enlace TEXT NOT NULL,
+        datos TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'pendiente',
+        motivo TEXT NOT NULL DEFAULT '',
+        ronda INTEGER NOT NULL DEFAULT 1,
+        UNIQUE (investigacion, canal, clave, ronda)
+    );
+    INSERT INTO candidatas (id, investigacion, canal, clave, titulo, enlace, datos, estado, motivo)
+        SELECT id, investigacion, canal, clave, titulo, enlace, datos, estado, motivo FROM candidatas_sin_ronda;
+    DROP TABLE candidatas_sin_ronda;
+    CREATE INDEX candidatas_por_estado ON candidatas (investigacion, canal, estado, id)"#
+
+/// La que está en marcha. Si no hay otra abierta, la primera.
+fn almacen_ronda(mut db: bsqlite.Database, id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    std.num.max(almacen_entero(db.query_params("SELECT numero FROM rondas WHERE investigacion = ? AND estado = 'en marcha'", [.Int(id)])?, 0, 0), 1)
+}
+
+/// La última ronda que ha traído alguna fuente. 0 si no hay fuentes.
+fn almacen_ronda_con_fuentes(mut db: bsqlite.Database, id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    almacen_entero(db.query_params("SELECT MAX(ronda) FROM fuentes WHERE investigacion = ?", [.Int(id)])?, 0, 0)
+}
+
+/// Abre una ronda y la pone en cola. Da `false` si la investigación ha cambiado desde que se
+/// preparó, si todavía está en marcha o si un agente escribe su informe.
+fn almacen_ampliar(mut db: bsqlite.Database, id: i64, p: Peticion, ahora: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate { mut t =>
+        let antes = t.query_params("SELECT estado, motivo FROM investigaciones WHERE id = ? AND estado IN ('redactando', 'completa', 'incompleta')", [.Int(id)])?
+        let paso = t.query_params("SELECT aviso, repitiendo FROM pasos_de_video WHERE investigacion = ?", [.Int(id)])?
+        let ultima = std.num.max(almacen_entero(t.query_params("SELECT MAX(numero) FROM rondas WHERE investigacion = ?", [.Int(id)])?, 0, 0), 1)
+        let puede = !antes.is_empty() && almacen_entero(paso, 0, 1) == 0 && p.ronda == ultima + 1 && !almacen_con_agente(mut t, id, LANZAR_INFORME)?
+        if puede {
+            let _ = t.exec_params(
+                "INSERT INTO rondas (investigacion, numero, creada_en, peticion, pedidas, antes_estado, antes_motivo, antes_aviso) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [.Int(id), .Int(p.ronda), .text(ahora), .text(std.json.encode(p)), .Int(p.max_fuentes), .text(almacen_texto(antes, 0, 0)), .text(almacen_texto(antes, 0, 1)), .text(almacen_texto(paso, 0, 0))],
+            )?
+            almacen_crear_canales(mut t, id, p.ronda, p.canales)?
+            let _ = t.exec_params("UPDATE pasos_de_video SET aviso = '', espera_hasta = 0, saturaciones = 0 WHERE investigacion = ?", [.Int(id)])?
+            let _ = t.exec_params("UPDATE investigaciones SET estado = 'en cola', motivo = '' WHERE id = ?", [.Int(id)])?
+        }
+        puede
+    }?
+}
+
+/// Cierra una ronda que no ha terminado bien y deja la investigación como estaba al abrirla, con su
+/// informe. Las fuentes que ya hubiera traído se quedan. Dentro de una transacción.
+fn almacen_cerrar_ronda(mut t: bsqlite.Database, id: i64, ronda: i64, estado: str, resultado: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let antes = t.query_params("SELECT antes_estado, antes_motivo, antes_aviso FROM rondas WHERE investigacion = ? AND numero = ?", [.Int(id), .Int(ronda)])?
+    let trajo = almacen_entero(t.query_params("SELECT COUNT(*) FROM fuentes WHERE investigacion = ? AND ronda = ?", [.Int(id), .Int(ronda)])?, 0, 0)
+    // Lo que se pedía sigue en su petición. En el total de la investigación solo cuenta lo que trajo.
+    let _ = t.exec_params("UPDATE rondas SET estado = ?, resultado = ?, pedidas = ? WHERE investigacion = ? AND numero = ?", [.text(estado), .text(resultado), .Int(trajo), .Int(id), .Int(ronda)])?
+    let _ = t.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ?", [.text(almacen_texto(antes, 0, 0)), .text(almacen_texto(antes, 0, 1)), .Int(id)])?
+    let _ = t.exec_params("UPDATE pasos_de_video SET aviso = ?, espera_hasta = 0, saturaciones = 0 WHERE investigacion = ?", [.text(almacen_texto(antes, 0, 2)), .Int(id)])?
+    let _ = t.exec_params("UPDATE videos SET estado = 'sin ver' WHERE investigacion = ? AND estado = 'pendiente'", [.Int(id)])?
+    // Quien esperaba a esta ronda para poner al día el informe ya no tiene con qué.
+    let con_informe = !t.query_params("SELECT 1 FROM informes WHERE investigacion = ?", [.Int(id)])?.is_empty()
+    if trajo == 0 && con_informe { almacen_cancelar_lanzamientos_de(mut t, id, LANZAR_INFORME, 0)? }
+}
+
+/// Cancela lo que se añadía a una investigación que ya tenía algo que conservar: la ronda en marcha
+/// o, si ya acabó, la espera de otro informe. Da `false` si no es el caso.
+fn almacen_cancelar_ronda(mut t: bsqlite.Database, id: i64, ahora: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let estado = almacen_texto(t.query_params("SELECT estado FROM investigaciones WHERE id = ?", [.Int(id)])?, 0, 0)
+    let ronda = almacen_ronda(mut t, id)?
+    if estado_reuniendo(estado) && ronda > 1 {
+        almacen_cerrar_ronda(mut t, id, ronda, RONDA_CANCELADA, "Se canceló antes de terminar.")?
+        almacen_cancelar_lanzamientos_de(mut t, id, LANZAR_INFORME, ahora)?
+        return true
+    }
+    if estado != "redactando" || t.query_params("SELECT 1 FROM informes WHERE investigacion = ?", [.Int(id)])?.is_empty() { return false }
+    let antes = t.query_params("SELECT antes_estado, antes_motivo FROM rondas WHERE investigacion = ? AND antes_estado IN ('completa', 'incompleta') ORDER BY numero DESC LIMIT 1", [.Int(id)])?
+    let _ = t.exec_params("UPDATE investigaciones SET estado = ?, motivo = ? WHERE id = ?", [.text(if antes.is_empty() { "completa" } else { almacen_texto(antes, 0, 0) }), .text(almacen_texto(antes, 0, 1)), .Int(id)])?
+    almacen_cancelar_lanzamientos_de(mut t, id, LANZAR_INFORME, ahora)?
+    true
+}
+
+/// Lo que lleva la ronda en marcha, sin contar las anteriores.
+fn almacen_avance(mut db: bsqlite.Database, id: i64) -> Option<AvanceDeRonda> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT COALESCE(r.peticion, i.peticion) FROM investigaciones i LEFT JOIN rondas r ON r.investigacion = i.id AND r.estado = 'en marcha' WHERE i.id = ?", [.Int(id)])?
+    if filas.is_empty() { return .None }
+    let peticion = almacen_peticion(almacen_texto(filas, 0, 0))
+    let canales = almacen_canales_de(mut db, id, almacen_ronda(mut db, id)?)?
+    let fuentes: i64 = 0
+    for c in canales { fuentes += c.recogidas }
+    .Some(AvanceDeRonda { peticion, fuentes, canales })
+}
+
+/// Los canales de una ronda, en su orden.
+fn almacen_canales_de(mut db: bsqlite.Database, id: i64, ronda: i64) -> Vec<CanalDeInvestigacion> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let canales: Vec<CanalDeInvestigacion> = []
+    let filas = db.query_params("SELECT canal, estado, motivo, terminado, pedidas FROM canales WHERE investigacion = ? AND ronda = ? ORDER BY orden", [.Int(id), .Int(ronda)])?
+    for i in 0..filas.len() {
+        let canal = almacen_texto(filas, i, 0)
+        let c = CanalDeInvestigacion {
+            estado: almacen_texto(filas, i, 1),
+            motivo: almacen_texto(filas, i, 2),
+            terminado: almacen_entero(filas, i, 3) != 0,
+            pedidas: almacen_entero(filas, i, 4),
+            recogidas: 0,
+            descartadas: 0,
+            descartes: almacen_descartes(mut db, id, ronda, canal)?,
+            fallidas: 0,
+            canal: canal.clone(),
+        }
+        let cuentas = db.query_params("SELECT estado, COUNT(*) FROM candidatas WHERE investigacion = ? AND canal = ? AND ronda = ? GROUP BY estado", [.Int(id), .text(canal), .Int(ronda)])?
+        for j in 0..cuentas.len() {
+            let n = almacen_entero(cuentas, j, 1)
+            match almacen_texto(cuentas, j, 0) {
+                "recogida" => c.recogidas = n,
+                "descartada" => c.descartadas = n,
+                "fallida" => c.fallidas = n,
+                _ => (),
+            }
+        }
+        canales.push(c)
+    }
+    canales
+}
+
+/// Los canales de todas las rondas, cada uno una vez. De una ronda que no terminó bien solo cuentan
+/// las fuentes que trajo: lo demás se lee en ella.
+fn almacen_canales_juntos(mut db: bsqlite.Database, id: i64, rondas: Vec<Ronda>) -> Vec<CanalDeInvestigacion> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let juntos = almacen_canales_de(mut db, id, 1)?
+    for r in rondas {
+        if r.numero == 1 { continue }
+        for suyo in almacen_canales_de(mut db, id, r.numero)? {
+            let c = suyo.clone()
+            if r.fallo() {
+                if c.recogidas == 0 { continue }
+                c = CanalDeInvestigacion { canal: c.canal.clone(), estado: "activo", motivo: "", terminado: true, pedidas: c.recogidas, recogidas: c.recogidas, descartadas: 0, descartes: [], fallidas: 0 }
+            }
+            if !c.motivo.is_empty() { c.motivo = "Ronda ${r.numero}: ${c.motivo}" }
+            let sitio: Option<u64> = .None
+            for n in 0..juntos.len() { if juntos[n].canal == c.canal { sitio = .Some(n) } }
+            if sitio is .Some(n) { juntos[n] = rondas_juntar_canal(juntos[n], c) } else { juntos.push(c) }
+        }
+    }
+    juntos
+}
+
+/// Todas, de la primera a la última. Ninguna si es un plan sin iniciar o un estudio.
+fn almacen_rondas(mut db: bsqlite.Database, id: i64, p: Peticion, estado: str, motivo: str, creada_en: str) -> Vec<Ronda> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rondas: Vec<Ronda> = []
+    if estado == PLANIFICADA || !p.estudio.is_empty() { return rondas }
+    let filas = db.query_params("SELECT numero, estado, resultado, creada_en, peticion, antes_motivo FROM rondas WHERE investigacion = ? ORDER BY numero", [.Int(id)])?
+    let primera = if !filas.is_empty() { RONDA_TERMINADA } else if estado_reuniendo(estado) { RONDA_EN_MARCHA } else if estado == "fallida" || estado == "cancelada" { estado } else { RONDA_TERMINADA }
+    rondas.push(rondas_de(p, primera, if filas.is_empty() { motivo } else { almacen_texto(filas, 0, 5) }, creada_en))
+    for n in 0..filas.len() {
+        rondas.push(rondas_de(almacen_peticion(almacen_texto(filas, n, 4)), almacen_texto(filas, n, 1), almacen_texto(filas, n, 2), almacen_texto(filas, n, 3)))
+    }
+    let traidas = db.query_params("SELECT ronda, COUNT(*), MIN(numero), MAX(numero) FROM fuentes WHERE investigacion = ? GROUP BY ronda", [.Int(id)])?
+    for n in 0..traidas.len() {
+        for k in 0..rondas.len() {
+            if rondas[k].numero != almacen_entero(traidas, n, 0) { continue }
+            rondas[k].fuentes = almacen_entero(traidas, n, 1)
+            rondas[k].primera_fuente = .Some(almacen_entero(traidas, n, 2))
+            rondas[k].ultima_fuente = .Some(almacen_entero(traidas, n, 3))
+        }
+    }
+    rondas
+}
+
+fn almacen_informes_anteriores(mut db: bsqlite.Database, id: i64) -> Vec<VersionDeInforme> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT version, ronda, creado_en FROM informes_anteriores WHERE investigacion = ? ORDER BY version DESC", [.Int(id)])?
+    let lista: Vec<VersionDeInforme> = []
+    for n in 0..filas.len() { lista.push(VersionDeInforme { version: almacen_entero(filas, n, 0), ronda: almacen_entero(filas, n, 1), creado_en: almacen_texto(filas, n, 2) }) }
+    lista
+}
+
+/// Antes de sustituir un informe, guarda el que hay como una versión más. Dentro de una transacción.
+fn almacen_conservar_informe(mut t: bsqlite.Database, id: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let version = almacen_entero(t.query_params("SELECT MAX(version) FROM informes_anteriores WHERE investigacion = ?", [.Int(id)])?, 0, 0) + 1
+    let _ = t.exec_params("INSERT INTO informes_anteriores (investigacion, version, ronda, creado_en, contenido) SELECT investigacion, ?, ronda, creado_en, contenido FROM informes WHERE investigacion = ?", [.Int(version), .Int(id)])?
+}

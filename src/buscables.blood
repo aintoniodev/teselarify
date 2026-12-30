@@ -35,7 +35,7 @@ pub fn buscable_partes(mut db: bsqlite.Database, tipo: str, investigacion: i64, 
         }
         "informe" => {
             let partes: Vec<ParteBuscable> = []
-            if almacen_informe(mut db, investigacion)? is .Some((_, contenido)) {
+            if almacen_informe(mut db, investigacion)? is .Some((_, contenido, _)) {
                 for p in informe_partes(informe_guardado(contenido) ?? Informe {}) {
                     let tramos: Vec<Tramo> = []
                     for texto in p.textos { tramos.push(Tramo { texto: texto.clone() }) }
@@ -85,6 +85,10 @@ pub fn informe_partes(i: Informe) -> Vec<ParteDeInforme> {
     let partes: Vec<ParteDeInforme> = [
         ParteDeInforme { parte: "veredicto", titulo: "Veredicto", textos: [i.veredicto.texto.clone()], citas: i.veredicto.citas.clone() },
     ]
+    for n in 0..i.preguntas.len() {
+        let p = i.preguntas[n]
+        partes.push(ParteDeInforme { parte: "preguntas-${n + 1}", titulo: "Pregunta: ${p.pregunta}", textos: [p.pregunta.clone(), p.respuesta.clone(), p.falta.clone()], citas: p.citas.clone() })
+    }
     for n in 0..i.acciones.len() {
         let a = i.acciones[n]
         partes.push(ParteDeInforme { parte: "acciones-${n + 1}", titulo: "Acción: ${a.titulo}", textos: [a.titulo.clone(), a.recomendacion.clone(), a.impacto_esperado.clone()], citas: a.citas.clone() })

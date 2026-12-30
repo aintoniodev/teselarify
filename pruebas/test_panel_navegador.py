@@ -7,6 +7,7 @@ from navegador import CHROMIUM, Navegador
 from test_guia import guia, leccion
 from test_informe import SODIO, Informes, informe
 from test_lanzar import CAMPOS_DE_PLAN, ESPERAR, ConAgentes, usar
+from test_rondas import PREGUNTAS, ConRondas
 
 # Textos que no llegan a AA: 4,5 a 1, o 3 a 1 si son grandes.
 CONTRASTE = r"""
@@ -96,6 +97,21 @@ class Paginas(ConAgentes, ConNavegador):
         self.encargar("/planes/2", accion="todo", **CAMPOS_DE_PLAN)
         self.esperar_pagina(suya, "leer_fuente ×1")
         self.revisar([suya, guia, "/planes/2"])
+
+    def test_las_rondas_y_las_preguntas_se_leen_igual(self):
+        ConRondas.con_busquedas(self)
+        numero = self.recogida()
+        suya = f"/investigaciones/{numero}"
+        self.servidor.usar("entregar_informe", id=numero, **informe(preguntas=PREGUNTAS))
+        canal = {"canal": "youtube", "fuentes": 2, "busquedas": ["nada"]}
+        self.servidor.usar("ampliar_investigacion", id=numero, motivo="¿Cuánto dura?", por_canal=[canal])
+        self.servidor.esperar_estado(numero, "completa")
+        self.revisar([suya, f"{suya}/rondas/nueva?motivo=Una+duda&busqueda=sodio"])
+        self.servidor.usar("ampliar_investigacion", id=numero, motivo="¿Cuánto dura?", por_canal=[{**canal, "busquedas": ["ciclos sodio"]}])
+        self.servidor.esperar_estado(numero, "redactando")
+        self.revisar([suya])
+        self.servidor.usar("entregar_informe", id=numero, **informe(preguntas=PREGUNTAS))
+        self.revisar([suya, f"{suya}/informes/1", f"{suya}/fuentes/1?cita=1&version=1"])
 
     def test_la_comprobacion_de_contraste_ve_un_texto_flojo(self):
         self.n.pestana(1440, tema="light")

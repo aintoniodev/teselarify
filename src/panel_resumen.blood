@@ -10,8 +10,9 @@ pub fn panel_resumen(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
     })
     let vistos: i64 = 0
     for v in i.videos.elegidos { if v.estado == "visto" { vistos += 1 } }
-    let (tardo, como) = match (panel_segundos(gasto.iniciada_en), panel_segundos(g.creado_en)) {
-        (.Some(desde), .Some(hasta)) => (panel_tiempo(std.num.max(hasta - desde, 0)), "del inicio al informe, con las esperas"),
+    let (inicio, desde_que) = if g.ronda > 1 && g.ronda <= i.rondas.len().to_i64() { (i.rondas[(g.ronda - 1).to_u64()].creada_en.clone(), "de abrir la ronda ${g.ronda} al informe, con las esperas") } else { (gasto.iniciada_en.clone(), "del inicio al informe, con las esperas") }
+    let (tardo, como) = match (panel_segundos(inicio), panel_segundos(g.creado_en)) {
+        (.Some(desde), .Some(hasta)) => (panel_tiempo(std.num.max(hasta - desde, 0)), desde_que),
         _ => ("No se sabe", "no consta cuándo empezó"),
     }
     html"""

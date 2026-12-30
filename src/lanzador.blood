@@ -67,9 +67,10 @@ priv fn lanzador_turno(l: Lanzamiento) -> Turno needs { Almacen } fails { FalloA
         return if Almacen.guia_pedida(l.investigacion, l.fuente)? { .Ya } else { .Cerrar { estado: "terminado", motivo: "" } }
     }
     if i.videos.repitiendo { return .Esperar }
-    if Almacen.informe(l.investigacion)?.is_some() { return if l.rehacer { .Ya } else { .Cerrar { estado: "terminado", motivo: "" } } }
-    if i.estado == PLANIFICADA { return lanzador_iniciar_plan(l.investigacion)? }
+    // Con una ronda en marcha, el informe que hay no es todavía el que se pide.
     if en_marcha { return .Esperar }
+    if i.informe_ronda > 0 { return if l.rehacer || rondas_sin_contar(i) { .Ya } else { .Cerrar { estado: "terminado", motivo: "" } } }
+    if i.estado == PLANIFICADA { return lanzador_iniciar_plan(l.investigacion)? }
     if estado_admite_informe(i.estado) { return .Ya }
     .Cerrar { estado: "fallido", motivo: "La recogida no terminó bien, así que no hay de qué escribir el informe. ${i.motivo}" }
 }

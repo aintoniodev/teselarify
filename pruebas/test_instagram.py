@@ -73,6 +73,7 @@ class PorTema(ConInstagram):
                 "tipo_texto": "descripción, sin transcripción",
                 "idioma_texto": "sin indicar",
                 "sin_texto": "",
+                "ronda": 1,
             },
         )
         self.assertEqual(

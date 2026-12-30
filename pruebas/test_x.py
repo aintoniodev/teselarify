@@ -97,6 +97,7 @@ class PorTema(ConX):
                 "tipo_texto": "publicación",
                 "idioma_texto": "es",
                 "sin_texto": "",
+                "ronda": 1,
             },
         )
         self.assertEqual(

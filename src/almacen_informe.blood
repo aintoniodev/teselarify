@@ -3,12 +3,15 @@ namespace teselarify
 
 priv fn almacen_guardar_informe(mut db: bsqlite.Database, id: i64, informe: Informe, lanzamiento: i64, rehacer: bool, ahora: std.time.Timestamp) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     db.transaction_immediate { mut t =>
-        // Una incompleta admite un informe y sigue incompleta: el aviso de lo que faltó no se pierde.
-        let incompleta = !t.query_params("SELECT 1 FROM investigaciones WHERE id = ? AND estado = 'incompleta'", [.Int(id)])?.is_empty()
-        let hay = !t.query_params("SELECT 1 FROM informes WHERE investigacion = ?", [.Int(id)])?.is_empty()
-        let hecho = if hay { rehacer } else { incompleta || t.exec_params("UPDATE investigaciones SET estado = 'completa' WHERE id = ? AND estado = 'redactando'", [.Int(id)])? > 0 }
+        let estado = almacen_texto(t.query_params("SELECT estado FROM investigaciones WHERE id = ?", [.Int(id)])?, 0, 0)
+        let ronda = almacen_ronda_con_fuentes(mut t, id)?
+        let anterior = t.query_params("SELECT ronda FROM informes WHERE investigacion = ?", [.Int(id)])?
+        let hecho = if anterior.is_empty() { estado_admite_informe(estado) } else { !estado_reuniendo(estado) && (rehacer || ronda > almacen_entero(anterior, 0, 0)) }
         if hecho {
-            let _ = t.exec_params("INSERT OR REPLACE INTO informes (investigacion, creado_en, contenido) VALUES (?, ?, ?)", [.Int(id), .text(almacen_fecha(ahora)), .text(std.json.encode(informe))])?
+            // Una incompleta sigue incompleta: el aviso de lo que faltó no se pierde.
+            let _ = t.exec_params("UPDATE investigaciones SET estado = 'completa' WHERE id = ? AND estado = 'redactando'", [.Int(id)])?
+            almacen_conservar_informe(mut t, id)?
+            let _ = t.exec_params("INSERT OR REPLACE INTO informes (investigacion, creado_en, contenido, ronda) VALUES (?, ?, ?, ?)", [.Int(id), .text(almacen_fecha(ahora)), .text(std.json.encode(informe)), .Int(ronda)])?
             almacen_entregado(mut t, LANZAR_INFORME, id, 0, lanzamiento, ahora.ns / 1_000_000_000)?
             buscador_indexar(mut t, "informe", id, 0)?
         }
@@ -16,8 +19,20 @@ priv fn almacen_guardar_informe(mut db: bsqlite.Database, id: i64, informe: Info
     }?
 }
 
-priv fn almacen_informe(mut db: bsqlite.Database, id: i64) -> Option<(str, str)> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let filas = db.query_params("SELECT creado_en, contenido FROM informes WHERE investigacion = ?", [.Int(id)])?
+priv fn almacen_informe(mut db: bsqlite.Database, id: i64) -> Option<(str, str, i64)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT creado_en, contenido, ronda FROM informes WHERE investigacion = ?", [.Int(id)])?
     if filas.is_empty() { return .None }
-    .Some((almacen_texto(filas, 0, 0), almacen_texto(filas, 0, 1)))
+    .Some((almacen_texto(filas, 0, 0), almacen_texto(filas, 0, 1), almacen_entero(filas, 0, 2)))
+}
+
+priv fn almacen_informe_anterior(mut db: bsqlite.Database, id: i64, version: i64) -> Option<(str, str, i64)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filas = db.query_params("SELECT creado_en, contenido, ronda FROM informes_anteriores WHERE investigacion = ? AND version = ?", [.Int(id), .Int(version)])?
+    if filas.is_empty() { return .None }
+    .Some((almacen_texto(filas, 0, 0), almacen_texto(filas, 0, 1), almacen_entero(filas, 0, 2)))
+}
+
+priv fn almacen_informe_leido(id: i64, guardado: Option<(str, str, i64)>) -> Option<InformeGuardado> fails { FalloAlmacen } {
+    let .Some((creado_en, contenido, ronda)) = guardado else { return .None }
+    let .Some(informe) = informe_guardado(contenido) else { fail FalloAlmacen { motivo: "el informe de la investigación $id está dañado" } }
+    .Some(InformeGuardado { creado_en: creado_en.clone(), ronda, informe })
 }

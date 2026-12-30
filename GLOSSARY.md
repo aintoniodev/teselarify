@@ -5,8 +5,16 @@ Investigación de un tema a partir de fuentes recientes, con cada afirmación en
 ## Language
 
 **Investigación**:
-Una ejecución completa sobre un tema, desde el plan hasta el informe.
+El trabajo sobre un tema, desde el plan hasta el informe. Puede crecer por rondas también después de él.
 _Avoid_: Run, job, enjambre
+
+**Ronda**:
+Una búsqueda más dentro de una investigación, con el motivo de lo que quiere contestar. La recogida original es la primera.
+_Avoid_: Vuelta, iteración, ampliación
+
+**Pregunta**:
+Algo que la investigación tiene que contestar. En el informe está contestada, a medias o abierta.
+_Avoid_: Hueco, duda
 
 **Plan**:
 Lo que se va a investigar antes de iniciarlo: canales con su motivo, reparto, búsquedas y filtros.
