@@ -15,18 +15,18 @@ pub fn panel_inicio(i: Inicio, anfitrion: str) -> html.Html {
         """
     } else {
         html"""
+        ${panel_totales(i.totales)}
         <div class="dos">
         ${panel_recientes(i)}
         ${panel_sugerencias(i.sugerencias)}
         </div>
-        ${panel_totales(i.totales)}
-        <div class="dos">
         ${panel_volumen(i.volumen)}
         ${panel_cobertura(i.cobertura, i.totales.fuentes)}
-        </div>
         """
     }
-    panel_pagina_de("/", "¿Qué quieres investigar?", html"""
+    panel_pagina_con("/", "¿Qué quieres investigar?", html"""
+        <p id="que-pasa">No se inicia nada todavía: antes eliges canales y fuentes, y ves cuánto tardará.</p>
+        """, html"""
         ${panel_empezar()}
         $contenido
         """)
@@ -39,7 +39,6 @@ priv fn panel_empezar() -> html.Html {
         <label for="tema">Tema de la investigación</label>
         <input id="tema" name="tema" required maxlength="500" autocomplete="off" placeholder="Baterías de sodio para guardar energía en casa" aria-describedby="que-pasa">
         <button class="principal">Preparar el plan</button>
-        <p id="que-pasa" class="estado">No se inicia nada todavía: antes eliges canales y fuentes, y ves cuánto tardará.</p>
         </form>
         <div class="otras">
         ${panel_estudio_campo(Pegada { url: "", texto: "" })}
@@ -126,18 +125,19 @@ priv fn panel_totales(t: Totales) -> html.Html {
 priv fn panel_volumen(v: Volumen) -> html.Html {
     let maximo: i64 = 0
     for p in v.periodos { maximo = std.num.max(maximo, p.fuentes) }
+    let unidad = grafico_unidad(maximo)
     let columnas: Vec<html.Html> = []
     for p in v.periodos {
         let valor = if p.fuentes == 0 { "" } else { panel_miles(p.fuentes) }
         columnas.push(html"""
-        <li title="${p.etiqueta}: ${p.fuentes} fuentes"><span class="valor">$valor</span>${grafico_columna(p.fuentes, maximo)}<span class="etiqueta">${p.etiqueta}</span></li>
+        <li title="${p.etiqueta}: ${p.fuentes} fuentes"><span class="valor">$valor</span>${grafico_columna(p.fuentes, maximo, unidad)}<span class="etiqueta">${p.etiqueta}</span></li>
         """)
     }
     let antes = if v.anteriores > 0 { " Antes de eso hay ${panel_miles(v.anteriores)} más." } else { "" }
     html"""
         <section class="tarjeta">
         <h2>Fuentes por ${v.paso}</h2>
-        <p class="estado">Cuentan en la fecha en que se inició su investigación.$antes</p>
+        <p class="estado">Cuentan en la fecha en que se inició su investigación.$antes ${if unidad == 1 { "Cada punto es una fuente." } else { "Cada punto son $unidad fuentes." }}</p>
         <ol class="columnas">$columnas</ol>
         </section>
         """

@@ -43,9 +43,6 @@ pub fn panel_resumen(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
 }
 
 priv fn panel_reparto(i: DetalleInvestigacion, fuentes: Vec<Fuente>, citadas: std.Set<i64>) -> html.Html {
-    let maximo: i64 = 0
-    for c in i.canales { maximo = std.num.max(maximo, c.recogidas) }
-    let ancho: i64 = if maximo > 50 { 50 } else { 25 }
     let filas: Vec<html.Html> = []
     let sin_nada: Vec<str> = []
     for c in i.canales {
@@ -59,12 +56,12 @@ priv fn panel_reparto(i: DetalleInvestigacion, fuentes: Vec<Fuente>, citadas: st
         let detalle = "${panel_miles(c.recogidas)} ${if c.recogidas == 1 { "fuente" } else { "fuentes" }}, ${grafico_porcentaje(c.recogidas, i.fuentes)} · $suyas citadas"
         let mudas = if sin_texto > 0 { " · $sin_texto sin texto" } else { "" }
         filas.push(html"""
-        <li><strong>${canal_titulo(c.canal)}</strong> <span class="estado">$detalle$mudas</span>${grafico_mosaico(suyas, c.recogidas, ancho)}</li>
+        <li><strong>${canal_titulo(c.canal)}</strong> <span class="estado">$detalle$mudas</span>${grafico_mosaico(suyas, c.recogidas)}</li>
         """)
     }
     if !sin_nada.is_empty() { filas.push(html"<li>Sin ninguna fuente: ${std.text.join(sin_nada, ", ")}.</li>") }
     html"""
-        <p class="leyenda"><span><svg viewBox="0 0 8 8" aria-hidden="true"><path class="dato" d="M0 0h8v8H0z"/></svg>Fuente citada en el informe</span> <span><svg viewBox="0 0 8 8" aria-hidden="true"><path class="dato-suave" d="M0 0h8v8H0z"/></svg>Recogida y sin citar</span></p>
+        <p class="leyenda"><span><svg viewBox="0 0 8 8" aria-hidden="true"><circle class="dato" cx="4" cy="4" r="4"/></svg>Fuente citada en el informe</span> <span><svg viewBox="0 0 8 8" aria-hidden="true"><circle class="dato-suave" cx="4" cy="4" r="4"/></svg>Recogida y sin citar</span></p>
         <ul class="lista">$filas</ul>
         """
 }

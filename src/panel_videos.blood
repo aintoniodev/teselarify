@@ -10,7 +10,7 @@ fn panel_videos(i: DetalleInvestigacion) -> html.Html {
     for e in v.elegidos {
         let resultado = if e.estado == "visto" { "visto por ${e.modelo}, ${e.notas} notas" } else { e.estado.clone() }
         filas.push(html"""
-        <li>${e.fuente}. <a href="/investigaciones/$id/fuentes/${e.fuente}#notas"><strong>${e.titulo}</strong></a> $resultado<br><span class="estado">${e.motivo} ${e.detalle}</span></li>
+        <li><span class="orden">${e.fuente}.</span> <a href="/investigaciones/$id/fuentes/${e.fuente}#notas"><strong>${e.titulo}</strong></a> $resultado<br><span class="estado">${e.motivo} ${e.detalle}</span></li>
         """)
     }
     let hasta = match v.espera_hasta { .Some(h) => html"<p>Seguirá después de ${panel_fecha(h)}.</p>", .None => html.Html.empty() }
@@ -31,7 +31,7 @@ fn panel_videos(i: DetalleInvestigacion) -> html.Html {
         <p>${v.aviso}</p>
         $hasta
         $accion
-        <ul class="lista">$filas</ul>
+        <ul class="lista fuentes">$filas</ul>
         """
 }
 

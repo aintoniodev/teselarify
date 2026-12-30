@@ -28,6 +28,7 @@ pub fn panel_recuento(id: i64, recuento: Option<Recuento>) -> html.Html {
     }
     html"""
         <p><strong>${r.menciones} menciones</strong> · ${r.explicacion}</p>
+        ${grafico_origenes(r.grupos)}
         <details><summary>Cómo se han contado los orígenes</summary><ol>$grupos</ol></details>
         """
 }

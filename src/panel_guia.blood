@@ -136,7 +136,7 @@ priv fn panel_guia_contenido(fuente: str, f: Fuente, idioma: str, guardada: Guia
     html"""
         <section class="informe" lang="$idioma">
         <h2>Idea central</h2>
-        <p>${panel_senalado(s, "idea_central", 0, g.idea_central.texto)}</p>
+        <p class="idea">${panel_senalado(s, "idea_central", 0, g.idea_central.texto)}</p>
         ${panel_guia_citas(fuente, f, g.idea_central.citas)}
         <h2>Lecciones</h2>
         $lecciones

@@ -276,24 +276,26 @@ priv fn panel_opciones(campos: Vec<(str, str)>, nombre: str, titulo: str, opcion
 // --- Estimación ---
 
 priv fn panel_estimacion(e: Estimacion) -> html.Html {
+    let maximo = e.videos.segundos
+    for c in e.canales { maximo = std.num.max(maximo, c.segundos) }
     let canales: Vec<html.Html> = []
     for c in e.canales {
         let titulo = canal_titulo(c.canal)
         if !c.desactivado.is_empty() {
             canales.push(html"""
-        <tr><th>$titulo</th><td>0</td><td></td><td class="estado">${c.desactivado}</td></tr>
+        <tr><th scope="row">$titulo</th><td class="numero">0</td><td class="trazo"></td><td></td><td class="estado">${c.desactivado}</td></tr>
         """)
             continue
         }
         let base = if c.fuentes_medidas > 0 { "corregido con ${c.fuentes_medidas} fuentes ya recogidas" } else { "valores iniciales" }
         canales.push(html"""
-        <tr><th>$titulo</th><td>${c.fuentes}</td><td>${panel_duracion(c.segundos)}</td><td class="estado">$base</td></tr>
+        <tr><th scope="row">$titulo</th><td class="numero">${c.fuentes}</td><td class="trazo">${grafico_barra(c.segundos, maximo)}</td><td>${panel_duracion(c.segundos)}</td><td class="estado">$base</td></tr>
         """)
     }
     if e.videos.cuantos > 0 {
         let como = if e.videos.automatico { "elegidos solos; tiempo supuesto" } else { "tiempo supuesto" }
         canales.push(html"""
-        <tr><th>Ver vídeos</th><td>${e.videos.cuantos}</td><td>${panel_duracion(e.videos.segundos)}</td><td class="estado">$como</td></tr>
+        <tr><th scope="row">Ver vídeos</th><td class="numero">${e.videos.cuantos}</td><td class="trazo">${grafico_barra(e.videos.segundos, maximo)}</td><td>${panel_duracion(e.videos.segundos)}</td><td class="estado">$como</td></tr>
         """)
     }
     let avisos: Vec<html.Html> = []
@@ -309,9 +311,9 @@ priv fn panel_estimacion(e: Estimacion) -> html.Html {
     }
     html"""
         <h2>Estimación</h2>
-        <p>Tardará <strong>${panel_duracion(e.segundos)}</strong>, sin contar el informe.</p>
+        <p class="tardara">Tardará <strong>${panel_duracion(e.segundos)}</strong>, sin contar el informe.</p>
         $avisos
-        <table><thead><tr><th scope="col">Canal</th><th scope="col">Fuentes</th><th scope="col">Tiempo</th><th scope="col">Según</th></tr></thead><tbody>$canales</tbody></table>
+        <table class="barras"><thead><tr><th scope="col">Canal</th><th scope="col" class="numero">Fuentes</th><th scope="col" class="trazo"><span class="solo-lectores">Gráfico</span></th><th scope="col">Tiempo</th><th scope="col">Según</th></tr></thead><tbody>$canales</tbody></table>
         <h2>Cuota gratuita</h2>
         <ul class="lista">$cuotas</ul>
         """

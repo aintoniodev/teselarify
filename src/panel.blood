@@ -8,15 +8,10 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
     let recogiendo = estado_reuniendo(i.estado)
     let en_marcha = recogiendo || con_agente || i.videos.repitiendo
     let cancelable = recogiendo || i.estado == "redactando"
-    let partes: Vec<html.Html> = []
-    if !i.objetivo.is_empty() {
-        partes.push(html"""
-        <p class="objetivo">${i.objetivo}</p>
-        """)
-    }
+    let partes: Vec<html.Html> = [panel_recorrido(i, !informe.as_str().is_empty())]
     let marca = if en_marcha { "si" } else { "no" }
     partes.push(html"""
-        <p class="progreso" data-en-marcha="$marca"><span role="status">${panel_chip(i.estado)}</span> <progress max="${i.max_fuentes}" value="${i.fuentes}" aria-label="Fuentes recogidas"></progress> <span>${i.fuentes} de ${i.max_fuentes} fuentes</span> ${panel_fecha(i.creada_en)}</p>
+        <p class="progreso" data-en-marcha="$marca"><span role="status">${panel_chip(i.estado)}</span> <progress max="${i.max_fuentes}" value="${i.fuentes}" aria-label="Fuentes recogidas"></progress> <span class="avance"><b>${i.fuentes}</b> de ${i.max_fuentes} fuentes</span> ${panel_fecha(i.creada_en)}</p>
         """)
     if !i.motivo.is_empty() {
         partes.push(html"""
@@ -42,9 +37,47 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
         """)
     }
     if !i.faltan.is_empty() { partes.push(panel_faltan(i.faltan)) }
-    panel_pagina(i.tema, html"""
+    panel_pagina_con("/investigaciones", i.tema, panel_objetivo(i.objetivo), html"""
         $partes
         """)
+}
+
+/// Lo que va al lado del título, si se escribió un objetivo.
+priv fn panel_objetivo(objetivo: str) -> html.Html {
+    if objetivo.is_empty() { return html.Html.empty() }
+    html"<p class='objetivo' data-largo='${panel_largo(objetivo)}'>$objetivo</p>"
+}
+
+/// Por dónde va: el plan, la recogida, los vídeos y el informe, con lo que hay de cada uno.
+priv fn panel_recorrido(i: DetalleInvestigacion, con_informe: bool) -> html.Html {
+    let reuniendo = estado_reuniendo(i.estado)
+    let recogida = if i.estado == "recogiendo" { "ahora" } else if i.estado == "en cola" { "pendiente" } else if i.fuentes == 0 { "fallo" } else { "hecho" }
+    let elegidos = i.videos.elegidos.len().to_i64()
+    let vistos: i64 = 0
+    for v in i.videos.elegidos { if v.estado == "visto" { vistos += 1 } }
+    let videos = if i.estado == "viendo vídeos" || i.videos.repitiendo { "ahora" }
+        else if reuniendo { "pendiente" }
+        else if elegidos == 0 { "nada" }
+        else if vistos < elegidos { "fallo" }
+        else { "hecho" }
+    let de_videos = if elegidos > 0 { "$vistos de $elegidos vistos" } else if reuniendo { "Sin elegir todavía" } else { "Ninguno elegido" }
+    let (redaccion, de_informe) = if con_informe { ("hecho", "Entregado") }
+        else if reuniendo { ("pendiente", "Después de la recogida") }
+        else if estado_admite_informe(i.estado) { ("ahora", "Falta redactarlo") }
+        else { ("nada", "No se llegó a redactar") }
+    let pasos: Vec<html.Html> = []
+    for (nombre, detalle, paso) in [
+        ("Plan", "${i.max_fuentes} fuentes pedidas", "hecho"),
+        ("Recogida", if i.estado == "en cola" { "En espera" } else { "${i.fuentes} recogidas" }, recogida),
+        ("Vídeos", de_videos, videos),
+        ("Informe", de_informe, redaccion),
+    ] {
+        let actual = if paso == "ahora" { html.Html.raw_trusted(" aria-current=\"step\"") } else { html.Html.empty() }
+        pasos.push(html.Html.concat([html.Html.raw_trusted("<li data-paso=\"$paso\""), actual, html.Html.raw_trusted(">"), html"<strong>$nombre</strong> <span class='estado'>$detalle</span></li>"]))
+    }
+    html"""
+        <ol class="recorrido" aria-label="Recorrido">$pasos</ol>
+        """
 }
 
 priv fn panel_estado(estado: str) -> str {
@@ -72,17 +105,18 @@ priv fn panel_canales(i: DetalleInvestigacion) -> html.Html {
         for d in c.descartes { descartes.push("${d.motivo} (${d.cuantas})") }
         let situacion = if c.estado != "activo" { c.estado.clone() } else if c.terminado { "completo" } else { "activo" }
         filas.push(html"""
-        <li><strong>${canal_titulo(c.canal)}</strong> $situacion · ${c.recogidas} recogidas, ${c.descartadas} descartadas, ${c.fallidas} con fallo <span class="estado">${c.motivo} ${std.text.join(descartes, " ")}</span></li>
+        <li><div><strong>${canal_titulo(c.canal)}</strong> $situacion · ${c.recogidas} recogidas, ${c.descartadas} descartadas, ${c.fallidas} con fallo <span class="estado">${c.motivo} ${std.text.join(descartes, " ")}</span></div>${grafico_mosaico(c.recogidas, std.num.max(c.pedidas, c.recogidas))}</li>
         """)
     }
     for c in i.sin_usar {
         filas.push(html"""
-        <li><strong>${canal_titulo(c.canal)}</strong> sin usar <span class="estado">${c.motivo}</span></li>
+        <li><div><strong>${canal_titulo(c.canal)}</strong> sin usar <span class="estado">${c.motivo}</span></div></li>
         """)
     }
     html"""
         <h2 id="canales">Canales</h2>
-        <ul class="lista">$filas</ul>
+        <p class="leyenda"><span><svg viewBox="0 0 8 8" aria-hidden="true"><circle class="dato" cx="4" cy="4" r="4"/></svg>Fuente recogida</span> <span><svg viewBox="0 0 8 8" aria-hidden="true"><circle class="dato-suave" cx="4" cy="4" r="4"/></svg>Pedida y sin recoger</span></p>
+        <ul class="lista canales">$filas</ul>
         """
 }
 
@@ -156,8 +190,9 @@ pub fn panel_programas(lista: ListaDeProgramas) -> html.Html {
         <li><strong>${p.nombre}</strong> <span class="chip" data-estado="$color">$estado</span><br><span class="estado">${p.detalle}</span></li>
         """)
     }
-    panel_pagina_de("/programas", "Programas externos", html"""
+    panel_pagina_con("/programas", "Programas externos", html"""
         <p>Teselarify los usa para recoger y ver las fuentes. Si falta uno, funciona todo lo que no depende de él.</p>
+        """, html"""
         <ul class="lista">$filas</ul>
         """)
 }
@@ -175,8 +210,17 @@ const PANEL_MENU: [(str, str); 5] = [("/", "Inicio"), ("/investigaciones", "Inve
 /// Una página que cuelga de la lista de investigaciones.
 fn panel_pagina(titulo: str, contenido: html.Html) -> html.Html { panel_pagina_de("/investigaciones", titulo, contenido) }
 
-/// `seccion` es la dirección del menú a la que pertenece.
-fn panel_pagina_de(seccion: str, titulo: str, contenido: html.Html) -> html.Html {
+/// Una página sin nada al lado del título.
+fn panel_pagina_de(seccion: str, titulo: str, contenido: html.Html) -> html.Html { panel_pagina_con(seccion, titulo, html.Html.empty(), contenido) }
+
+/// De qué tamaño se escribe un texto: los títulos pueden ser una palabra o un párrafo.
+fn panel_largo(texto: str) -> str {
+    if texto.len() <= 26 { "corto" } else if texto.len() <= 80 { "medio" } else { "largo" }
+}
+
+/// `seccion` es la dirección del menú a la que pertenece. `lado` es la frase que acompaña al título.
+fn panel_pagina_con(seccion: str, titulo: str, lado: html.Html, contenido: html.Html) -> html.Html {
+    let frase = if lado.as_str().is_empty() { html.Html.empty() } else { html"<div class='lado'>$lado</div>" }
     let menu: Vec<html.Html> = []
     for (ruta, nombre) in PANEL_MENU {
         menu.push(if ruta == seccion { html"""
@@ -199,12 +243,12 @@ fn panel_pagina_de(seccion: str, titulo: str, contenido: html.Html) -> html.Html
 <body>
 <a class="saltar" href="#contenido">Ir al contenido</a>
 <header class="cabecera"><div>
-<a class="marca" href="/"><svg viewBox="0 0 28 28" aria-hidden="true"><path class="dato" d="M0 0h8v8H0zM10 0h8v8h-8zM20 0h8v8h-8zM10 10h8v8h-8zM10 20h8v8h-8z"/><path class="dato-suave" d="M0 10h8v8H0zM20 10h8v8h-8zM0 20h8v8H0zM20 20h8v8h-8z"/></svg>Teselarify</a>
+<a class="marca" href="/"><svg viewBox="0 0 28 28" aria-hidden="true"><circle class="dato" cx="4" cy="4" r="4"/><circle class="dato" cx="14" cy="4" r="4"/><circle class="dato" cx="24" cy="4" r="4"/><circle class="dato" cx="14" cy="14" r="4"/><circle class="dato" cx="14" cy="24" r="4"/><circle class="dato-suave" cx="4" cy="14" r="4"/><circle class="dato-suave" cx="24" cy="14" r="4"/><circle class="dato-suave" cx="4" cy="24" r="4"/><circle class="dato-suave" cx="24" cy="24" r="4"/></svg>Teselarify</a>
 <nav aria-label="Principal">$menu</nav>
 <label class="apariencia" data-con-guion hidden>Tema <select id="apariencia"><option value="sistema">Del sistema</option><option value="claro">Claro</option><option value="oscuro">Oscuro</option></select></label>
 </div></header>
 <main id="contenido" tabindex="-1">
-<h1>$titulo</h1>
+<div class="titular"><h1 data-largo="${panel_largo(titulo)}">$titulo</h1>$frase</div>
 $contenido
 </main>
 <div id="avisos" role="status"></div>

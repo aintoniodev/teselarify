@@ -14,25 +14,76 @@ priv fn grafico_escala(valor: i64, maximo: i64) -> i64 {
     std.num.max(valor * 100 / maximo, 2)
 }
 
-pub fn grafico_columna(valor: i64, maximo: i64) -> html.Html {
-    let alto = grafico_escala(valor, maximo)
-    html.Html.raw_trusted("<svg class=\"columna\" viewBox=\"0 0 10 100\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><rect class=\"dato\" y=\"${100 - alto}\" width=\"10\" height=\"$alto\"/></svg>")
+/// Un punto en la fila y la columna que digan. Es un trazo sin largo y de extremos redondos.
+priv fn grafico_punto(x: i64, y: i64) -> str { "M${x * 10 + 5} ${y * 10 + 5}h0" }
+
+/// Los puntos que caben en cada fila de una columna.
+const GRAFICO_POR_FILA: i64 = 8
+
+/// Cuántas fuentes vale cada punto para que la columna más alta no pase de 160.
+pub fn grafico_unidad(maximo: i64) -> i64 {
+    let base: i64 = 1
+    loop {
+        for veces in [1i64, 2, 5] { if maximo <= base * veces * 160 { return base * veces } }
+        base *= 10
+    }
+}
+
+/// Una columna de puntos, apilados desde abajo. Todas las de un gráfico miden lo mismo, y la mayor va
+/// en el color más vivo.
+pub fn grafico_columna(valor: i64, maximo: i64, unidad: i64) -> html.Html {
+    let puntos = (valor + unidad - 1) / unidad
+    let filas = std.num.max(((maximo + unidad - 1) / unidad + GRAFICO_POR_FILA - 1) / GRAFICO_POR_FILA, 8)
+    let trazo = ""
+    for n in 0..puntos { trazo.push(grafico_punto(n % GRAFICO_POR_FILA, filas - 1 - n / GRAFICO_POR_FILA)) }
+    let clase = if valor == maximo { "dato" } else { "dato-medio" }
+    html.Html.raw_trusted("<svg class=\"puntos\" viewBox=\"0 0 ${GRAFICO_POR_FILA * 10} ${filas * 10}\" aria-hidden=\"true\"><path class=\"$clase\" d=\"$trazo\"/></svg>")
 }
 
 pub fn grafico_barra(valor: i64, maximo: i64) -> html.Html {
     html.Html.raw_trusted("<svg class=\"barra\" viewBox=\"0 0 100 10\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><rect class=\"dato\" width=\"${grafico_escala(valor, maximo)}\" height=\"10\"/></svg>")
 }
 
-/// Una tesela por fuente, primero las citadas. `ancho` son las que caben en cada fila: con el mismo
-/// en dos mosaicos, sus teselas miden igual y se pueden comparar.
-pub fn grafico_mosaico(citadas: i64, total: i64, ancho: i64) -> html.Html {
+/// Los puntos de cada fila de un mosaico. Con los mismos en todos, miden igual y se pueden comparar.
+const GRAFICO_ANCHO: i64 = 40
+
+/// Un punto por fuente, primero las que cumplen lo que se cuenta: citadas o recogidas.
+pub fn grafico_mosaico(primeras: i64, total: i64) -> html.Html {
+    if total <= 0 { return html.Html.empty() }
     let trazos = ["", ""]
     for n in 0..total {
-        let cual: u64 = if n < citadas { 0 } else { 1 }
-        trazos[cual].push("M${n % ancho * 10} ${n / ancho * 10}h8v8h-8z")
+        let cual: u64 = if n < primeras { 0 } else { 1 }
+        trazos[cual].push(grafico_punto(n % GRAFICO_ANCHO, n / GRAFICO_ANCHO))
     }
-    let filas = (total + ancho - 1) / ancho
-    html.Html.raw_trusted("<svg class=\"mosaico\" viewBox=\"0 0 ${ancho * 10 - 2} ${filas * 10 - 2}\" aria-hidden=\"true\"><path class=\"dato\" d=\"${trazos[0]}\"/><path class=\"dato-suave\" d=\"${trazos[1]}\"/></svg>")
+    let filas = (total + GRAFICO_ANCHO - 1) / GRAFICO_ANCHO
+    html.Html.raw_trusted("<svg class=\"puntos mosaico\" width=\"${GRAFICO_ANCHO * 12}\" height=\"${filas * 12}\" viewBox=\"0 0 ${GRAFICO_ANCHO * 10} ${filas * 10}\" aria-hidden=\"true\"><path class=\"dato\" d=\"${trazos[0]}\"/><path class=\"dato-suave\" d=\"${trazos[1]}\"/></svg>")
+}
+
+/// Más fuentes no caben en el dibujo de los orígenes.
+const GRAFICO_ORIGENES: u64 = 40
+
+/// De qué orígenes parten unas fuentes: arriba, un nodo por origen, hueco si está sin confirmar; abajo,
+/// un punto por fuente, unido al suyo. Si son demasiadas, nada: lo dice el texto.
+pub fn grafico_origenes(grupos: Vec<GrupoDeOrigen>) -> html.Html {
+    let total: u64 = 0
+    for g in grupos { total += g.fuentes.len() }
+    if total == 0 || total > GRAFICO_ORIGENES { return html.Html.empty() }
+    let (lineas, nodos, puntos) = ("", "", "")
+    let antes: u64 = 0
+    for g in grupos {
+        let cuantas = g.fuentes.len()
+        // El origen va encima del centro de las suyas.
+        let centro = antes * 24 + cuantas * 12
+        for k in 0..cuantas {
+            let x = (antes + k) * 24 + 12
+            lineas.push("M$centro 10C$centro 34 $x 24 $x 48")
+            puntos.push("<circle class=\"dato\" cx=\"$x\" cy=\"50\" r=\"5\"/>")
+        }
+        let clase = if g.sin_confirmar.is_empty() { "nodo" } else { "hueco" }
+        nodos.push("<circle class=\"$clase\" cx=\"$centro\" cy=\"10\" r=\"8\"/>")
+        antes += cuantas
+    }
+    html.Html.raw_trusted("<svg class=\"origenes\" width=\"${total * 24}\" height=\"56\" viewBox=\"0 0 ${total * 24} 56\" aria-hidden=\"true\"><path d=\"$lineas\"/>$nodos$puntos</svg>")
 }
 
 /// Sin decimales. Lo que no llega a uno se dice así, en vez de como cero.
@@ -43,9 +94,11 @@ pub fn grafico_porcentaje(parte: i64, total: i64) -> str {
 }
 
 pub fn panel_cifra_grande(nombre: str, valor: str, detalle: str) -> html.Html {
+    // «2 h 5 min» no cabe del tamaño de «180».
+    let clase = if valor.len() > 6 { "texto-largo" } else { "" }
     let resto = if detalle.is_empty() { html.Html.empty() } else { html"<span class='estado'>$detalle</span>" }
     html"""
-        <div><dt>$nombre</dt><dd><strong>$valor</strong> $resto</dd></div>
+        <div class="$clase"><dt>$nombre</dt><dd><strong>$valor</strong> $resto</dd></div>
         """
 }
 

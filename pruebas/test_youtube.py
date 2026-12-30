@@ -352,7 +352,7 @@ class Seguir(PruebaConServidor):
         self.assertEqual((i["estado"], i["fuentes"]), ("recogiendo", 2))
         self.assertEqual(i["canales"][0]["terminado"], False)
         panel = self.servidor.ver(f"/investigaciones/{numero}").texto
-        self.assertIn("2 de 10 fuentes", panel)
+        self.assertIn("<b>2</b> de 10 fuentes", panel)
         self.assertIn('data-en-marcha="si"', panel)
         self.assertIn('src="/panel.js"', panel)
         self.assertIn("data-en-marcha", self.servidor.ver("/panel.js").texto)

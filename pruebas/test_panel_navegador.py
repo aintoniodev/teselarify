@@ -64,7 +64,7 @@ class Paginas(ConAgentes, ConNavegador):
 
     def revisar(self, rutas):
         for tema in ("light", "dark"):
-            for ancho in (390, 1440):
+            for ancho in (380, 1440):
                 self.n.pestana(ancho, tema=tema)
                 for ruta in rutas:
                     with self.subTest(ruta=ruta, tema=tema, ancho=ancho):
@@ -73,6 +73,7 @@ class Paginas(ConAgentes, ConNavegador):
                         self.assertEqual(self.n.js(CONTRASTE), [])
                         self.assertEqual(self.n.js(SIN_NOMBRE), [])
                         self.assertEqual(self.n.js("return document.querySelectorAll('h1').length"), 1)
+                        self.assertIn("Archivo Ancha", self.n.js("await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family)"))
                         self.assertEqual([q for q in self.n.quejas() if "404" not in q], [])
                         self.assertEqual([p for p in self.n.peticiones() if not p.startswith(self.base + "/")], [])
 

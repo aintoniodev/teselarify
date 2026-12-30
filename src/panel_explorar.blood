@@ -78,11 +78,11 @@ $coma<a href="/investigaciones/$id#cita-${c.cita}">${c.parte}</a>
 <br><span class="estado">Parece ruido: ${x.ruido}</span>
 """ }
         filas.push(html"""
-        <li>${x.fuente.numero}. <a href="/investigaciones/$id/fuentes/${x.fuente.numero}"><strong>${x.fuente.titulo}</strong></a><br>${panel_ficha(x.fuente)}$citada$ruido</li>
+        <li><span class="orden">${x.fuente.numero}.</span> <a href="/investigaciones/$id/fuentes/${x.fuente.numero}"><strong>${x.fuente.titulo}</strong></a><br>${panel_ficha(x.fuente)}$citada$ruido</li>
         """)
     }
     html"""
-        <ul class="lista">$filas</ul>
+        <ul class="lista fuentes">$filas</ul>
         ${panel_paginas(panel_ruta_de_filtro(id, f), e.pagina, e.paginas)}
         """
 }

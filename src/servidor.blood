@@ -85,7 +85,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Pr
         .Reply(match meta.route_id {
             RUTA_INICIO => servidor_pagina(try servidor_inicio(req)),
             RUTA_LISTA => servidor_pagina(try servidor_lista(req)),
-            RUTA_TEMA => http.Response.text(200, PANEL_TEMA.clone()).with_content_type("text/javascript; charset=utf-8"),
+            RUTA_TEMA => http.Response.text(200, "$PANEL_TEMA$LETRA_GUION").with_content_type("text/javascript; charset=utf-8"),
             RUTA_ESTILO => http.Response.text(200, PANEL_ESTILO.clone()).with_content_type("text/css; charset=utf-8"),
             RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
             RUTA_INVESTIGACION => servidor_investigacion_o_plan(servidor_numero(req, 0), servidor_senalado(req)),
