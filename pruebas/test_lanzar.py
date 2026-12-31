@@ -97,7 +97,7 @@ class LanzarInforme(ConAgentes, Informes):
         self.assertEqual(pagina.count(f'action="{ruta}/agente"'), pagina.split("Redactar de nuevo</h2>")[1].count(f'action="{ruta}/agente"'))
         self.assertEqual(
             sorted(self.apuntes("herramientas")[0]["herramientas"]),
-            sorted(["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_paper_entero", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]),
+            sorted(["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_paper_entero", "leer_tablas", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]),
         )
 
     def test_redactar_de_nuevo_conserva_el_informe_hasta_que_hay_otro(self):

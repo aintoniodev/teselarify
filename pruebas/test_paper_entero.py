@@ -88,6 +88,13 @@ class ConPaperEntero(ConPapers):
     def tramos(self, numero, fuente=1):
         return [t["texto"] for t in self.servidor.usar("leer_fuente", id=numero, numero=fuente)["tramos"]]
 
+    def codigos(self, numero, fuente=1):
+        """Abre todas las tablas de una fuente y da lo que hay que poner en «tablas_vistas»."""
+        partes = [self.servidor.usar("leer_tablas", id=numero, numero=fuente)]
+        for n in range(2, partes[0]["partes"] + 1):
+            partes.append(self.servidor.usar("leer_tablas", id=numero, numero=fuente, parte=n))
+        return [{"fuente": fuente, "codigos": [p["codigo"] for p in partes]}]
+
     def fuente(self, numero, fuente=1):
         return self.servidor.usar("listar_fuentes", id=numero, desde=fuente)["fuentes"][0]
 
@@ -175,7 +182,7 @@ class DesdeHtml(ConPaperEntero):
         enlace = self.servidor.ver(f"/investigaciones/{numero}/fuentes/1?cita=1").texto
         self.assertRegex(enlace, r"<mark[^>]*>beats every larger baseline</mark>")
 
-        self.servidor.usar("entregar_informe", id=numero, rehacer=True, **informe(del_resumen, (1, "accuracy reached 95% in every single run")))
+        self.servidor.usar("entregar_informe", id=numero, rehacer=True, tablas_vistas=self.codigos(numero), **informe(del_resumen, (1, "accuracy reached 95% in every single run")))
         citas = self.servidor.usar("leer_informe", id=numero)["informe"]["veredicto"]["citas"]
         self.assertEqual([c["tramo_inicio"] for c in citas], [0, 1])
         exportado = self.servidor.ver(f"/investigaciones/{numero}/exportar?formato=markdown").texto
@@ -309,6 +316,78 @@ class Turnos(ConPaperEntero):
         [descarga] = self.descargas()[:1]
         api = self.llamadas("export.arxiv.org")[-1]
         self.assertGreaterEqual(api["hora"] - descarga["hora"], 9)
+
+
+def tabla(titulo, *filas):
+    celdas = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in f) + "</tr>" for f in filas)
+    return f'<figure class="ltx_table"><figcaption class="ltx_caption">{titulo}</figcaption><table class="ltx_tabular">{celdas}</table></figure>'
+
+
+class Tablas(ConPaperEntero):
+    """El fallo que evitan: «la única red que gana» con una cita literal de la tabla 1, cuando la tabla 4 tenía otras dos."""
+
+    PAPER = pagina(
+        f"<article><p>{RELLENO}</p>"
+        + tabla("Table 1: Main comparison.", ("Method", "Score"), ("Baseline plain", "0.821"), ("CD-Net network", "0.870"))
+        + f"<p>{RELLENO}</p>"
+        + tabla("Table 4: Ablation.", ("Method", "Score"), ("CD-Flow network", "0.904"), ("MS-SWD learned", "0.896"))
+        + "</article>"
+    )
+    CITA = (1, "CD-Net network | 0.870")
+
+    def entregar(self, numero, **resto):
+        return self.servidor.herramienta("entregar_informe", {"id": numero, **informe(self.CITA), **resto})
+
+    def errores(self, numero, **resto):
+        r = self.entregar(numero, **resto)
+        self.assertTrue(r["isError"], r)
+        return r["structuredContent"]["errores"]
+
+    def test_no_se_puede_citar_un_paper_entero_sin_abrir_todas_sus_tablas(self):
+        numero = self.con_paper({"/html/9901.00001": self.PAPER})
+        self.pedir(numero)
+        [error] = self.errores(numero)
+        self.assertEqual((error["seccion"], error["fuente"]), ("tablas_vistas", 1))
+        self.assertIn("leer_tablas", error["motivo"])
+        for malo in ([], [{"fuente": 1, "codigos": []}], [{"fuente": 1, "codigos": ["inventado"]}], [{"fuente": 2, "codigos": self.codigos(numero)[0]["codigos"]}]):
+            with self.subTest(malo):
+                self.assertEqual([e["seccion"] for e in self.errores(numero, tablas_vistas=malo)], ["tablas_vistas"])
+        self.assertEqual(self.servidor.usar("consultar_investigacion", id=numero)["estado"], "redactando")
+
+        leidas = self.servidor.usar("leer_tablas", id=numero, numero=1)
+        for fila in ("Table 1: Main", "CD-Net network | 0.870", "Table 4: Ablation", "CD-Flow network | 0.904", "MS-SWD learned | 0.896"):
+            self.assertIn(fila, leidas["tablas"])
+        self.assertFalse(self.entregar(numero, tablas_vistas=self.codigos(numero)).get("isError"))
+
+    def test_con_solo_el_resumen_o_sin_tablas_no_hace_falta_nada(self):
+        numero = self.con_paper({"/html/9901.00001": pagina(f"<article><p>{RELLENO}</p></article>")})
+        self.assertIn("leer_paper_entero", self.servidor.herramienta("leer_tablas", {"id": numero, "numero": 1})["content"][0]["text"])
+        self.servidor.usar("entregar_informe", id=numero, **informe((1, "beats every larger baseline")))
+        self.pedir(numero)
+        self.assertEqual(self.servidor.usar("leer_tablas", id=numero, numero=1)["partes"], 0)
+        self.servidor.usar("entregar_informe", id=numero, rehacer=True, **informe((1, "beats every larger baseline")))
+
+    def test_las_tablas_largas_van_en_partes_y_hacen_falta_los_codigos_de_todas(self):
+        filas = [(f"Fila numero {n}", "x" * 200) for n in range(250)]
+        cuerpo = pagina(f"<article><p>{RELLENO}</p>" + tabla("Table 1: Long.", *filas, ("CD-Net network", "0.870")) + "</article>")
+        numero = self.con_paper({"/html/9901.00001": cuerpo})
+        self.pedir(numero)
+        todos = self.codigos(numero)
+        self.assertEqual((len(todos[0]["codigos"]), len(set(todos[0]["codigos"]))), (3, 3))
+        juntas = "".join(self.servidor.usar("leer_tablas", id=numero, numero=1, parte=p)["tablas"] for p in (1, 2, 3))
+        self.assertTrue(all(f"Fila numero {n} |" in juntas for n in range(250)))
+        [error] = self.errores(numero, tablas_vistas=[{"fuente": 1, "codigos": todos[0]["codigos"][:2]}])
+        self.assertIn("partes 3 de 3", error["motivo"])
+        self.assertTrue(self.servidor.herramienta("leer_tablas", {"id": numero, "numero": 1, "parte": 4})["isError"])
+        self.assertFalse(self.entregar(numero, tablas_vistas=todos).get("isError"))
+
+    def test_en_un_pdf_da_los_trozos_que_nombran_una_tabla(self):
+        self.pdftotext(PDF.replace("2019 Was a good year", "Table 2: Capacity of the CD-Net network and others\n\n2019 Was a good year"))
+        numero = self.con_paper({"/pdf/9901.00001": {"cuerpo": "%PDF inventado"}})
+        self.pedir(numero)
+        leidas = self.servidor.usar("leer_tablas", id=numero, numero=1)
+        self.assertIn("Table 2: Capacity", leidas["tablas"])
+        self.assertIn("PDF", leidas["mensaje"])
 
 
 class Origenes(ConPaperEntero):

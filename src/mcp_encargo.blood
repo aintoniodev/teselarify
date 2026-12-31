@@ -6,7 +6,7 @@
 namespace teselarify
 
 const ENCARGO_DE_PLAN: [str; 3] = ["planificar_investigacion", "estimar_investigacion", "consultar_cuota"]
-const ENCARGO_DE_INFORME: [str; 8] = ["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_paper_entero", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]
+const ENCARGO_DE_INFORME: [str; 9] = ["consultar_investigacion", "listar_fuentes", "leer_fuente", "leer_paper_entero", "leer_tablas", "leer_notas_de_video", "buscar", "explorar_fuentes", "entregar_informe"]
 const ENCARGO_DE_GUIA: [str; 3] = ["leer_fuente", "leer_notas_de_video", "entregar_guia"]
 
 /// Solo lo que puede poner. Lo demás se rechaza aunque lo envíe.
@@ -111,6 +111,7 @@ priv fn mcp_encargo_hace(herramienta: str, numero: i64) -> str {
         "explorar_fuentes" => "Filtrando las fuentes",
         "leer_fuente" => "Leyendo la fuente $numero",
         "leer_paper_entero" => "Descargando entero el paper de la fuente $numero",
+        "leer_tablas" => "Leyendo las tablas de la fuente $numero",
         "leer_notas_de_video" => "Leyendo lo que se ve en el vídeo de la fuente $numero",
         "buscar" => "Buscando en las fuentes",
         "estimar_investigacion" => "Leyendo el plan",

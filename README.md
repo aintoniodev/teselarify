@@ -117,6 +117,7 @@ mkdir -p ~/.claude/skills && ln -s "$PWD/skills/investigar" ~/.claude/skills/inv
 | `listar_fuentes` | Fuentes con su ronda, autor, fecha, métricas y enlace, de 50 en 50 |
 | `leer_fuente` | Texto de una fuente por partes, con sus tiempos |
 | `leer_paper_entero` | Descarga el [texto completo](#leer-un-paper-entero) de un paper de arXiv que ya es fuente, y dice cuántos tramos y apartados tiene |
+| `leer_tablas` | Todas las [tablas](#leer-un-paper-entero) de un paper leído entero, con los códigos que pide `entregar_informe` |
 | `leer_notas_de_video` | Lo que Gemini vio en pantalla en un vídeo, con sus tiempos |
 | `entregar_informe` | Comprueba el informe y lo guarda si todas sus citas están en su fuente; si no, da todos los errores. Después de una ronda admite otro; sin nada nuevo, hace falta `rehacer` |
 | `leer_informe` | Informe guardado, con el lugar exacto de cada cita |
@@ -266,6 +267,7 @@ Con `leer_paper_entero`, un agente pide el texto completo de un paper que ya es 
 - Solo papers de arXiv, también los que llegaron por OpenAlex si se conoce su número de arXiv. De los recogidos con una versión anterior de Teselarify y enlazados a su revista, ese número no se guardó.
 - Primero prueba la versión HTML. Si no existe, lee el PDF con `pdftotext`, y la fuente dice «texto completo, sacado del PDF»: sus tablas y fórmulas pueden venir desordenadas, y puede faltar lo que vaya detrás de la bibliografía.
 - El resumen sigue siendo el primer tramo, así que las citas de los informes ya entregados no cambian. Detrás va el cuerpo: el tramo que abre un apartado empieza con «§» y su título, cada fila de una tabla es un tramo con sus celdas entre «|», y las fórmulas van en LaTeX. La bibliografía y las imágenes no se guardan.
+- **Para citarlo hay que abrir antes todas sus tablas.** `leer_tablas` las da seguidas, con un código por parte, y `entregar_informe` rechaza el informe si falta alguno. Una cita puede ser literal y la conclusión falsa: «la única que gana» puede salir de una tabla y desmentirse en otra. Esto prueba que el agente las ha recibido, no que las haya entendido. No cubre las figuras, ni los papers de los que solo hay resumen. Si el texto viene del PDF, da los trozos que nombran una tabla.
 - Se puede citar, buscar y exportar como cualquier texto. Pedirlo otra vez no lo descarga de nuevo.
 - Respeta las [normas de arXiv](https://arxiv.org/robots.txt): 15 segundos entre dos descargas, también tras un reinicio, y una sola conexión a la vez, contando las búsquedas. Si hay que esperar más de 25 segundos, contesta cuándo volver a llamar. Caben 5 papers en la cola.
 - Caben 20 MB por paper y 3 MB de texto. Si se pasa, no se guarda nada y lo dice.

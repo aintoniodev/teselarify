@@ -1,0 +1,143 @@
+/// Las tablas de un paper leído entero, y la prueba de que quien escribe el informe las ha abierto.
+///
+/// Una cita puede ser literal y la conclusión falsa: «la única que gana» estaba en una tabla, y las
+/// otras que ganaban, en otra que nadie miró. Teselarify no sabe si una conclusión es cierta, pero sí
+/// puede exigir que se abran todas las tablas del paper que se cita. Cada parte lleva un código que
+/// sale de su contenido, y `entregar_informe` los pide todos.
+namespace teselarify
+
+/// Los códigos de las tablas de una fuente.
+@derive(std.Json)
+pub struct TablasVistas {
+    pub fuente: i64 = 0
+    pub codigos: Vec<str> = []
+}
+
+pub struct ParteDeTablas {
+    pub texto: str
+    pub codigo: str
+}
+
+/// Lo que se copia de los párrafos de alrededor, donde está el título de la tabla.
+const TABLAS_TITULO: u64 = 600
+
+/// Las tablas, repartidas en partes que caben en una respuesta. Vacío si no tiene ninguna.
+pub fn tablas_partes(id: i64, numero: i64, tramos: Vec<Tramo>) -> Vec<ParteDeTablas> {
+    let partes: Vec<ParteDeTablas> = []
+    let texto = ""
+    for linea in tablas_lineas(tramos) {
+        if !texto.is_empty() && texto.len() + linea.len() > MCP_PARTE {
+            partes.push(tablas_parte(id, numero, partes.len(), texto))
+            texto = ""
+        }
+        if !texto.is_empty() { texto.push("\n") }
+        texto.push(linea)
+    }
+    if !texto.is_empty() { partes.push(tablas_parte(id, numero, partes.len(), texto)) }
+    partes
+}
+
+priv fn tablas_parte(id: i64, numero: i64, orden: u64, texto: str) -> ParteDeTablas {
+    let huella = std.crypto.sha256(std.bytes.of_str("$id/$numero/$orden\n$texto"))
+    ParteDeTablas { texto: texto.clone(), codigo: std.enc.base64_str(huella[0..6], .Standard) }
+}
+
+/// Cada fila es un tramo que empieza por «|», y su título está justo antes o justo después. En un PDF
+/// las filas se pierden: valen los tramos que nombran una tabla con su número.
+priv fn tablas_lineas(tramos: Vec<Tramo>) -> Vec<str> {
+    let lineas: Vec<str> = []
+    let n = tramos.len()
+    for i in 0..n {
+        if !tablas_es_fila(tramos[i].texto) { continue }
+        if i == 0 || !tablas_es_fila(tramos[i - 1].texto) {
+            lineas.push("[tramo $i] ${if i > 0 { texto_recortar(tramos[i - 1].texto, TABLAS_TITULO) } else { "" }}")
+        }
+        lineas.push(tramos[i].texto.clone())
+        if i + 1 < n && !tablas_es_fila(tramos[i + 1].texto) && tablas_nombra_una(tramos[i + 1].texto) {
+            lineas.push(texto_recortar(tramos[i + 1].texto, TABLAS_TITULO))
+        }
+    }
+    if !lineas.is_empty() { return lineas }
+    // El tramo 0 es el resumen.
+    for i in 1..n { if tablas_nombra_una(tramos[i].texto) { lineas.push("[tramo $i] ${tramos[i].texto}") } }
+    lineas
+}
+
+priv fn tablas_es_fila(texto: str) -> bool { texto.starts_with("| ") }
+
+/// «Table 4», «TABLE IV» o «Tabla 4».
+priv fn tablas_nombra_una(texto: str) -> bool {
+    for nombre in ["table ", "tabla "] {
+        let desde: u64 = 0
+        loop {
+            let .Ok(donde) = try std.text.find_fold_from(texto, nombre, desde) else { break }
+            desde = donde + nombre.len()
+            if desde >= texto.len() { break }
+            let sigue = texto.byte(desde)
+            if std.text.is_ascii_digit(sigue) || sigue == 'I' || sigue == 'V' || sigue == 'X' { return true }
+        }
+    }
+    false
+}
+
+/// Un error por cada paper leído entero que se cita sin haber abierto todas sus tablas.
+pub fn tablas_revisar(id: i64, citadas: Vec<i64>, vistas: Vec<TablasVistas>) -> Vec<ErrorDeInforme> needs { Almacen } fails { FalloAlmacen } {
+    let errores: Vec<ErrorDeInforme> = []
+    let miradas: Vec<i64> = []
+    for numero in citadas {
+        if miradas.contains(numero) { continue }
+        miradas.push(numero)
+        let .Some(f) = Almacen.fuente(id, numero)? else { continue }
+        if !paper_es_entero(f.tipo_texto) { continue }
+        let partes = tablas_partes(id, numero, Almacen.texto_de_fuente(id, numero)?)
+        let faltan: Vec<str> = []
+        for k in 0..partes.len() {
+            let esta = false
+            for v in vistas { esta = esta || (v.fuente == numero && v.codigos.contains(partes[k].codigo)) }
+            if !esta { faltan.push("${k + 1}") }
+        }
+        if faltan.is_empty() { continue }
+        errores.push(ErrorDeInforme {
+            seccion: "tablas_vistas",
+            fuente: .Some(numero),
+            motivo: "Citas el paper entero de la fuente $numero y falta el código de sus tablas (partes ${std.text.join(faltan, ", ")} de ${partes.len()}). Ábrelas con leer_tablas, comprueba con todas sus filas lo que afirmas, sobre todo si dices «el único», «el mejor» o «ninguno», corrígelo si hace falta y pon los códigos en «tablas_vistas».",
+        })
+    }
+    errores
+}
+
+// --- Leerlas por MCP ---
+
+const MCP_TABLAS_DESCRIPCION: str = "Da todas las tablas de un paper leído entero, seguidas y con su título. Úsala siempre antes de citarlo: buscar una frase suelta no enseña lo que hay en las demás tablas, y ahí suele estar lo que desmiente un «el único» o «el mejor». Cada parte trae un «codigo»: entregar_informe los pide todos en «tablas_vistas». Si «partes» es mayor que 1, pide también las demás."
+
+const MCP_LEER_TABLAS: str = r#"{"type":"object","properties":{"id":{"type":"integer","description":"Número de la investigación."},"numero":{"type":"integer","description":"Número de la fuente."},"parte":{"type":"integer","minimum":1,"default":1,"description":"Qué parte de las tablas, desde 1."}},"required":["id","numero"],"additionalProperties":false}"#
+
+@derive(std.Json)
+struct ArgumentosLeerTablas { id: i64, numero: i64, parte: i64 = 1 }
+
+@derive(std.Json)
+struct TablasLeidas {
+    aviso: str = AVISO_DE_TERCEROS
+    id: i64
+    numero: i64
+    parte: i64
+    /// 0 si el paper no tiene tablas.
+    partes: u64
+    codigo: str
+    tablas: str
+    mensaje: str
+}
+
+fn mcp_leer_tablas(a: ArgumentosLeerTablas) -> TablasLeidas needs { Almacen } fails { ErrorDeUso, FalloAlmacen } {
+    let f = mcp_fuente(a.id, a.numero)?
+    if !paper_es_entero(f.tipo_texto) { fail ErrorDeUso { motivo: "De la fuente ${a.numero} no está el texto completo de un paper. Si es un paper de arXiv, pídelo antes con leer_paper_entero." } }
+    let partes = tablas_partes(a.id, a.numero, Almacen.texto_de_fuente(a.id, a.numero)?)
+    if partes.is_empty() {
+        return TablasLeidas { id: a.id, numero: a.numero, parte: 0, partes: 0, codigo: "", tablas: "", mensaje: "Este paper no tiene tablas en su texto: no hace falta ningún código para citarlo." }
+    }
+    if a.parte < 1 || a.parte.to_u64() > partes.len() { fail ErrorDeUso { motivo: "Las tablas de la fuente ${a.numero} van de la parte 1 a la ${partes.len()}." } }
+    let p = partes[a.parte.to_u64() - 1]
+    let mensaje = if a.parte.to_u64() < partes.len() { "Falta: pide la parte ${a.parte + 1}." } else { "Es la última parte." }
+    if f.tipo_texto == TEXTO_COMPLETO_DE_PDF { mensaje.push(" El texto sale del PDF: las filas pueden faltar o venir desordenadas. Si una conclusión depende de ellas, dilo en el informe.") }
+    TablasLeidas { id: a.id, numero: a.numero, parte: a.parte, partes: partes.len(), codigo: p.codigo.clone(), tablas: p.texto.clone(), mensaje }
+}
