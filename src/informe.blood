@@ -18,6 +18,8 @@ pub struct Informe {
     pub sintesis: Vec<Apartado> = []
     pub siguientes: Vec<Siguiente> = []
     pub origenes_comunes: Vec<OrigenComun> = []
+    /// Vacía en los informes anteriores a `tablas.blood` y en los que no citan un paper entero.
+    pub tablas_vistas: Vec<TablasVistas> = []
 }
 
 /// Un texto con las citas que lo prueban.
@@ -146,7 +148,7 @@ pub struct ErrorDeInforme {
     pub motivo: str
 }
 
-const SECCIONES: [str; 10] = ["veredicto", "preguntas", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes", "origenes_comunes"]
+const SECCIONES: [str; 11] = ["veredicto", "preguntas", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes", "origenes_comunes", "tablas_vistas"]
 
 /// Más citas no se comprueban: tener que buscarlas todas pararía a los demás.
 const CITAS_MAXIMAS: u64 = 2000
@@ -225,6 +227,9 @@ pub fn informe_revisar(id: i64, mut i: Informe) -> Vec<ErrorDeInforme> needs { A
         }
     })
     visual_poner_momentos(id, mut i)?
+    let citadas: Vec<i64> = []
+    for k in 0..citas.len() { if !de_notas[k] { citadas.push(citas[k].fuente) } }
+    for e in tablas_revisar(id, citadas, i.tablas_vistas)? { errores.push(e.clone()) }
     for e in origenes_revisar(id, mut i)? { errores.push(e.clone()) }
     errores
 }

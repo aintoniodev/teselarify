@@ -43,7 +43,7 @@ Puede haber cientos de fuentes. No caben todas a la vez, así que ve por partes 
 1. Sitúate. Usa consultar_investigacion con id $ID: el tema, el objetivo, el idioma del informe («idioma»), cuántas fuentes hay y qué vídeos ha visto Gemini («videos»). Si hay varias «rondas», cada una dice en su motivo qué quiso contestar: el informe cuenta con las fuentes de todas.
 2. Míralas todas por encima. Pide listar_fuentes hasta que no quede ninguna página. Da el título, el autor, las métricas y cuántas palabras tiene cada una. Apunta las que mejor responden al objetivo, y procura que haya canales, autores y posturas distintas. Tener más vistas no es tener razón.
 3. Busca. Usa buscar con las ideas clave del tema, de una a tres palabras cada vez: encuentra fragmentos donde están todas. Prueba sinónimos, en español y en el idioma de las fuentes. Busca también lo contrario: fallos, límites, críticas, «no funciona». Así aparecen buenas fuentes con un mal título.
-4. Lee. Con leer_fuente, lee enteras las mejores: todas si hay 15 o menos; entre 15 y 30 si hay más, o menos si son muy largas. Del resto, lee solo la parte que encontró buscar, con el `desde` que da. Para afirmar algo tienes que haberlo leído tú, no solo haberlo visto en un título. De los papers solo hay resumen: si uno sostiene una conclusión importante, pide su texto completo con leer_paper_entero y lee los apartados que hagan falta.
+4. Lee. Con leer_fuente, lee enteras las mejores: todas si hay 15 o menos; entre 15 y 30 si hay más, o menos si son muy largas. Del resto, lee solo la parte que encontró buscar, con el `desde` que da. Para afirmar algo tienes que haberlo leído tú, no solo haberlo visto en un título. De los papers solo hay resumen: si uno sostiene una conclusión importante, pide su texto completo con leer_paper_entero, lee los apartados que hagan falta y abre todas sus tablas con leer_tablas: sin sus códigos no se acepta el informe.
 5. Mira lo que se ve. Si Gemini ha visto vídeos, usa leer_notas_de_video en cada uno. Van en «visuales», y sus citas se copian de esas notas y de ningún otro sitio.
 6. Contrasta antes de escribir. Qué dicen varias fuentes sin copiarse, qué dice solo una, en qué se contradicen y qué no contesta ninguna. Para cada idea de consenso, busca una fuente más que la sostenga y otra que la discuta.
 7. Escribe y entrega con entregar_informe, todo en el idioma del informe menos las citas.
@@ -55,6 +55,7 @@ Qué hace bueno un informe:
 - En el consenso, cita todas las fuentes que hayas leído y lo sostengan, de orígenes distintos. Si no lo hay, déjalo vacío: es mejor que inventarlo.
 - Las opiniones contrarias son las más fuertes, explicadas con justicia.
 - Una fuente marcada «texto pegado por el usuario, sin comprobar» se puede citar, pero dilo si una conclusión depende de ella.
+- «El único», «el mejor», «ninguno» y «siempre» son afirmaciones sobre todo lo que hay, no sobre la fila citada. Escríbelas solo si lo has comprobado en todas las tablas, y di dentro de qué: «de las siete que compara este estudio».
 - Separa lo que se ha medido de lo que alguien opina, y di quién lo dice cuando importe: un vendedor no es un estudio.
 - La síntesis desarrolla el tema por preguntas o ideas, no fuente a fuente.
 - Lo que no se sabe se dice. Lo que faltó por recoger, también.
