@@ -1,4 +1,4 @@
-/// El resumen que va delante de un informe: sus cifras, su reparto, lo que falta y lo que gastó.
+/// Cómo se hizo un informe, detrás de él: sus cifras, su reparto, lo que falta y lo que gastó.
 namespace teselarify
 
 pub fn panel_resumen(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<Fuente>, gasto: GastoDeInvestigacion) -> html.Html {
@@ -17,7 +17,7 @@ pub fn panel_resumen(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
     }
     html"""
         <section class="tarjeta" aria-labelledby="resumen">
-        <h2 id="resumen">Resumen</h2>
+        <h2 id="resumen">Cómo se hizo</h2>
         <dl class="cifras">
         ${panel_cifra_grande("Fuentes recogidas", panel_miles(i.fuentes), "de ${i.max_fuentes} pedidas")}
         ${panel_cifra_grande("Fuentes citadas", panel_miles(citadas.len().to_i64()), "el ${grafico_porcentaje(citadas.len().to_i64(), i.fuentes)} de las recogidas")}

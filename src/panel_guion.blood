@@ -117,6 +117,18 @@ document.addEventListener("input", ({ target }) => {
   target.setCustomValidity(ocupa > maximo ? `Ocupa ${Math.ceil(ocupa / 1000)} KB y caben ${maximo / 1000} KB. Pega solo la parte que interesa.` : "");
   if (ocupa > maximo) target.reportValidity();
 });
+// El índice señala por dónde se va leyendo: la última parte que ha llegado arriba.
+const partes = [...document.querySelectorAll('.indice a[href^="\u0023"]')].map((a) => ({ a, e: document.getElementById(a.hash.slice(1)) })).filter((p) => p.e);
+if (partes.length) {
+  let pedido = 0;
+  const situar = () => {
+    pedido = 0;
+    const ahora = partes.findLast((p) => p.e.getBoundingClientRect().top < 120) ?? partes[0];
+    for (const p of partes) if (p === ahora) p.a.setAttribute("aria-current", "location"); else p.a.removeAttribute("aria-current");
+  };
+  addEventListener("scroll", () => { pedido ||= requestAnimationFrame(situar); }, { passive: true });
+  situar();
+}
 uno('#abrir-citas')?.addEventListener("click", (suceso) => {
   const boton = suceso.currentTarget, abrir = boton.getAttribute("aria-pressed") !== "true";
   boton.setAttribute("aria-pressed", abrir);

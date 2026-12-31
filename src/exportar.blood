@@ -16,6 +16,7 @@ pub struct Exportacion {
     pub aviso: str
     /// Van los textos enteros de las fuentes, además de los fragmentos citados.
     pub con_textos: bool
+    pub resaltado: Resaltado
     pub secciones: Vec<Seccion>
     /// Por número y sin saltos.
     pub fuentes: Vec<FuenteExportada>
@@ -29,15 +30,26 @@ pub struct Seccion {
     /// Lo que se dice si no tiene bloques.
     pub vacia: str = "Las fuentes no dan para esta sección."
     pub bloques: Vec<Bloque>
+    /// Con qué abre y el título de la parte de la que viene.
+    pub entrada: Option<(Entrada, str)> = .None
+    /// Es del informe: lleva el resaltado por significado.
+    pub del_informe: bool = false
 }
 
 pub struct Bloque {
+    /// Su nombre en los enlaces del archivo, si lo tiene.
+    pub clave: str = ""
+    /// Su título es algo que hacer.
+    pub es_accion: bool = false
     pub titulo: str = ""
     pub detalle: str = ""
     pub parrafos: Vec<Parrafo> = []
     pub citas: Vec<Cita> = []
     pub elementos: Vec<Elemento> = []
     pub puntos: Vec<Afirmacion> = []
+    /// Lo que queda por saber de una pregunta, y las acciones que salen de ella.
+    pub falta: str = ""
+    pub acciones: Vec<Bloque> = []
 }
 
 pub struct Parrafo {
@@ -151,6 +163,7 @@ pub fn exportar_preparar(id: i64, con_textos: bool) -> Exportacion needs { Almac
         incompleta: i.estado == "incompleta",
         aviso: rondas_aviso(i),
         con_textos,
+        resaltado: resaltado_de(informe),
         secciones,
         fuentes,
     }
@@ -163,16 +176,21 @@ pub fn exportar_sin_informe(i: DetalleInvestigacion) -> str {
 
 // --- El informe ---
 
+fn exportar_accion(r: Informe, n: u64) -> Bloque {
+    let a = r.acciones[n]
+    Bloque {
+        clave: "acciones-${n + 1}",
+        es_accion: true,
+        titulo: a.titulo.clone(),
+        detalle: "prioridad ${a.prioridad}",
+        parrafos: [Parrafo { texto: a.recomendacion.clone() }, Parrafo { etiqueta: "Impacto esperado", texto: a.impacto_esperado.clone() }],
+        citas: a.citas.clone(),
+    }
+}
+
 priv fn exportar_secciones(r: Informe, videos: VideosDeInvestigacion) -> Vec<Seccion> {
     let acciones: Vec<Bloque> = []
-    for a in r.acciones {
-        acciones.push(Bloque {
-            titulo: a.titulo.clone(),
-            detalle: "prioridad ${a.prioridad}",
-            parrafos: [Parrafo { texto: a.recomendacion.clone() }, Parrafo { etiqueta: "Impacto esperado", texto: a.impacto_esperado.clone() }],
-            citas: a.citas.clone(),
-        })
-    }
+    for n in acciones_de(r, 0) { acciones.push(exportar_accion(r, n)) }
     let playbook: Vec<Bloque> = []
     for n in 0..r.playbook.len() {
         let p = r.playbook[n]
@@ -197,9 +215,9 @@ priv fn exportar_secciones(r: Informe, videos: VideosDeInvestigacion) -> Vec<Sec
     let siguientes: Vec<Bloque> = []
     for s in r.siguientes { siguientes.push(Bloque { titulo: s.tema.clone(), parrafos: [Parrafo { texto: s.motivo.clone() }] }) }
     let secciones: Vec<Seccion> = [Seccion { clave: "veredicto", titulo: "Veredicto", bloques: [Bloque { parrafos: [Parrafo { texto: r.veredicto.texto.clone() }], citas: r.veredicto.citas.clone() }] }]
-    if !r.preguntas.is_empty() { secciones.push(exportar_preguntas(r.preguntas)) }
+    if !r.preguntas.is_empty() { secciones.push(exportar_preguntas(r)) }
     for s in [
-        Seccion { clave: "acciones", titulo: "Acciones", bloques: acciones },
+        Seccion { clave: "acciones", titulo: acciones_titulo(r), bloques: acciones },
         Seccion { clave: "playbook", titulo: "Playbook", bloques: playbook },
         Seccion { clave: "consenso", titulo: "Consenso", bloques: exportar_consenso(r) },
         Seccion { clave: "contrarias", titulo: "Opiniones contrarias", bloques: contrarias },
@@ -212,7 +230,20 @@ priv fn exportar_secciones(r: Informe, videos: VideosDeInvestigacion) -> Vec<Sec
         },
         Seccion { clave: "sintesis", titulo: "Síntesis", bloques: sintesis },
         Seccion { clave: "siguientes", titulo: "Siguientes investigaciones", bloques: siguientes },
-    ] { secciones.push(s.clone()) }
+    ] {
+        // Si todas están ya en su pregunta, la sección sobra.
+        if s.clave == "acciones" && s.bloques.is_empty() && !r.acciones.is_empty() { continue }
+        secciones.push(s.clone())
+    }
+    for n in 0..secciones.len() {
+        let clave = secciones[n].clave.clone()
+        secciones[n].del_informe = true
+        secciones[n].entrada = entrada_de(r, clave)
+        // Los mismos nombres que en el panel: a ellos llevan las entradas.
+        for k in 0..secciones[n].bloques.len() {
+            if secciones[n].bloques[k].clave.is_empty() && clave != "veredicto" { secciones[n].bloques[k].clave = "$clave-${k + 1}" }
+        }
+    }
     secciones
 }
 

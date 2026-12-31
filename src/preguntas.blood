@@ -49,29 +49,34 @@ priv fn preguntas_revisar(mut errores: Vec<ErrorDeInforme>, preguntas: Vec<Pregu
     }
 }
 
-/// La sección en el panel, o nada si el informe no la lleva. Con `ofrecer`, cada una sin cerrar enlaza
+/// La sección en el panel, con las acciones que salen de cada una, o nada si el informe no la lleva. Con `ofrecer`, cada una sin cerrar enlaza
 /// al formulario de otra ronda.
-fn panel_preguntas(i: DetalleInvestigacion, version: i64, preguntas: Vec<Pregunta>, fuentes: Vec<Fuente>, s: Option<Senalado>, ofrecer: bool) -> html.Html {
+fn panel_preguntas(i: DetalleInvestigacion, version: i64, r: Informe, fuentes: Vec<Fuente>, s: Option<Senalado>, que: Resaltado, ofrecer: bool) -> html.Html {
+    let preguntas = r.preguntas.clone()
     if preguntas.is_empty() { return html.Html.empty() }
     let quedan = preguntas_sin_cerrar(Informe { preguntas: preguntas.clone() })
     let partes: Vec<html.Html> = []
     for n in 0..preguntas.len() {
         let p = preguntas[n]
         let parte = "preguntas-${n + 1}"
-        let respuesta = if p.respuesta.is_empty() { html.Html.empty() } else { html"<p>${panel_senalado(s, parte, 1, p.respuesta)}</p>" }
-        let falta = if p.falta.is_empty() { html.Html.empty() } else { html"<p><span class='estado'>Falta:</span> ${panel_senalado(s, parte, 2, p.falta)}</p>" }
+        let respuesta = if p.respuesta.is_empty() { html.Html.empty() } else { html"<p>${panel_texto(s, parte, 1, p.respuesta, que)}</p>" }
+        let falta = if p.falta.is_empty() { html.Html.empty() } else { html"<p><span class='estado'>Falta:</span> ${panel_texto(s, parte, 2, p.falta, que)}</p>" }
         let ronda = if p.cerrada() || !ofrecer { html.Html.empty() } else { html"<p><a class='boton' href='${panel_ronda_ruta(i.id, pregunta_motivo(p), p.pregunta)}'>Abrir otra ronda</a></p>" }
+        let acciones: Vec<html.Html> = []
+        for a in acciones_de(r, n.to_i64() + 1) { acciones.push(panel_accion(i.id, version, r, a, fuentes, s, que, true)) }
         partes.push(html"""
-        <h3>${panel_senalado(s, parte, 0, p.pregunta)} <span class="prioridad">${p.estado}</span></h3>
+        <h3 id="$parte">${panel_senalado(s, parte, 0, p.pregunta)} <span class="prioridad">${p.estado}</span></h3>
         $respuesta
-        $falta
         ${panel_citas(i.id, version, p.citas, fuentes)}
+        $falta
+        $acciones
         $ronda
         """)
     }
     html"""
         <section id="preguntas">
         <h2>Preguntas</h2>
+        ${entrada_html(r, "preguntas", que)}
         <p>${if quedan == 0 { "Todas contestadas." } else { "${preguntas_quedan(quedan)} de ${preguntas.len()}." }}</p>
         $partes
         </section>
@@ -79,14 +84,17 @@ fn panel_preguntas(i: DetalleInvestigacion, version: i64, preguntas: Vec<Pregunt
 }
 
 /// Lo mismo, para exportar.
-fn exportar_preguntas(preguntas: Vec<Pregunta>) -> Seccion {
+fn exportar_preguntas(r: Informe) -> Seccion {
+    let preguntas = r.preguntas.clone()
     let bloques: Vec<Bloque> = []
-    for p in preguntas {
-        // Las citas van tras el último párrafo.
+    for n in 0..preguntas.len() {
+        let p = preguntas[n]
+        let acciones: Vec<Bloque> = []
+        for a in acciones_de(r, n.to_i64() + 1) { acciones.push(exportar_accion(r, a)) }
+        // Prueban la respuesta: lo que falta va detrás de ellas.
         let parrafos: Vec<Parrafo> = []
-        if !p.falta.is_empty() { parrafos.push(Parrafo { etiqueta: "Falta", texto: p.falta.clone() }) }
-        if !p.respuesta.is_empty() { parrafos.push(Parrafo { etiqueta: if parrafos.is_empty() { "" } else { "Lo que se sabe" }, texto: p.respuesta.clone() }) }
-        bloques.push(Bloque { titulo: p.pregunta.clone(), detalle: p.estado.clone(), parrafos, citas: p.citas.clone() })
+        if !p.respuesta.is_empty() { parrafos.push(Parrafo { texto: p.respuesta.clone() }) }
+        bloques.push(Bloque { titulo: p.pregunta.clone(), detalle: p.estado.clone(), parrafos, citas: p.citas.clone(), falta: p.falta.clone(), acciones, clave: "preguntas-${n + 1}" })
     }
     let quedan = preguntas_sin_cerrar(Informe { preguntas: preguntas.clone() })
     Seccion { clave: "preguntas", titulo: "Preguntas", nota: if quedan == 0 { "Todas contestadas." } else { "${preguntas_quedan(quedan)} de ${preguntas.len()}." }, bloques }

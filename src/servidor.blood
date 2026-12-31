@@ -88,7 +88,7 @@ pub layer Servidor.Trabajo: http.WorkerHandler needs { Almacen, Credenciales, Pr
         .Reply(match meta.route_id {
             RUTA_INICIO => servidor_pagina(try servidor_inicio(req)),
             RUTA_LISTA => servidor_pagina(try servidor_lista(req)),
-            RUTA_TEMA => http.Response.text(200, "$PANEL_TEMA$LETRA_GUION").with_content_type("text/javascript; charset=utf-8"),
+            RUTA_TEMA => http.Response.text(200, "$PANEL_TEMA${letra_guion()}").with_content_type("text/javascript; charset=utf-8"),
             RUTA_ESTILO => http.Response.text(200, PANEL_ESTILO.clone()).with_content_type("text/css; charset=utf-8"),
             RUTA_GUION => http.Response.text(200, PANEL_GUION.clone()).with_content_type("text/javascript; charset=utf-8"),
             RUTA_INVESTIGACION => servidor_investigacion_o_plan(servidor_numero(req, 0), servidor_senalado(req)),
@@ -150,7 +150,7 @@ priv fn servidor_investigacion(id: i64, senalado: Option<Senalado>) -> Option<ht
         .Some(g) => {
             let fuentes = Almacen.fuentes(id, 1, 1000)?.fuentes
             abiertas = preguntas_sin_cerrar(g.informe)
-            html.Html.concat([panel_resumen(i, g, fuentes, Almacen.gasto(id)?), panel_informe(i, g, fuentes, senalado, 0), panel_exportar(id), panel_versiones(i, g.creado_en, Almacen.informes_anteriores(id)?)])
+            html.Html.concat([panel_informe(i, g, fuentes, senalado, 0), panel_exportar(id), panel_versiones(i, g.creado_en, Almacen.informes_anteriores(id)?), panel_resumen(i, g, fuentes, Almacen.gasto(id)?)])
         }
         .None => html.Html.empty(),
     }

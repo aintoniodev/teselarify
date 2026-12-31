@@ -10,24 +10,39 @@ pub fn exportar_html(e: Exportacion, para_imprimir: bool) -> str {
     let indice: Vec<html.Html> = []
     let secciones: Vec<html.Html> = []
     for s in e.secciones {
-        indice.push(html"<li><a href='#${s.clave}'>${s.titulo}</a></li>")
+        let dentro: Vec<html.Html> = []
+        if s.clave == "preguntas" {
+            for b in s.bloques { dentro.push(html"<li><a href='#${b.clave}'>${b.titulo}</a> <span class='ficha'>${b.detalle}</span></li>") }
+        }
+        let preguntas = if dentro.is_empty() { html.Html.empty() } else { html"<ol>$dentro</ol>" }
+        indice.push(html"<li><a href='#${s.clave}'>${s.titulo}</a>$preguntas</li>")
         secciones.push(html"""
 <section id="${s.clave}" lang="${e.idioma}">
 <h2>${s.titulo}</h2>
-${exportar_html_seccion(e, s, 3)}
+${exportar_html_seccion(e, s, 3, para_imprimir)}
 </section>
 """)
     }
     let canales: Vec<str> = []
     let fuentes: Vec<html.Html> = []
+    let sin_citar: Vec<html.Html> = []
     for f in e.fuentes {
         let titulo = canal_titulo(f.ficha.canal)
         if !canales.contains(titulo) { canales.push(titulo) }
-        fuentes.push(exportar_html_fuente(e, f, para_imprimir))
+        let fuente = exportar_html_fuente(e, f, para_imprimir)
+        if para_imprimir && f.fragmentos.is_empty() { sin_citar.push(fuente) } else { fuentes.push(fuente) }
+    }
+    // En papel no hay filtro: primero las que prueban algo.
+    if !sin_citar.is_empty() {
+        fuentes.push(html"<h3 class='sin-citar'>Fuentes que el informe no cita</h3>")
+        fuentes.push(html"<div class='sin-citar'>$sin_citar</div>")
     }
     let opciones: Vec<html.Html> = []
     for c in canales { opciones.push(html"<option>$c</option>") }
-    let objetivo = if e.objetivo.is_empty() { html.Html.empty() } else { html"<p>${e.objetivo}</p>" }
+    // Si es largo va plegado, y en papel, que no se puede plegar, detrás del informe: antes va el veredicto.
+    let largo = panel_largo(e.objetivo) == "largo"
+    let objetivo = if e.objetivo.is_empty() || (largo && para_imprimir) { html.Html.empty() } else if largo { html"<details class='objetivo'><summary>Qué se quería saber</summary><p>${e.objetivo}</p></details>" } else { html"<p>${e.objetivo}</p>" }
+    let objetivo_al_final = if largo && para_imprimir { html"<section><h2>Qué se quería saber</h2><p class='objetivo'>${e.objetivo}</p></section>" } else { html.Html.empty() }
     let incompleta = if e.incompleta { html"<p class='aviso'>La investigación terminó incompleta. <a href='#huecos'>Qué falta</a></p>" } else { html.Html.empty() }
     let aviso = if e.aviso.is_empty() { html.Html.empty() } else { html"<p class='aviso'>${e.aviso}</p>" }
     let textos = if e.con_textos {
@@ -44,24 +59,26 @@ ${exportar_html_politica(para_imprimir)}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>${e.tema}</title>
-${html.Html.raw_trusted("<style>$EXPORTAR_ESTILO</style>")}
+${html.Html.raw_trusted("<style>${exportar_html_estilo(para_imprimir)}</style>")}
 </head>
 <body>
 <header>
-<p class="ficha">Informe de Teselarify · <time datetime="${e.creado_en}">${e.creado_en}</time> · ${e.fuentes.len()} fuentes</p>
+<p class="marca"><svg viewBox="0 0 28 28" aria-hidden="true"><circle class="dato" cx="4" cy="4" r="4"/><circle class="dato" cx="14" cy="4" r="4"/><circle class="dato" cx="24" cy="4" r="4"/><circle class="dato" cx="14" cy="14" r="4"/><circle class="dato" cx="14" cy="24" r="4"/><circle class="dato-suave" cx="4" cy="14" r="4"/><circle class="dato-suave" cx="24" cy="14" r="4"/><circle class="dato-suave" cx="4" cy="24" r="4"/><circle class="dato-suave" cx="24" cy="24" r="4"/></svg>Teselarify</p>
+<p class="ficha">Informe del ${panel_fecha(e.creado_en)} · ${e.fuentes.len()} fuentes</p>
 <h1>${e.tema}</h1>
 $objetivo
 $incompleta
 $aviso
-<p class="ficha">$textos</p>
 <p class="botones" data-con-guion hidden><button type="button" id="tema">Cambiar el tema</button> <button type="button" id="imprimir">Imprimir o guardar como PDF</button></p>
 </header>
 <div class="cuerpo">
 <nav aria-label="Índice"><ol>$indice<li><a href="#fuentes">Fuentes</a></li></ol></nav>
 <main>
 $secciones
+$objetivo_al_final
 <section id="fuentes">
 <h2>Fuentes</h2>
+<p class="ficha">$textos</p>
 <div class="filtro" data-con-guion hidden>
 <label>Buscar <input type="search" id="buscar" placeholder="Título, autor o número"></label>
 <label>Canal <select id="canal"><option value="">Todos</option>$opciones</select></label>
@@ -72,7 +89,7 @@ $fuentes
 </section>
 </main>
 </div>
-${html.Html.raw_trusted(if para_imprimir { "" } else { "<script>$EXPORTAR_GUION$LETRA_GUION</script>" })}
+${html.Html.raw_trusted(if para_imprimir { "" } else { "<script>$EXPORTAR_GUION${letra_guion()}</script>" })}
 </body>
 </html>
 """
@@ -80,10 +97,16 @@ ${html.Html.raw_trusted(if para_imprimir { "" } else { "<script>$EXPORTAR_GUION$
 }
 
 /// Va antes que el estilo y el guion: solo vale para lo que tiene detrás.
-priv fn exportar_html_politica(sin_guion: bool) -> html.Html {
-    let guion = if sin_guion { "none" } else { exportar_html_huella("$EXPORTAR_GUION$LETRA_GUION") }
-    let politica = "default-src 'none'; script-src '$guion'; style-src '${exportar_html_huella(EXPORTAR_ESTILO)}'; base-uri 'none'; form-action 'none'"
+priv fn exportar_html_politica(para_imprimir: bool) -> html.Html {
+    let guion = if para_imprimir { "none" } else { exportar_html_huella("$EXPORTAR_GUION${letra_guion()}") }
+    let letras = if para_imprimir { " font-src data:;" } else { "" }
+    let politica = "default-src 'none'; script-src '$guion'; style-src '${exportar_html_huella(exportar_html_estilo(para_imprimir))}';$letras base-uri 'none'; form-action 'none'"
     html.Html.raw_trusted("<meta http-equiv=\"Content-Security-Policy\" content=\"$politica\">")
+}
+
+/// El PDF lleva las letras y los colores del panel, también en papel.
+priv fn exportar_html_estilo(para_imprimir: bool) -> str {
+    if para_imprimir { "${letra_estilo()}$EXPORTAR_ESTILO$EXPORTAR_ESTILO_PDF" } else { EXPORTAR_ESTILO.clone() }
 }
 
 priv fn exportar_html_huella(texto: str) -> str {
@@ -92,22 +115,24 @@ priv fn exportar_html_huella(texto: str) -> str {
 }
 
 /// Los títulos de los bloques son de `nivel`.
-priv fn exportar_html_seccion(e: Exportacion, s: Seccion, nivel: u64) -> html.Html {
+priv fn exportar_html_seccion(e: Exportacion, s: Seccion, nivel: u64, para_imprimir: bool) -> html.Html {
     let partes: Vec<html.Html> = []
+    let que = if s.del_informe { e.resaltado } else { Resaltado {} }
+    if s.entrada is .Some((x, titulo)) { partes.push(html"<p class='entrada' dir='auto'>${resaltar(x.texto, que)} <a href='#${x.parte_de}'>$titulo</a></p>") }
     if !s.nota.is_empty() { partes.push(html"<p class='ficha'>${s.nota}</p>") }
     if s.bloques.is_empty() { partes.push(html"<p class='ficha'>${s.vacia}</p>") }
-    for b in s.bloques { partes.push(exportar_html_bloque(e, b, nivel)) }
+    for b in s.bloques { partes.push(exportar_html_bloque(e, b, nivel, que, para_imprimir)) }
     html"$partes"
 }
 
-priv fn exportar_html_bloque(e: Exportacion, b: Bloque, nivel: u64) -> html.Html {
+priv fn exportar_html_bloque(e: Exportacion, b: Bloque, nivel: u64, que: Resaltado, para_imprimir: bool) -> html.Html {
     let partes: Vec<html.Html> = []
     if !b.titulo.is_empty() {
         let detalle = if b.detalle.is_empty() { html.Html.empty() } else { html" <span class='ficha'>${b.detalle}</span>" }
-        partes.push(exportar_html_titulo(nivel, html"${b.titulo}$detalle"))
+        partes.push(exportar_html_titulo(nivel, if b.es_accion { html"<span class='r-accion'>${b.titulo}</span>$detalle" } else { html"${b.titulo}$detalle" }))
     }
     for p in b.parrafos {
-        partes.push(if p.etiqueta.is_empty() { html"<p dir='auto'>${p.texto}</p>" } else { html"<p dir='auto'><b>${p.etiqueta}:</b> ${p.texto}</p>" })
+        partes.push(if p.etiqueta.is_empty() { html"<p dir='auto'>${resaltar(p.texto, que)}</p>" } else { html"<p dir='auto'><b>${p.etiqueta}:</b> ${resaltar(p.texto, que)}</p>" })
     }
     if !b.elementos.is_empty() {
         let filas: Vec<html.Html> = []
@@ -117,15 +142,20 @@ priv fn exportar_html_bloque(e: Exportacion, b: Bloque, nivel: u64) -> html.Html
         }
         partes.push(html"<ul class='elementos'>$filas</ul>")
     }
-    partes.push(exportar_html_citas(e, b.citas))
+    partes.push(exportar_html_citas(e, b.citas, para_imprimir))
     if !b.puntos.is_empty() {
         let filas: Vec<html.Html> = []
-        for p in b.puntos { filas.push(html"<li dir='auto'>${p.texto}${exportar_html_citas(e, p.citas)}</li>") }
+        for k in 0..b.puntos.len() {
+            let p = b.puntos[k]
+            let nombre = if b.clave.is_empty() { "" } else { "${b.clave}-${k + 1}" }
+            filas.push(html"<li dir='auto' id='$nombre'>${resaltar(p.texto, que)}${exportar_html_citas(e, p.citas, para_imprimir)}</li>")
+        }
         partes.push(html"<ul class='puntos'>$filas</ul>")
     }
-    html"""
-<div class="bloque">$partes</div>
-"""
+    if !b.falta.is_empty() { partes.push(html"<p dir='auto'><b>Falta:</b> ${resaltar(b.falta, que)}</p>") }
+    for a in b.acciones { partes.push(exportar_html_bloque(e, a, nivel + 1, que, para_imprimir)) }
+    if b.clave.is_empty() { return html"<div class='bloque'>$partes</div>" }
+    html"<div class='bloque' id='${b.clave}'>$partes</div>"
 }
 
 priv fn exportar_html_titulo(nivel: u64, contenido: html.Html) -> html.Html {
@@ -133,8 +163,9 @@ priv fn exportar_html_titulo(nivel: u64, contenido: html.Html) -> html.Html {
 }
 
 /// Cada cita lleva a su fragmento, y de él se vuelve a ella.
-priv fn exportar_html_citas(e: Exportacion, citas: Vec<Cita>) -> html.Html {
+priv fn exportar_html_citas(e: Exportacion, citas: Vec<Cita>, para_imprimir: bool) -> html.Html {
     if citas.is_empty() { return html.Html.empty() }
+    if para_imprimir { return exportar_html_pruebas(citas) }
     let filas: Vec<html.Html> = []
     for c in citas {
         let titulo = ""
@@ -150,7 +181,23 @@ priv fn exportar_html_citas(e: Exportacion, citas: Vec<Cita>) -> html.Html {
 <li id="cita-${c.numero}"><a href="#fragmento-${c.numero}">[${c.numero}]</a> <q dir="auto" lang="$idioma">${c.texto}</q> <span class="ficha">Fuente ${c.fuente}: <bdi>$titulo</bdi>$minuto$marca</span></li>
 """)
     }
-    html"<ul class='citas'>$filas</ul>"
+    html"<details class='plegadas'><summary>${citas_cuantas(citas)}</summary><ul class='citas'>$filas</ul></details>"
+}
+
+/// En papel no se pueden plegar: queda el número de cada una, con el de su fuente para buscarla. El
+/// trozo citado está entero en esa fuente.
+priv fn exportar_html_pruebas(citas: Vec<Cita>) -> html.Html {
+    let partes: Vec<html.Html> = []
+    let anterior: i64 = 0
+    for c in citas {
+        if c.fuente != anterior {
+            let punto = if partes.is_empty() { "" } else { " · " }
+            partes.push(html"${punto}fuente ${c.fuente}")
+            anterior = c.fuente
+        }
+        partes.push(html" <a id='cita-${c.numero}' href='#fragmento-${c.numero}'>[${c.numero}]</a>")
+    }
+    html"<p class='pruebas'>Prueba: $partes</p>"
 }
 
 /// En qué posición está la fuente con ese número.
@@ -191,7 +238,7 @@ priv fn exportar_html_fuente(e: Exportacion, f: FuenteExportada, abierto: bool) 
         let guia: Vec<html.Html> = []
         for s in f.guia {
             guia.push(exportar_html_titulo(4, html"${s.titulo}"))
-            guia.push(exportar_html_seccion(e, s, 5))
+            guia.push(exportar_html_seccion(e, s, 5, abierto))
         }
         partes.push(exportar_html_desplegable("Guía de lecciones", abierto, html"<div lang='${e.idioma}'>$guia</div>"))
     }
@@ -301,14 +348,14 @@ uno('#imprimir').addEventListener("click", () => print());
 "#
 
 const EXPORTAR_ESTILO: str = r#"
-:root { color-scheme: light; --fondo: #f5f5f0; --hoja: #ffffff; --tinta: #0c0c0b; --suave: #595955; --linea: #dcdcd5; --borde: #85857e; --acento: #1560ad; --dato-suave: #b4cbe2; --marca: #cfe3f7; --ojo: #a34300; --texto: Archivo, system-ui, sans-serif; --ancha: "Archivo Ancha", "Helvetica Neue", system-ui, sans-serif; --cifra: "JetBrains Mono", ui-monospace, monospace; }
-@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) { color-scheme: dark; --fondo: #070707; --hoja: #141413; --tinta: #f3f3ee; --suave: #a3a39e; --linea: #252524; --borde: #72726d; --acento: #a5d2ff; --dato-suave: #344657; --marca: #1f4568; --ojo: #ffb27c; } }
-:root[data-tema="oscuro"] { color-scheme: dark; --fondo: #070707; --hoja: #141413; --tinta: #f3f3ee; --suave: #a3a39e; --linea: #252524; --borde: #72726d; --acento: #a5d2ff; --dato-suave: #344657; --marca: #1f4568; --ojo: #ffb27c; }
+:root { color-scheme: light; --fondo: #f5f5f0; --hoja: #ffffff; --tinta: #0c0c0b; --suave: #595955; --linea: #dcdcd5; --borde: #85857e; --acento: #1560ad; --dato-suave: #b4cbe2; --marca: #cfe3f7; --ojo: #a34300; --r-nombre: #0b5394; --r-cifra: #1b6636; --r-limite: #a34300; --r-accion: #6d2f9c; --texto: "IBM Plex Sans", system-ui, sans-serif; --ancha: "Archivo Ancha", "Helvetica Neue", system-ui, sans-serif; --cifra: "JetBrains Mono", ui-monospace, monospace; }
+@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) { color-scheme: dark; --fondo: #070707; --hoja: #141413; --tinta: #f3f3ee; --suave: #a3a39e; --linea: #252524; --borde: #72726d; --acento: #a5d2ff; --dato-suave: #344657; --marca: #1f4568; --ojo: #ffb27c; --r-nombre: #a5d2ff; --r-cifra: #9fe0ad; --r-limite: #ffb27c; --r-accion: #dcb6f5; } }
+:root[data-tema="oscuro"] { color-scheme: dark; --fondo: #070707; --hoja: #141413; --tinta: #f3f3ee; --suave: #a3a39e; --linea: #252524; --borde: #72726d; --acento: #a5d2ff; --dato-suave: #344657; --marca: #1f4568; --ojo: #ffb27c; --r-nombre: #a5d2ff; --r-cifra: #9fe0ad; --r-limite: #ffb27c; --r-accion: #dcb6f5; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--fondo); color: var(--tinta); font: 1.0625rem/1.7 var(--texto); overflow-wrap: anywhere; }
 header, .cuerpo { max-width: 80rem; margin: 0 auto; padding: 1.5rem 1rem; }
-h1, h2, h3, h4, h5, nav, button, .aviso { font-family: var(--ancha); }
+h1, h2, h3, h4, h5 { font-family: var(--ancha); }
 h1, h2, h3, h4, h5 { font-weight: 600; text-wrap: balance; }
 h1 { font-size: clamp(1.625rem, 1.1rem + 2.4vw, 3.25rem); line-height: 1.1; letter-spacing: -.02em; margin: 1rem 0 1.5rem; max-width: 64rem; }
 h2 { font-size: clamp(1.625rem, 1.3rem + 1.6vw, 2.75rem); line-height: 1.1; letter-spacing: -.02em; margin: 5rem 0 1.25rem; }
@@ -317,14 +364,21 @@ h3 { font-size: 1.25rem; }
 h4 { font-size: 1.125rem; }
 h5 { font-size: 1em; }
 p { margin: .625rem 0; max-width: 44rem; }
-header > p:not(.ficha) { font: 1.125rem/1.5 var(--ancha); white-space: pre-line; }
+header > p:not(.ficha), .objetivo p, p.objetivo { font: 1.0625rem/1.6 var(--texto); white-space: pre-line; }
 a { color: inherit; text-decoration-color: var(--borde); text-underline-offset: .2em; }
 a:hover { color: var(--acento); text-decoration-color: currentColor; }
 :focus-visible { outline: 3px solid var(--acento); outline-offset: 3px; }
 mark { background: var(--marca); color: inherit; padding: .0625em .125em; border-radius: .125rem; }
 .ficha { color: var(--suave); font: 400 .875rem/1.6 var(--texto); letter-spacing: 0; }
 .aviso { border: 1px solid var(--ojo); border-radius: .5rem; padding: .75rem 1rem; }
-#veredicto .bloque:first-of-type > p { font: 400 clamp(1.1875rem, 1.1rem + .5vw, 1.5rem)/1.5 var(--ancha); max-width: 50rem; }
+#veredicto .bloque:first-of-type > p { font: 400 clamp(1.125rem, 1.05rem + .3vw, 1.3125rem)/1.6 var(--texto); max-width: 44rem; }
+/* Cuatro clases, cada una con su color y otra pista: letra de código, negrita, subrayado de puntos y flecha. */
+.r-nombre { color: var(--r-nombre); font-family: var(--cifra); font-size: .92em; display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.r-cifra { color: var(--r-cifra); font-weight: 700; }
+.r-limite { color: var(--r-limite); text-decoration: underline dotted 2px; text-underline-offset: .2em; }
+.r-accion { color: var(--r-accion); }
+.r-accion::before { content: "→ "; }
+.entrada { color: var(--suave); }
 .citas, .fragmentos { list-style: none; margin: .75rem 0 1.5rem; padding-left: 1.25rem; border-left: 2px solid var(--dato-suave); font-size: .9375rem; line-height: 1.6; max-width: 44rem; }
 .citas li, .fragmentos li { margin-bottom: .625rem; }
 .citas a { font-family: var(--cifra); }
@@ -332,13 +386,13 @@ mark { background: var(--marca); color: inherit; padding: .0625em .125em; border
 .puntos > li { margin: .5rem 0; }
 article { padding: .5rem 0 1.5rem; border-top: 1px solid var(--linea); }
 article h3 { margin-top: 1rem; }
-summary { cursor: pointer; margin: .75rem 0; font: 500 .9375rem/1.5 var(--ancha); }
+summary { cursor: pointer; margin: .75rem 0; font: 500 .9375rem/1.5 var(--texto); }
 details > :not(summary) { padding-left: 1.25rem; }
 .filtro { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; margin: 1rem 0 2rem; font-size: .9375rem; }
 [hidden] { display: none !important; }
 button, input, select { font: inherit; color: inherit; }
 button, input[type=search], select { min-height: 2.75rem; max-width: 100%; padding: .5rem .875rem; border: 1px solid var(--borde); border-radius: .5rem; background: var(--hoja); }
-button { font: 500 .875rem/1.5 var(--ancha); cursor: pointer; }
+button { font: 500 .875rem/1.5 var(--texto); cursor: pointer; }
 button:hover { border-color: var(--tinta); }
 input[type=checkbox] { width: 1.125rem; height: 1.125rem; vertical-align: -.1875rem; accent-color: var(--acento); }
 .botones { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: 1.5rem; }
@@ -349,19 +403,27 @@ input[type=checkbox] { width: 1.125rem; height: 1.125rem; vertical-align: -.1875
 nav { font-size: .9375rem; }
 nav ol { list-style: none; margin: 1rem 0; padding: 0; display: flex; flex-wrap: wrap; gap: .375rem 1.25rem; }
 nav a { text-decoration-color: transparent; }
+nav ol ol { display: block; margin: .25rem 0 .5rem; padding-left: .875rem; border-left: 2px solid var(--dato-suave); font-size: .875rem; }
+nav ol ol .ficha { font-size: .8125rem; white-space: nowrap; }
+.plegadas > summary { color: var(--suave); font-size: .875rem; font-weight: 400; }
+.plegadas > .citas { padding-left: 1.25rem; }
+header > .marca:not(.ficha) { display: flex; align-items: center; gap: .625rem; font: 600 1.125rem/1.4 var(--ancha); }
+.marca svg { width: 1.375rem; height: 1.375rem; }
+.dato { fill: var(--acento); } .dato-suave { fill: var(--dato-suave); }
 main { min-width: 0; margin-top: 3.5rem; }
 @media (min-width: 60rem) {
   header, .cuerpo { padding: 2rem 2.5rem; }
   .cuerpo { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 4rem; }
   nav ol { display: block; position: sticky; top: 2rem; margin: 0; }
   nav li { margin: .5rem 0; }
+  nav ol ol { position: static; }
   main { margin-top: 0; }
 }
 main > section:first-child h2 { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @page { size: A4; margin: 18mm 16mm 20mm; @bottom-right { content: counter(page) " / " counter(pages); font: 8pt sans-serif; color: #666; } }
 @media print {
-  :root, :root:not([data-tema="claro"]), :root[data-tema="oscuro"] { color-scheme: light; --fondo: #fff; --hoja: #fff; --tinta: #000; --suave: #444; --linea: #bbb; --borde: #777; --acento: #0b3f78; --dato-suave: #999; --marca: #cfe3f7; --ojo: #8a3800; }
+  :root, :root:not([data-tema="claro"]), :root[data-tema="oscuro"] { color-scheme: light; --fondo: #fff; --hoja: #fff; --tinta: #000; --suave: #444; --linea: #bbb; --borde: #777; --acento: #0b3f78; --dato-suave: #999; --marca: #cfe3f7; --ojo: #8a3800; --r-nombre: #0b5394; --r-cifra: #1b6636; --r-limite: #a34300; --r-accion: #6d2f9c; }
   body { font-size: 10pt; line-height: 1.45; }
   h1 { font-size: 24pt; }
   h2 { font-size: 17pt; margin-top: 2rem; }
@@ -375,6 +437,8 @@ main > section:first-child h2 { margin-top: 0; }
   .filtro, .botones { display: none !important; }
   article[hidden] { display: block !important; }
   nav ol { display: block; columns: 2; position: static; }
+  nav ol ol { columns: 1; }
+  nav li { break-inside: avoid; }
   mark { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   h1, h2, h3, h4, h5, summary { break-after: avoid; break-inside: avoid; }
   .citas li, .fragmentos li, .elementos li, .puntos > li { break-inside: avoid; }
@@ -383,5 +447,42 @@ main > section:first-child h2 { margin-top: 0; }
   summary { list-style: none; }
   .en-papel { display: inline; }
   :target { outline: none; }
+}
+"#
+
+/// Va detrás del otro y solo en el PDF, que casi siempre se lee en pantalla: los mismos colores que el panel.
+const EXPORTAR_ESTILO_PDF: str = r#"
+@page { size: A4; margin: 20mm 24mm 22mm; background: #f5f5f0; @bottom-right { content: counter(page) " / " counter(pages); font: 500 8pt "JetBrains Mono"; color: #595955; } }
+@media print {
+  :root, :root:not([data-tema="claro"]) { --fondo: #f5f5f0; --hoja: #fff; --tinta: #0c0c0b; --suave: #595955; --linea: #dcdcd5; --borde: #85857e; --acento: #1560ad; --dato-suave: #b4cbe2; --ojo: #a34300; }
+  html { print-color-adjust: exact; -webkit-print-color-adjust: exact; background: var(--fondo); }
+  body { font-size: 11pt; line-height: 1.6; }
+  header > .marca:not(.ficha) { font: 600 12pt/1.4 var(--ancha); margin: 0 0 14mm; }
+  p.objetivo { font-size: 10pt; line-height: 1.55; }
+  .entrada { break-inside: avoid; }
+  .entrada, h2 + .ficha, .entrada + .ficha { break-after: avoid; }
+  h1 { font-size: 25pt; margin: 0 0 4mm; }
+  h2 { font-size: 19pt; margin: 13mm 0 4mm; }
+  h3 { font-size: 13pt; margin-top: 8mm; }
+  h4, h5 { font-size: 11.5pt; margin-top: 5mm; }
+  h3 .ficha, h4 .ficha, nav ol ol .ficha { display: inline-block; font-size: 8pt; line-height: 1.6; padding: 0 2mm; border: 1px solid var(--borde); border-radius: 1rem; vertical-align: .12em; white-space: nowrap; }
+  #veredicto .bloque:first-of-type > p:first-child { font-size: 13.5pt; line-height: 1.55; }
+  nav { font-size: 9.5pt; margin-top: 8mm; padding-top: 4mm; border-top: 1px solid var(--linea); }
+  nav ol { margin: 0; columns: 2; column-gap: 8mm; }
+  nav li { margin: 0 0 2mm; }
+  nav ol ol { font-size: 8.5pt; }
+  .pruebas { color: var(--suave); font-size: 8.5pt; margin: 1.5mm 0 4mm; }
+  .pruebas a { font-family: var(--cifra); }
+  .fragmentos { font-size: 9pt; }
+  #preguntas, #fuentes { break-before: page; }
+  #preguntas > h2, #fuentes > h2 { margin-top: 0; }
+  div.sin-citar { columns: 2; column-gap: 8mm; }
+  div.sin-citar article:not(:has(details)) { break-inside: avoid; }
+  #fuentes h3 { font-size: 11pt; margin-top: 3mm; }
+  #fuentes h3.sin-citar { font-size: 13pt; margin: 12mm 0 4mm; }
+  article { padding: 1mm 0 3mm; }
+  article[data-citada="no"] { padding: 0 0 1mm; }
+  #fuentes article[data-citada="no"] > h3 { font: 500 9pt/1.4 var(--texto); margin: 1.5mm 0 0; }
+  article[data-citada="no"] > .ficha { font-size: 7.5pt; line-height: 1.4; margin: 0; }
 }
 "#

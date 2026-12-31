@@ -10,7 +10,7 @@ import urllib.parse
 from arnes import Servidor, con_subtitulos, esperar_a, video
 from redes_falsas import poner_red, x_busqueda, x_clave, x_enlace, x_publicacion
 from test_gemini import DIARIO, GRAFICA, TRES, UNO, DOS, ConGemini, notas
-from test_informe import FRIO, SODIO, Informes, cita, informe
+from test_informe import FRIO, SODIO, Informes, cita, informe, sin_resaltar
 from test_lanzar import ESPERAR, ConAgentes, usar
 
 HUECO = "¿Cuánto dura una celda de sodio?"
@@ -426,7 +426,7 @@ class PreguntasDelInforme(ConRondas):
         self.assertLess(pagina.index('<section id="preguntas">'), pagina.index('<section id="acciones">'))
         self.assertIn("Quedan 2 preguntas sin cerrar de 3.", pagina)
         for formato in ["html", "markdown"]:
-            texto = self.pagina(numero, f"/exportar?formato={formato}").texto
+            texto = sin_resaltar(self.pagina(numero, f"/exportar?formato={formato}").texto)
             for trozo in ["Quedan 2 preguntas sin cerrar de 3", HUECO, "Ninguna fuente da ciclos", "a medias"]:
                 self.assertIn(trozo, texto)
         [hallado] = self.servidor.usar("buscar", texto="ninguna fuente da ciclos", tipo="informe")["resultados"][:1]

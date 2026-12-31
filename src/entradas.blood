@@ -1,0 +1,52 @@
+/// El hilo del informe: con qué frase abre cada sección y de qué parte anterior viene.
+///
+/// Es opcional. Una entrada enlaza y no afirma nada nuevo, así que no lleva citas.
+namespace teselarify
+
+@derive(std.Json)
+pub struct Entrada {
+    /// La sección que abre.
+    pub seccion: str = ""
+    /// La parte de la que viene, como «veredicto» o «preguntas-2»: el nombre que le da `informe_partes`.
+    pub parte_de: str = ""
+    pub texto: str = ""
+}
+
+const ENTRADAS_EN: [str; 8] = ["preguntas", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes"]
+
+priv fn entradas_revisar(mut errores: Vec<ErrorDeInforme>, i: Informe) {
+    for n in 0..i.entradas.len() {
+        let e = i.entradas[n]
+        let parte = informe_parte("entradas", n)
+        informe_exigir(mut errores, parte, [("texto", e.texto.clone())])
+        let conocida = false
+        for s in ENTRADAS_EN { conocida = conocida || s == e.seccion }
+        if !conocida { errores.push(informe_error(parte, "«seccion» tiene que ser una de estas: ${std.text.join(ENTRADAS_EN.to_vec(), ", ")}.")) }
+        for antes in 0..n {
+            if i.entradas[antes].seccion == e.seccion { errores.push(informe_error(parte, "La sección ${e.seccion} ya tiene entrada.")) }
+        }
+        if e.parte_de == e.seccion || e.parte_de.starts_with("${e.seccion}-") {
+            errores.push(informe_error(parte, "«parte_de» tiene que ser de otra sección."))
+        } else if entrada_titulo(i, e.parte_de).is_empty() {
+            errores.push(informe_error(parte, "No existe la parte «${e.parte_de}». Usa «veredicto» o la sección y su número, como «preguntas-2»."))
+        }
+    }
+}
+
+/// Cómo se llama una parte del informe. Vacío si no existe.
+priv fn entrada_titulo(i: Informe, parte: str) -> str {
+    for p in informe_partes(i) { if p.parte == parte { return p.titulo.clone() } }
+    ""
+}
+
+/// La de una sección, con el título de la parte de la que viene.
+fn entrada_de(i: Informe, seccion: str) -> Option<(Entrada, str)> {
+    for e in i.entradas { if e.seccion == seccion { return .Some((e.clone(), entrada_titulo(i, e.parte_de))) } }
+    .None
+}
+
+/// Lo que abre una sección, o nada.
+fn entrada_html(i: Informe, seccion: str, que: Resaltado) -> html.Html {
+    let .Some((e, titulo)) = entrada_de(i, seccion) else { return html.Html.empty() }
+    html"<p class='entrada' dir='auto'>${resaltar(e.texto, que)} <a href='#${e.parte_de}'>$titulo</a></p>"
+}

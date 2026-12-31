@@ -56,7 +56,7 @@ TESELARIFY_PUERTO=7400 TESELARIFY_DATOS=/tmp/teselarify-b ./arrancar
 - **Inicio**: un campo para el tema, otro para [estudiar una dirección](#estudiar-una-sola-dirección) y otro para [buscar](#buscar-en-lo-guardado). Debajo, lo último con su estado, cuánto hay guardado, las fuentes de cada semana y las de cada canal.
 - **Para seguir**: temas que proponen tus últimos informes. Al elegir uno se rellena el formulario del plan; no se inicia nada hasta que lo confirmas.
 - **Investigaciones**: todo lo guardado, con un filtro por tema.
-- **Resumen de cada informe**: fuentes recogidas y citadas, duración, reparto por canal, lo que falta, menciones y orígenes, y la cuota de Gemini que gastó, con los minutos de los vídeos que no se llegaron a ver aparte. La duración va del inicio al informe, con las esperas incluidas.
+- **Cómo se hizo**, detrás de cada informe: fuentes recogidas y citadas, duración, reparto por canal, lo que falta, menciones y orígenes, y la cuota de Gemini que gastó, con los minutos de los vídeos que no se llegaron a ver aparte. La duración va del inicio al informe, con las esperas incluidas.
 
 Todas las cifras se calculan de lo guardado. Lo que no se sabe, se dice: por ejemplo, no se guarda cuánto gasta cada investigación en OpenAlex. Los totales cuentan las investigaciones aparte de los estudios de una sola fuente y de los planes sin iniciar.
 
@@ -337,9 +337,28 @@ Que una cita exista prueba de dónde sale la afirmación, no que la fuente tenga
 
 ### Preguntas
 
-El informe puede llevar una lista de preguntas, cada una «contestada», «a medias» o «abierta», con su respuesta y lo que falta para cerrarla. Las contestadas y las a medias llevan citas; las que no están contestadas dicen qué falta. Van justo detrás del veredicto, en el panel y en las descargas, con cuántas quedan sin cerrar. La página también lo dice junto a «Completa»: hay informe, pero no está todo contestado.
+El informe puede llevar una lista de preguntas, cada una «contestada», «a medias» o «abierta», con su respuesta y lo que falta para cerrarla. Las contestadas y las a medias llevan citas; las que no están contestadas dicen qué falta. Van justo detrás del veredicto, en el panel y en las descargas, con cuántas quedan sin cerrar. Cada acción puede decir a cuál responde (`pregunta`) y entonces sale dentro de ella, junto a su prueba y lo que falta; las demás van aparte, en «Otras acciones». La página también lo dice junto a «Completa»: hay informe, pero no está todo contestado.
 
 La sección es opcional. Los informes guardados antes de que existiera siguen igual.
+
+### Cómo se lee
+
+Lo primero es el veredicto. Después van las preguntas, el resto del informe y, al final, las cifras de cómo se hizo. Un objetivo largo y las citas van plegados.
+
+Cada sección puede abrir con una frase que la une a una parte anterior y la enlaza (`entradas`). Se pide al agente que cada frase retome algo de la anterior y que no explique dos veces la misma conclusión; eso no lo comprueba Teselarify.
+
+Cuatro clases de palabras llevan siempre el mismo estilo, que se distingue también sin color:
+
+| Clase | Cómo se ve |
+|---|---|
+| Nombre técnico | Letra de ancho fijo, azul |
+| Cifra | Negrita, verde |
+| Límite: «no», «solo si», «salvo»… | Subrayado de puntos, naranja |
+| Acción | Una flecha delante, violeta |
+
+Las marca Teselarify con reglas, no el agente. Así salen también en los informes ya guardados, un nombre se marca siempre igual y el texto que se guarda y se cita no cambia. A cambio, no reconoce un nombre escrito como una palabra corriente, como «Lightroom». Nunca se marca más del 15 % de las palabras: si se pasa, deja de marcar las cifras y luego los nombres. Las citas se enseñan sin marcas.
+
+El índice enseña cada pregunta y señala por dónde vas. En el móvil va plegado, para que el veredicto quede en la primera pantalla.
 
 ### Menciones y orígenes
 
@@ -389,7 +408,7 @@ Una guía guardada se devuelve sin escribir otra. Si pides rehacerla, la anterio
 En la página de una investigación con informe, «Descargar el informe» lo da en tres formatos que se leen sin Teselarify. Todos llevan las mismas secciones, las fuentes con sus fragmentos citados, las notas de vídeo, las guías ya escritas y «Lo que falta»: canales que dieron menos, canales que no se usaron, fuentes que fallaron o una investigación incompleta.
 
 - **HTML**: un solo archivo que funciona sin conexión y no pide nada a internet. Tiene índice, filtro de fuentes, tema claro y oscuro, y enlaces de cada cita a su fragmento y de vuelta.
-- **PDF**: lo crea Chromium a partir de ese HTML, sin ventana, sin red y con un perfil vacío. De uno en uno, con un límite de cinco minutos más uno por cada MB del HTML. Si no se puede, el panel explica cómo imprimirlo desde tu navegador.
+- **PDF**: con las letras y los colores del panel. Cada cita es un número que lleva a su fragmento, y las fuentes citadas van primero. Lo crea Chromium a partir de ese HTML, sin ventana, sin red y con un perfil vacío. De uno en uno, con un límite de cinco minutos más uno por cada MB del HTML. Si no se puede, el panel explica cómo imprimirlo desde tu navegador.
 - **Markdown**: con las citas numeradas.
 
 Los textos completos de las fuentes van fuera si no marcas la casilla: son de sus autores y compartirlos puede no estar permitido. Aun así, cada cita conserva su fragmento con unos 200 caracteres a cada lado.
@@ -525,6 +544,7 @@ El principio de cada archivo de `src/` dice qué hace. El nombre empieza por la 
 | `informe*`, `guia`, `citas`, `cifras` | Cuándo se acepta un informe o una guía |
 | `origenes`, `enlaces`, `huella` | Menciones y orígenes independientes |
 | `buscador`, `buscables`, `palabras`, `explorador` | Buscar en lo guardado y filtrar fuentes |
+| `resaltar`, `entradas` | Qué palabras se marcan en el informe, y las frases que unen sus secciones |
 | `estudio` | Estudiar una sola dirección |
 | `exportar*` | El informe en HTML, PDF y Markdown |
 | `lanzador`, `agente`, `encargo` | Iniciar a Claude Code o Codex, vigilarlos y qué se les encarga |
