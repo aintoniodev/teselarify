@@ -1,0 +1,167 @@
+/// El resaltado por significado del informe: cada clase de cosa, siempre con el mismo estilo.
+///
+/// Hay cuatro clases: nombre técnico, cifra, límite y acción. La acción es el título de cada una de las
+/// «acciones» y se marca al pintarla. Las otras tres se reconocen aquí, por reglas y no con marcas del
+/// agente: así salen también en los informes ya guardados, un nombre no se marca unas veces sí y otras
+/// no, y el texto que se guarda, se busca y se cita sigue siendo el mismo. A cambio, no se reconoce un
+/// nombre propio escrito como una palabra corriente, como «Lightroom».
+///
+/// Solo se usa en lo que escribe el agente. Las citas se enseñan tal cual.
+namespace teselarify
+
+/// Qué clases se marcan. Ninguna en lo que no es del informe.
+pub struct Resaltado {
+    pub nombres: bool = false
+    pub cifras: bool = false
+    pub limites: bool = false
+}
+
+/// Marcar más quita a lo marcado su efecto.
+const RESALTADO_MAXIMO: u64 = 15
+
+/// Todas, salvo que pasen del máximo entre todo el informe: entonces sobran primero las cifras y luego
+/// los nombres. Se decide una vez por informe, para que cada clase se vea igual en todas partes.
+pub fn resaltado_de(i: Informe) -> Resaltado {
+    let (palabras, nombres, cifras, otras): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for p in informe_partes(i) {
+        for n in 0..p.textos.len() {
+            if n == 0 && p.parte.starts_with("acciones-") {
+                let titulo = resaltar_palabras(p.textos[0])
+                palabras += titulo
+                otras += titulo
+                continue
+            }
+            for t in resaltar_trozos(p.textos[n], Resaltado { nombres: true, cifras: true, limites: true }) {
+                let suyas = resaltar_palabras(t.texto)
+                palabras += suyas
+                match t.clase {
+                    "nombre" => nombres += suyas,
+                    "cifra" => cifras += suyas,
+                    "limite" => otras += suyas,
+                    _ => {}
+                }
+            }
+        }
+    }
+    let caben = palabras * RESALTADO_MAXIMO / 100
+    if nombres + cifras + otras <= caben { return Resaltado { nombres: true, cifras: true, limites: true } }
+    Resaltado { nombres: nombres + otras <= caben, limites: true }
+}
+
+priv fn resaltar_palabras(texto: str) -> u64 {
+    let cuantas: u64 = 0
+    for p in texto.split(" ") { if !p.trim().is_empty() { cuantas += 1 } }
+    cuantas
+}
+
+/// El texto con sus clases marcadas, escapado.
+pub fn resaltar(texto: str, que: Resaltado) -> html.Html {
+    let partes: Vec<html.Html> = []
+    for t in resaltar_trozos(texto, que) {
+        partes.push(match t.clase {
+            "nombre" => html"<span class='r-nombre'>${t.texto}</span>",
+            "cifra" => html"<span class='r-cifra'>${t.texto}</span>",
+            "limite" => html"<span class='r-limite'>${t.texto}</span>",
+            _ => html"${t.texto}",
+        })
+    }
+    html.Html.concat(partes)
+}
+
+/// Un trozo seguido del texto. `clase` va vacía si no se marca.
+struct Trozo {
+    clase: str
+    texto: str
+}
+
+/// Juntos dan el texto entero, sin cambiar nada.
+fn resaltar_trozos(texto: str, que: Resaltado) -> Vec<Trozo> {
+    let trozos: Vec<Trozo> = []
+    // Hasta dónde se ha repartido ya.
+    let hecho: u64 = 0
+    // Lo último marcado, si solo lo separa un espacio de lo que viene.
+    let anterior = ""
+    let antes_de = ""
+    for (desde, hasta) in resaltar_cortar(texto) {
+        let palabra = texto[desde..hasta].clone()
+        let seguida = !trozos.is_empty() && desde == hecho + 1
+        // «un solo anuncio» cuenta: no pone un límite.
+        let clase = if resaltar_es_cuantos(antes_de, palabra) { "" } else { resaltar_clase(palabra) }
+        antes_de = palabra.clone()
+        // «solo si» es un límite entero, y «10 %», una cifra.
+        let unida = seguida && ((anterior == "limite" && resaltar_sigue_limite(trozos[trozos.len() - 1].texto, palabra)) || (anterior == "cifra" && palabra == "%"))
+        if unida {
+            let ultimo = trozos.len() - 1
+            trozos[ultimo].texto = "${trozos[ultimo].texto}${texto[hecho..hasta]}"
+            hecho = hasta
+            continue
+        }
+        let marcar = (clase == "nombre" && que.nombres) || (clase == "cifra" && que.cifras) || (clase == "limite" && que.limites)
+        if !marcar { continue }
+        if desde > hecho { trozos.push(Trozo { clase: "", texto: texto[hecho..desde].clone() }) }
+        trozos.push(Trozo { clase: clase.clone(), texto: palabra })
+        anterior = clase
+        hecho = hasta
+    }
+    if hecho < texto.len() { trozos.push(Trozo { clase: "", texto: texto[hecho..texto.len()].clone() }) }
+    trozos
+}
+
+/// Dónde empieza y acaba cada palabra, sin los signos de los extremos.
+priv fn resaltar_cortar(texto: str) -> Vec<(u64, u64)> {
+    let palabras: Vec<(u64, u64)> = []
+    let n: u64 = 0
+    let desde: Option<u64> = .None
+    let hasta: u64 = 0
+    for c in texto.chars() {
+        let largo: u64 = if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        let espacio = c <= 32 || c == 0xA0 || c == 0x202F
+        if espacio {
+            if desde is .Some(d) { palabras.push((d, hasta)) }
+            desde = .None
+        } else if resaltar_letra(c) || resaltar_digito(c) || c == 37 {
+            if desde.is_none() { desde = .Some(n) }
+            hasta = n + largo
+        }
+        n += largo
+    }
+    if desde is .Some(d) { palabras.push((d, hasta)) }
+    palabras
+}
+
+priv fn resaltar_digito(c: u32) -> bool { c >= 48 && c <= 57 }
+priv fn resaltar_mayuscula(c: u32) -> bool { (c >= 65 && c <= 90) || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9) }
+priv fn resaltar_letra(c: u32) -> bool { resaltar_mayuscula(c) || (c >= 97 && c <= 122) || (c >= 0xDF && c <= 0x24F && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9) }
+
+/// Palabras que ponen un límite, en los idiomas en los que se redacta.
+const RESALTAR_LIMITES: [str; 15] = ["no", "nunca", "solo", "sólo", "salvo", "excepto", "ningún", "ninguna", "ninguno", "not", "never", "only", "unless", "except", "cannot"]
+
+priv fn resaltar_clase(palabra: str) -> str {
+    let baja = std.text.ascii_lower_str(palabra)
+    for l in RESALTAR_LIMITES { if baja == l { return "limite" } }
+    if palabra.contains("://") { return "" }
+    let (mayusculas, letras, digitos): (u64, u64, u64) = (0, 0, 0)
+    let primera_digito = false
+    let con_signo = false
+    for c in palabra.chars() {
+        if letras + digitos == 0 { primera_digito = resaltar_digito(c) }
+        if resaltar_digito(c) { digitos += 1 } else if resaltar_letra(c) { letras += 1 } else { con_signo = true }
+        if resaltar_mayuscula(c) { mayusculas += 1 }
+    }
+    if primera_digito && mayusculas == 0 { return "cifra" }
+    // «IMPORTANTE» es énfasis, no un nombre.
+    if mayusculas == letras && letras > 6 && digitos == 0 && !con_signo { return "" }
+    if mayusculas >= 2 || (letras > 0 && digitos > 0) { return "nombre" }
+    ""
+}
+
+priv fn resaltar_es_cuantos(antes: str, palabra: str) -> bool {
+    let previa = std.text.ascii_lower_str(antes)
+    (palabra == "solo" || palabra == "sólo") && (previa == "un" || previa == "el" || previa == "ese" || previa == "este")
+}
+
+priv fn resaltar_sigue_limite(anterior: str, palabra: str) -> bool {
+    let antes = std.text.ascii_lower_str(anterior)
+    let ahora = std.text.ascii_lower_str(palabra)
+    ((antes == "solo" || antes == "sólo") && (ahora == "si" || ahora == "cuando")) || (antes == "only" && (ahora == "if" || ahora == "when"))
+}

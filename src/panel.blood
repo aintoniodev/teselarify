@@ -8,12 +8,15 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
     let recogiendo = estado_reuniendo(i.estado)
     let en_marcha = recogiendo || con_agente || i.videos.repitiendo
     let cancelable = recogiendo || i.estado == "redactando"
-    let partes: Vec<html.Html> = [panel_recorrido(i)]
+    // Con el informe hecho, lo primero es leerlo: cómo se recogió va detrás.
+    let leer = i.informe_ronda > 0 && !en_marcha && i.estado != "redactando"
+    let partes: Vec<html.Html> = if leer { [] } else { [panel_recorrido(i)] }
     let marca = if en_marcha { "si" } else { "no" }
     let chip = if i.estado == "redactando" && i.informe_ronda > 0 { html"<strong class='chip' data-estado='redactando'>Ronda ${i.ronda} recogida; falta poner al día el informe</strong>" } else { panel_chip(i.estado) }
     let preguntas = if abiertas == 0 { html.Html.empty() } else { html" <a href='#preguntas'>${preguntas_quedan(abiertas)}</a>" }
+    let avance = html"<progress max='${i.max_fuentes}' value='${i.fuentes}' aria-label='Fuentes recogidas'></progress> <span class='avance'><b>${i.fuentes}</b> de ${i.max_fuentes} fuentes</span>"
     partes.push(html"""
-        <p class="progreso" data-en-marcha="$marca"><span role="status">$chip</span>$preguntas <progress max="${i.max_fuentes}" value="${i.fuentes}" aria-label="Fuentes recogidas"></progress> <span class="avance"><b>${i.fuentes}</b> de ${i.max_fuentes} fuentes</span> ${panel_fecha(i.creada_en)}</p>
+        <p class="progreso" data-en-marcha="$marca"><span role="status">$chip</span>$preguntas ${if leer { html.Html.empty() } else { avance }} ${panel_fecha(i.creada_en)}</p>
         """)
     if !i.motivo.is_empty() {
         partes.push(html"""
@@ -32,8 +35,12 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
         <form method="post" action="/investigaciones/${i.id}/cancelar"><button>$cancelar</button></form>
         """)
     }
-    partes.push(agente.clone())
+    // Quién lo hizo puede esperar; si el agente falló, no.
+    let agente_detras = leer && !agente.as_str().contains("role=\"alert\"")
+    if !agente_detras { partes.push(agente.clone()) }
     partes.push(informe.clone())
+    if agente_detras { partes.push(agente.clone()) }
+    if leer { partes.push(panel_recorrido(i)) }
     partes.push(panel_videos(i))
     partes.push(rehacer.clone())
     partes.push(panel_rondas(i))
@@ -47,14 +54,16 @@ pub fn panel_investigacion(i: DetalleInvestigacion, e: Exploracion, informe: htm
         """)
     }
     if !i.faltan.is_empty() { partes.push(panel_faltan(i.faltan)) }
-    panel_pagina_con("/investigaciones", i.tema, panel_objetivo(i.objetivo), html"""
+    panel_pagina_con("/investigaciones", i.tema, panel_objetivo(i.objetivo, leer), html"""
         $partes
         """)
 }
 
 /// Lo que va al lado del título, si se escribió un objetivo.
-priv fn panel_objetivo(objetivo: str) -> html.Html {
+/// Uno largo, con el informe hecho, va plegado: apartaría el veredicto.
+priv fn panel_objetivo(objetivo: str, leer: bool) -> html.Html {
     if objetivo.is_empty() { return html.Html.empty() }
+    if leer && panel_largo(objetivo) == "largo" { return html"<details><summary>Qué se quería saber</summary><p class='objetivo'>$objetivo</p></details>" }
     html"<p class='objetivo' data-largo='${panel_largo(objetivo)}'>$objetivo</p>"
 }
 

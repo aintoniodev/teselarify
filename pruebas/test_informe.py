@@ -18,6 +18,11 @@ SODIO = cita(1, "el sodio es mucho más barato que el litio")
 FRIO = cita(2, "sodium cells keep working at minus twenty")
 
 
+def sin_resaltar(pagina):
+    """El texto seguido, sin los trozos que marca el resaltado."""
+    return re.sub(r"<span class='r-\w+'>(.*?)</span>", r"\1", pagina)
+
+
 def informe(**cambios):
     """Un informe que vale con las fuentes de `Informes`."""
     base = {
@@ -378,7 +383,7 @@ class Panel(Informes):
         numero = self.recogida()
         self.assertNotIn('class="informe"', self.servidor.ver(f"/investigaciones/{numero}").texto)
         self.servidor.usar("entregar_informe", id=numero, **informe())
-        panel = self.servidor.ver(f"/investigaciones/{numero}").texto
+        panel = sin_resaltar(self.servidor.ver(f"/investigaciones/{numero}").texto)
         titulos = re.findall(r"<h2>(.*?)</h2>", panel)
         self.assertEqual(
             titulos[:8],
@@ -427,7 +432,7 @@ class Panel(Informes):
         pagina = self.servidor.ver(f"/investigaciones/{numero}").texto
         documento = self.servidor.ver(f"/investigaciones/{numero}/exportar?formato=markdown").texto.replace("\\", "")
         for bueno in ["1. Calcula tus números", "2. Compara", "3. Mide el frío", "4. 4.5 grados de margen", "5. 2 celdas de prueba"]:
-            self.assertIn(f"<h3>{bueno}</h3>", pagina)
+            self.assertRegex(pagina, rf"<h3 id=['\"]playbook-\d['\"]>{re.escape(bueno)}</h3>")
             self.assertIn(f"### {bueno}\n", documento)
 
     def test_dice_que_no_hay_consenso_en_vez_de_callarlo(self):
@@ -467,13 +472,14 @@ class Instrucciones(PruebaConServidor):
         [entregar] = [h for h in catalogo if h["name"] == "entregar_informe"]
         esquema = entregar["inputSchema"]
         self.assertEqual(set(esquema["required"]), {"id", *informe()})
-        self.assertEqual(set(esquema["properties"]), {"id", "visuales", "preguntas", *informe(), "origenes_comunes", "tablas_vistas", "rehacer"})
+        self.assertEqual(set(esquema["properties"]), {"id", "visuales", "preguntas", *informe(), "origenes_comunes", "tablas_vistas", "entradas", "rehacer"})
         for seccion, contenido in informe().items():
             forma = esquema["properties"][seccion]
             if forma["type"] == "array":
                 forma, contenido = forma["items"], contenido[0]
             self.assertEqual(set(forma["required"]), set(contenido), seccion)
-            self.assertEqual(set(forma["properties"]), set(contenido), seccion)
+            opcionales = {"pregunta"} if seccion == "acciones" else set()
+            self.assertEqual(set(forma["properties"]), {*contenido, *opcionales}, seccion)
 
 
 if __name__ == "__main__":

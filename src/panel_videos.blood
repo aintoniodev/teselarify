@@ -63,7 +63,8 @@ fn panel_notas(f: Fuente, n: NotasDeVideo, cita: Option<Cita>) -> html.Html {
         """
 }
 
-fn panel_visuales(i: DetalleInvestigacion, version: i64, lista: Vec<HallazgoVisual>, fuentes: Vec<Fuente>, s: Option<Senalado>) -> html.Html {
+fn panel_visuales(i: DetalleInvestigacion, version: i64, r: Informe, fuentes: Vec<Fuente>, s: Option<Senalado>, que: Resaltado) -> html.Html {
+    let lista = r.visuales.clone()
     if lista.is_empty() {
         return html"""
         <section id="visuales">
@@ -83,8 +84,8 @@ fn panel_visuales(i: DetalleInvestigacion, version: i64, lista: Vec<HallazgoVisu
         """)
         }
         partes.push(html"""
-        <h3>${panel_senalado(s, parte, 0, h.hallazgo)}</h3>
-        <p><span class="estado">Por qué importa:</span> ${panel_senalado(s, parte, 1, h.por_que_importa)}</p>
+        <h3 id="$parte">${panel_senalado(s, parte, 0, h.hallazgo)}</h3>
+        <p><span class="estado">Por qué importa:</span> ${panel_texto(s, parte, 1, h.por_que_importa, que)}</p>
         <p class="momentos">$momentos</p>
         ${panel_citas(i.id, version, h.citas, fuentes)}
         """)
@@ -92,6 +93,7 @@ fn panel_visuales(i: DetalleInvestigacion, version: i64, lista: Vec<HallazgoVisu
     html"""
         <section id="visuales">
         <h2>Hallazgos visuales</h2>
+        ${entrada_html(r, "visuales", que)}
         <p class="estado">Citan las notas de Gemini, que son su interpretación de lo que aparece en pantalla.</p>
         $partes
         </section>

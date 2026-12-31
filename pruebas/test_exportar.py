@@ -189,9 +189,16 @@ class EnPdf(ConInforme):
         plano = " ".join(texto.split())
         for titulo in SECCIONES:
             self.assertIn(titulo, plano)
-        for dentro in ("Olvidar el peso", FIN, "Una gráfica compara", f"https://www.youtube.com/watch?v={DOS}", "1/"):
+        for dentro in ("Olvidar el peso", FIN, "Una gráfica compara", f"https://www.youtube.com/watch?v={DOS}", "1 / "):
             self.assertIn(dentro, plano)
         self.assertNotIn("Buscar", plano)
+        # Las citas van por número, y el trozo entero, una vez en su fuente.
+        self.assertRegex(plano, r"Prueba: fuente \d+ \[1\]")
+        self.assertRegex(plano, r"Fragmento citado en \[1\]")
+        # Lleva las letras del panel. Las Type 3 reparten mal los espacios.
+        letras = subprocess.run(["pdffonts", archivo], capture_output=True, text=True, check=True).stdout
+        self.assertGreaterEqual(letras.count("OTS-derived-font"), 3)
+        self.assertNotIn("Type 3", letras)
         # También lo que no se ve: enlaces, título y demás datos del archivo.
         crudo = r.cuerpo.decode("latin-1")
         for trozo in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", r.cuerpo, re.S):

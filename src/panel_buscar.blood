@@ -14,6 +14,12 @@ pub fn panel_senalado(s: Option<Senalado>, parte: str, n: u64, texto: str) -> ht
     html"$texto"
 }
 
+/// Lo mismo, con el resaltado por significado. Lo que señala el buscador va sin él.
+fn panel_texto(s: Option<Senalado>, parte: str, n: u64, texto: str, que: Resaltado) -> html.Html {
+    if s is .Some(esto) && esto.parte == parte { return panel_senalado(s, parte, n, texto) }
+    resaltar(texto, que)
+}
+
 /// `tema` es el de la investigación en la que se busca, si es solo una.
 priv fn panel_buscar(b: Buscado, tema: str, resultados: html.Html) -> html.Html {
     let tipos: Vec<html.Html> = [panel_opcion("", "Todo", b.tipo)]

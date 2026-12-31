@@ -5,25 +5,17 @@ namespace teselarify
 /// sustituyó, o 0 si es el de ahora.
 pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<Fuente>, s: Option<Senalado>, version: i64) -> html.Html {
     let r = g.informe
+    let que = resaltado_de(r)
     let acciones: Vec<html.Html> = []
-    for n in 0..r.acciones.len() {
-        let a = r.acciones[n]
-        let parte = "acciones-${n + 1}"
-        acciones.push(html"""
-        <h3>${panel_senalado(s, parte, 0, a.titulo)} <span class="prioridad">prioridad ${a.prioridad}</span></h3>
-        <p>${panel_senalado(s, parte, 1, a.recomendacion)}</p>
-        <p><span class="estado">Impacto esperado:</span> ${panel_senalado(s, parte, 2, a.impacto_esperado)}</p>
-        ${panel_citas(i.id, version, a.citas, fuentes)}
-        """)
-    }
+    for n in acciones_de(r, 0) { acciones.push(panel_accion(i.id, version, r, n, fuentes, s, que, false)) }
     let playbook: Vec<html.Html> = []
     for n in 0..r.playbook.len() {
         let p = r.playbook[n]
         let parte = "playbook-${n + 1}"
         playbook.push(html"""
-        <h3>${n + 1}. ${panel_senalado(s, parte, 0, p.paso)}</h3>
-        <p>${panel_senalado(s, parte, 1, p.accion)}</p>
-        <p><span class="estado">Por qué:</span> ${panel_senalado(s, parte, 2, p.motivo)}</p>
+        <h3 id="$parte">${n + 1}. ${panel_senalado(s, parte, 0, p.paso)}</h3>
+        <p>${panel_texto(s, parte, 1, p.accion, que)}</p>
+        <p><span class="estado">Por qué:</span> ${panel_texto(s, parte, 2, p.motivo, que)}</p>
         ${panel_citas(i.id, version, p.citas, fuentes)}
         """)
     }
@@ -33,7 +25,7 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         let parte = "consenso-${n + 1}"
         consenso.push(html"""
         <h3 id="$parte">${panel_senalado(s, parte, 0, c.afirmacion)}</h3>
-        <p>${panel_senalado(s, parte, 1, c.explicacion)}</p>
+        <p>${panel_texto(s, parte, 1, c.explicacion, que)}</p>
         ${panel_recuento(i.id, c.recuento)}
         ${panel_citas(i.id, version, c.citas, fuentes)}
         """)
@@ -43,8 +35,8 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         let c = r.contrarias[n]
         let parte = "contrarias-${n + 1}"
         contrarias.push(html"""
-        <h3>${panel_senalado(s, parte, 0, c.opinion)}</h3>
-        <p><span class="estado">Por qué importa:</span> ${panel_senalado(s, parte, 1, c.por_que_importa)}</p>
+        <h3 id="$parte">${panel_senalado(s, parte, 0, c.opinion)}</h3>
+        <p><span class="estado">Por qué importa:</span> ${panel_texto(s, parte, 1, c.por_que_importa, que)}</p>
         ${panel_citas(i.id, version, c.citas, fuentes)}
         """)
     }
@@ -56,12 +48,12 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         for k in 0..a.puntos.len() {
             let p = a.puntos[k]
             puntos.push(html"""
-        <li>${panel_senalado(s, "$parte-${k + 1}", 0, p.texto)}${panel_citas(i.id, version, p.citas, fuentes)}</li>
+        <li id="$parte-${k + 1}">${panel_texto(s, "$parte-${k + 1}", 0, p.texto, que)}${panel_citas(i.id, version, p.citas, fuentes)}</li>
         """)
         }
         sintesis.push(html"""
-        <h3>${panel_senalado(s, parte, 0, a.titulo)}</h3>
-        <p>${panel_senalado(s, parte, 1, a.resumen)}</p>
+        <h3 id="$parte">${panel_senalado(s, parte, 0, a.titulo)}</h3>
+        <p>${panel_texto(s, parte, 1, a.resumen, que)}</p>
         ${panel_citas(i.id, version, a.citas, fuentes)}
         <ul>$puntos</ul>
         """)
@@ -71,16 +63,17 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
         let propuesta = r.siguientes[n]
         let parte = "siguientes-${n + 1}"
         siguientes.push(html"""
-        <h3>${panel_senalado(s, parte, 0, propuesta.tema)}</h3>
-        <p>${panel_senalado(s, parte, 1, propuesta.motivo)}</p>
+        <h3 id="$parte">${panel_senalado(s, parte, 0, propuesta.tema)}</h3>
+        <p>${panel_texto(s, parte, 1, propuesta.motivo, que)}</p>
         <p><a class="boton" href="${inicio_ruta_de_plan(propuesta.tema, propuesta.motivo)}">Preparar este plan</a></p>
         """)
     }
+    let titulo_de_acciones = acciones_titulo(r)
     let indice: Vec<html.Html> = []
     for (clave, titulo, cuantas) in [
         ("veredicto", "Veredicto", 0u64),
         ("preguntas", "Preguntas", r.preguntas.len()),
-        ("acciones", "Acciones", r.acciones.len()),
+        ("acciones", titulo_de_acciones.clone(), acciones.len()),
         ("playbook", "Playbook", r.playbook.len()),
         ("consenso", "Consenso", r.consenso.len()),
         ("contrarias", "Opiniones contrarias", r.contrarias.len()),
@@ -90,33 +83,60 @@ pub fn panel_informe(i: DetalleInvestigacion, g: InformeGuardado, fuentes: Vec<F
     ] {
         // Los informes que no la llevan se ven como siempre.
         if clave == "preguntas" && cuantas == 0 { continue }
+        if clave == "acciones" && cuantas == 0 && !r.acciones.is_empty() { continue }
         let cifra = if cuantas == 0 { "" } else { "$cuantas" }
         indice.push(html"<li><a href='#$clave'>$titulo</a> <span class='estado'>$cifra</span></li>")
+        if clave == "preguntas" {
+            for n in 0..r.preguntas.len() {
+                let p = r.preguntas[n]
+                indice.push(html"<li class='dentro'><a href='#preguntas-${n + 1}'>${p.pregunta}</a>${if p.cerrada() { html.Html.empty() } else { html" <span class='sin-cerrar'>${p.estado}</span>" }}</li>")
+            }
+        }
     }
-    let mas = if version > 0 { html.Html.empty() } else { html"<li><a href='#descarga'>Descargar</a></li><li><a href='#fuentes'>Fuentes</a></li>" }
+    let mas = if version > 0 { html.Html.empty() } else { html"<li><a href='#descarga'>Descargar</a></li><li><a href='#resumen'>Cómo se hizo</a></li><li><a href='#fuentes'>Fuentes</a></li>" }
+    // Si todas están ya en su pregunta, la sección sobra.
+    let otras_acciones = if acciones.is_empty() && !r.acciones.is_empty() { html.Html.empty() } else { panel_seccion("acciones", titulo_de_acciones, acciones, entrada_html(r, "acciones", que)) }
     html"""
         <div class="lectura">
         <nav class="indice" aria-label="Índice del informe">
-        <p>En este informe</p>
+        <details>
+        <summary>En este informe</summary>
         <ol>$indice$mas</ol>
         <button type="button" id="abrir-citas" aria-pressed="false" data-con-guion hidden>Ver todas las citas</button>
+        </details>
         </nav>
         <section class="informe" lang="${i.idioma}">
-        ${panel_seccion("veredicto", "Veredicto", [html"<p>${panel_senalado(s, "veredicto", 0, r.veredicto.texto)}</p>", panel_citas_en(i.id, version, r.veredicto.citas, fuentes, true)])}
-        ${panel_preguntas(i, version, r.preguntas, fuentes, s, version == 0 && rondas_no_se_abre(i) is .None)}
-        ${panel_seccion("acciones", "Acciones", acciones)}
-        ${panel_seccion("playbook", "Playbook", playbook)}
-        ${panel_seccion("consenso", "Consenso", consenso)}
-        ${panel_seccion("contrarias", "Opiniones contrarias", contrarias)}
-        ${panel_visuales(i, version, r.visuales, fuentes, s)}
-        ${panel_seccion("sintesis", "Síntesis", sintesis)}
-        ${panel_seccion("siguientes", "Siguientes investigaciones", siguientes)}
+        ${panel_seccion("veredicto", "Veredicto", [html"<p>${panel_texto(s, "veredicto", 0, r.veredicto.texto, que)}</p>", panel_citas(i.id, version, r.veredicto.citas, fuentes)], html.Html.empty())}
+        ${panel_preguntas(i, version, r, fuentes, s, que, version == 0 && rondas_no_se_abre(i) is .None)}
+        $otras_acciones
+        ${panel_seccion("playbook", "Playbook", playbook, entrada_html(r, "playbook", que))}
+        ${panel_seccion("consenso", "Consenso", consenso, entrada_html(r, "consenso", que))}
+        ${panel_seccion("contrarias", "Opiniones contrarias", contrarias, entrada_html(r, "contrarias", que))}
+        ${panel_visuales(i, version, r, fuentes, s, que)}
+        ${panel_seccion("sintesis", "Síntesis", sintesis, entrada_html(r, "sintesis", que))}
+        ${panel_seccion("siguientes", "Siguientes investigaciones", siguientes, entrada_html(r, "siguientes", que))}
         </section>
         </div>
         """
 }
 
-priv fn panel_seccion(clave: str, titulo: str, partes: Vec<html.Html>) -> html.Html {
+/// Cómo se llama la sección de las acciones que no van dentro de una pregunta.
+fn acciones_titulo(r: Informe) -> str { if acciones_de(r, 0).len() < r.acciones.len() { "Otras acciones" } else { "Acciones" } }
+
+/// Una acción, suelta o `dentro` de la pregunta a la que responde.
+fn panel_accion(id: i64, version: i64, r: Informe, n: u64, fuentes: Vec<Fuente>, s: Option<Senalado>, que: Resaltado, dentro: bool) -> html.Html {
+    let a = r.acciones[n]
+    let parte = "acciones-${n + 1}"
+    let titulo = html"<span class='r-accion'>${panel_senalado(s, parte, 0, a.titulo)}</span> <span class='prioridad'>prioridad ${a.prioridad}</span>"
+    html"""
+        ${if dentro { html"<h4 id='$parte'>$titulo</h4>" } else { html"<h3 id='$parte'>$titulo</h3>" }}
+        <p>${panel_texto(s, parte, 1, a.recomendacion, que)}</p>
+        <p><span class="estado">Impacto esperado:</span> ${panel_texto(s, parte, 2, a.impacto_esperado, que)}</p>
+        ${panel_citas(id, version, a.citas, fuentes)}
+        """
+}
+
+priv fn panel_seccion(clave: str, titulo: str, partes: Vec<html.Html>, entrada: html.Html) -> html.Html {
     if partes.is_empty() {
         return html"""
         <section id="$clave">
@@ -128,25 +148,23 @@ priv fn panel_seccion(clave: str, titulo: str, partes: Vec<html.Html>) -> html.H
     html"""
         <section id="$clave">
         <h2>$titulo</h2>
+        $entrada
         $partes
         </section>
         """
 }
 
 /// Las citas de una afirmación, plegadas: se ve de qué fuentes salen, y al desplegar, el texto.
-fn panel_citas(id: i64, version: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>) -> html.Html { panel_citas_en(id, version, citas, fuentes, false) }
-
+///
 /// Cada cita con su fuente y un enlace al fragmento exacto, buscado en la `version` del informe que la lleva. `fuentes` va por número y sin saltos.
-priv fn panel_citas_en(id: i64, version: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>, abiertas: bool) -> html.Html {
+fn panel_citas(id: i64, version: i64, citas: Vec<Cita>, fuentes: Vec<Fuente>) -> html.Html {
     if citas.is_empty() { return html.Html.empty() }
     let de_version = if version > 0 { "&version=$version" } else { "" }
     let filas: Vec<html.Html> = []
-    let numeros: Vec<i64> = []
     for c in citas {
         let titulo = ""
         let idioma = ""
         let marca = ""
-        if !numeros.contains(c.fuente) { numeros.push(c.fuente) }
         if c.fuente >= 1 && c.fuente <= fuentes.len().to_i64() {
             let f = fuentes[(c.fuente - 1).to_u64()]
             if f.numero == c.fuente {
@@ -160,14 +178,20 @@ priv fn panel_citas_en(id: i64, version: i64, citas: Vec<Cita>, fuentes: Vec<Fue
         <li id="cita-${c.numero}"><q dir="auto" lang="$idioma">${c.texto}</q> <a href="/investigaciones/$id/fuentes/${c.fuente}?cita=${c.numero}$de_version#cita">Fuente ${c.fuente}: $titulo $minuto</a><span class="estado">$marca</span></li>
         """)
     }
-    let cuantas = if citas.len() == 1 { "1 cita" } else { "${citas.len()} citas" }
-    let de = if numeros.len() == 1 { "de la fuente" } else { "de las fuentes" }
-    let marca = html.Html.raw_trusted(if abiertas { "<details class=\"plegadas\" open>" } else { "<details class=\"plegadas\">" })
     html"""
-        $marca<summary>$cuantas $de ${origenes_numeros(numeros)}</summary>
+        <details class="plegadas"><summary>${citas_cuantas(citas)}</summary>
         <ul class="citas">$filas</ul>
         </details>
         """
+}
+
+/// «4 citas de las fuentes 2 y 7».
+fn citas_cuantas(citas: Vec<Cita>) -> str {
+    let numeros: Vec<i64> = []
+    for c in citas { if !numeros.contains(c.fuente) { numeros.push(c.fuente) } }
+    let cuantas = if citas.len() == 1 { "1 cita" } else { "${citas.len()} citas" }
+    let de = if numeros.len() == 1 { "de la fuente" } else { "de las fuentes" }
+    "$cuantas $de ${origenes_numeros(numeros)}"
 }
 
 /// El texto de un tramo, con la parte citada señalada. Una cita puede ocupar varios tramos.

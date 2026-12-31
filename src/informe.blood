@@ -20,6 +20,8 @@ pub struct Informe {
     pub origenes_comunes: Vec<OrigenComun> = []
     /// Vacía en los informes anteriores a `tablas.blood` y en los que no citan un paper entero.
     pub tablas_vistas: Vec<TablasVistas> = []
+    /// Ver `entradas.blood`.
+    pub entradas: Vec<Entrada> = []
 }
 
 /// Un texto con las citas que lo prueban.
@@ -36,6 +38,8 @@ pub struct Accion {
     pub impacto_esperado: str = ""
     /// alta, media o baja.
     pub prioridad: str = ""
+    /// A qué pregunta del informe responde, contando desde 1. Con 0, a ninguna.
+    pub pregunta: i64 = 0
     pub citas: Vec<Cita> = []
 }
 
@@ -112,8 +116,13 @@ pub struct Parte {
 /// Pasa por todas las listas de citas, en el orden en que se leen.
 pub fn informe_recorrer(mut i: Informe, visitar: (Parte, mut Vec<Cita>) -> ()) {
     visitar(Parte { seccion: "veredicto" }, mut i.veredicto.citas)
-    for n in 0..i.preguntas.len() { if i.preguntas[n].pide_citas() { visitar(informe_parte("preguntas", n), mut i.preguntas[n].citas) } }
-    for n in 0..i.acciones.len() { visitar(informe_parte("acciones", n), mut i.acciones[n].citas) }
+    // Cada acción se lee dentro de la pregunta a la que responde.
+    let sueltas = acciones_de(i, 0)
+    for n in 0..i.preguntas.len() {
+        if i.preguntas[n].pide_citas() { visitar(informe_parte("preguntas", n), mut i.preguntas[n].citas) }
+        for a in acciones_de(i, n.to_i64() + 1) { visitar(informe_parte("acciones", a), mut i.acciones[a].citas) }
+    }
+    for a in sueltas { visitar(informe_parte("acciones", a), mut i.acciones[a].citas) }
     for n in 0..i.playbook.len() { visitar(informe_parte("playbook", n), mut i.playbook[n].citas) }
     for n in 0..i.consenso.len() { visitar(informe_parte("consenso", n), mut i.consenso[n].citas) }
     for n in 0..i.contrarias.len() { visitar(informe_parte("contrarias", n), mut i.contrarias[n].citas) }
@@ -124,6 +133,18 @@ pub fn informe_recorrer(mut i: Informe, visitar: (Parte, mut Vec<Cita>) -> ()) {
             visitar(informe_punto(n, p), mut i.sintesis[n].puntos[p].citas)
         }
     }
+}
+
+/// En qué posición están las acciones que responden a esa pregunta. Con 0, las que no responden a ninguna,
+/// también si su número no existe: un informe a medio corregir no puede perder ninguna.
+fn acciones_de(i: Informe, pregunta: i64) -> Vec<u64> {
+    let suyas: Vec<u64> = []
+    for n in 0..i.acciones.len() {
+        let p = i.acciones[n].pregunta
+        let existe = p >= 1 && p <= i.preguntas.len().to_i64()
+        if (if existe { p } else { 0 }) == pregunta { suyas.push(n) }
+    }
+    suyas
 }
 
 priv fn informe_parte(seccion: str, n: u64) -> Parte {
@@ -148,7 +169,7 @@ pub struct ErrorDeInforme {
     pub motivo: str
 }
 
-const SECCIONES: [str; 11] = ["veredicto", "preguntas", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes", "origenes_comunes", "tablas_vistas"]
+const SECCIONES: [str; 12] = ["veredicto", "preguntas", "acciones", "playbook", "consenso", "contrarias", "visuales", "sintesis", "siguientes", "origenes_comunes", "tablas_vistas", "entradas"]
 
 /// Más citas no se comprueban: tener que buscarlas todas pararía a los demás.
 const CITAS_MAXIMAS: u64 = 2000
@@ -299,7 +320,11 @@ priv fn informe_revisar_textos(i: Informe) -> Vec<ErrorDeInforme> {
         if !(a.prioridad == "alta" || a.prioridad == "media" || a.prioridad == "baja") {
             errores.push(informe_error(informe_parte("acciones", n), "«prioridad» tiene que ser alta, media o baja."))
         }
+        if a.pregunta < 0 || a.pregunta > i.preguntas.len().to_i64() {
+            errores.push(informe_error(informe_parte("acciones", n), "No existe la pregunta ${a.pregunta}: hay ${i.preguntas.len()}. Si no responde a ninguna, quita «pregunta»."))
+        }
     }
+    entradas_revisar(mut errores, i)
     informe_exigir_elementos(mut errores, "playbook", i.playbook.len())
     for n in 0..i.playbook.len() {
         let p = i.playbook[n]

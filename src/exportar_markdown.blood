@@ -26,28 +26,37 @@ pub fn exportar_markdown(e: Exportacion) -> str {
 
 priv fn exportar_md_seccion(mut s: str, e: Exportacion, x: Seccion, almohadillas: str) {
     if !x.nota.is_empty() { s.push("${exportar_md(x.nota)}\n\n") }
+    if x.entrada is .Some((e, titulo)) { s.push("${exportar_md(e.texto)} (${exportar_md(titulo)})\n\n") }
     if x.bloques.is_empty() { s.push("${exportar_md(x.vacia)}\n\n") }
-    for b in x.bloques {
-        if !b.titulo.is_empty() {
-            let detalle = if b.detalle.is_empty() { "" } else { " (${exportar_md(b.detalle)})" }
-            s.push("$almohadillas ${exportar_md(b.titulo)}$detalle\n\n")
-        }
-        for n in 0..b.parrafos.len() {
-            let p = b.parrafos[n]
-            if !p.etiqueta.is_empty() { s.push("**${exportar_md(p.etiqueta)}:** ") }
-            s.push(exportar_md(p.texto))
-            if n + 1 == b.parrafos.len() { s.push(exportar_md_citas(e, b.citas)) }
-            s.push("\n\n")
-        }
-        for x in b.elementos {
-            s.push("- ${exportar_md_enlace(x.enlace, x.texto)}")
-            if !x.detalle.is_empty() { s.push(" — ${exportar_md(x.detalle)}") }
-            s.push("\n")
-        }
-        if !b.elementos.is_empty() { s.push("\n") }
-        for p in b.puntos { s.push("- ${exportar_md(p.texto)}${exportar_md_citas(e, p.citas)}\n") }
-        if !b.puntos.is_empty() { s.push("\n") }
+    for b in x.bloques { exportar_md_bloque(mut s, e, b, almohadillas) }
+}
+
+priv fn exportar_md_bloque(mut s: str, e: Exportacion, b: Bloque, almohadillas: str) {
+    if !b.titulo.is_empty() {
+        let detalle = if b.detalle.is_empty() { "" } else { " (${exportar_md(b.detalle)})" }
+        s.push("$almohadillas ${exportar_md(b.titulo)}$detalle\n\n")
     }
+    for n in 0..b.parrafos.len() {
+        let p = b.parrafos[n]
+        if !p.etiqueta.is_empty() { s.push("**${exportar_md(p.etiqueta)}:** ") }
+        s.push(exportar_md(p.texto))
+        if n + 1 == b.parrafos.len() { s.push(exportar_md_citas(e, b.citas)) }
+        s.push("\n\n")
+    }
+    for x in b.elementos {
+        s.push("- ${exportar_md_enlace(x.enlace, x.texto)}")
+        if !x.detalle.is_empty() { s.push(" — ${exportar_md(x.detalle)}") }
+        s.push("\n")
+    }
+    if !b.elementos.is_empty() { s.push("\n") }
+    for p in b.puntos { s.push("- ${exportar_md(p.texto)}${exportar_md_citas(e, p.citas)}\n") }
+    if !b.puntos.is_empty() { s.push("\n") }
+    if !b.falta.is_empty() {
+        s.push("**Falta:** ${exportar_md(b.falta)}")
+        if b.parrafos.is_empty() { s.push(exportar_md_citas(e, b.citas)) }
+        s.push("\n\n")
+    }
+    for a in b.acciones { exportar_md_bloque(mut s, e, a, "$almohadillas#") }
 }
 
 /// ` \[1, fuente 3\]`: el número de la cita y dónde buscarla.
